@@ -406,7 +406,7 @@ struct SliceMut_u8 { uint8_t* items; size_t length; };
 
 ```
 node := new Node { value = 5, next = null };    // @Node, initialized; out of memory stops the program
-spare := try new Node { value = 6, next = null }; // ?@Node: null when out of memory
+spare := try new Node { value = 6, next = null }; // @Node, or out_of_memory passed up (see Errors)
 bytes := new [4096]u8;                          // [@]u8, all zeros
 bytes = resize(bytes, 8192);                    // the old owner is used up; new items are zeros
 free(bytes);
@@ -434,8 +434,9 @@ Node* const node = cx_allocate(sizeof(Node));   // malloc, stopping the program 
 2. **`new T {...}` makes one item from a value**: no uninitialized memory, as for every variable.
 3. **`new [n]T` makes a buffer filled with zeros**, a `[@]T`. C: `calloc`, which also catches `n * size` overflowing.
    Any other fill is a loop (`for ^item in bytes`).
-4. **Running out of memory stops the program** (with the usual message), so `new` gives an `@T`; **`try new` gives a
-   `?@T`** for code that can recover. The same for `resize` and `try resize`.
+4. **Running out of memory stops the program** (with the usual message), so `new` gives an `@T`. **`try new` passes
+   the built-in error `out_of_memory` up, and `new ... catch` handles it**, for code that can recover; the same for
+   `resize`. (First decided as `try new` giving a `?@T`; changed with Errors, so `?` means absent, never failed.)
 5. **`free(p)` uses an owner up.** Freeing a struct that still owns its fields is an error: move or free them first.
 6. **Moving a field out of an owner you hold is allowed**: the owner becomes a shell, which can only be freed or
    have an owner put back. **Through a view the struct stays whole**: `take(&node.next)` leaves `null`,
@@ -503,13 +504,56 @@ int32_t read(void)
 4. **`defer free(x)` is `x`'s use-up on every path**: `x` can still be viewed after it, not moved or freed again.
 5. **A call to a `-> never` function doesn't run the defers**: it doesn't return (C's `exit`).
 
-## Open
+### Errors (2026-12-22)
 
-- Errors: how a function fails, and cleanup only on failure (Zig's `errdefer`), under discussion.
+```
+type ReadError = error { end_of_file, too_long };
+type LoadError = error { ..ReadError, bad_magic };    // includes all of ReadError
+
+fn read_header(file: ^File) -> Header fails ReadError { ... return end_of_file; ... }
+
+fn load(path: [*]u8) -> @Image fails LoadError
+{
+    image := new Image { .. };
+    errdefer free(image);                       // on the error paths only
+    header := try read_header(file);            // on error: free(image), then return it
+    size := parse(text) catch 0;                // a value instead
+    data := read_body(file) catch error
+    {
+        log(error);
+        return bad_magic;
+    };
+    return image;                               // on success: moved out
+}
+```
+
+C:
+
+```c
+ReadError read_header(File* const file, Header* const result);
+```
+
+1. **An error type is a set of names, `error { ... }`; one can include another (`..ReadError`).** In C every name
+   gets one number for the whole program (0 is success), so a smaller set converts to a larger one on its own,
+   for free. Why: passing errors up across functions with different sets needs no conversion code. (Zig.)
+2. **A function that can fail says so: `-> T fails E`**, and returns either a value or an error name. C: the error
+   is the return value, the result goes out through a pointer: the convention C programmers write by hand.
+3. **The caller must deal with it: `try` passes the error up** (the caller's set must include it), **`catch` handles
+   it** (`catch value`, or `catch error { ... }` whose block gives a value or leaves). **Ignoring it is a compile
+   error**, and a value only exists on the success path. C: `if (error != 0) { /* defers */ return error; }`, no
+   exceptions, no unwinding. Why: Go's `if err != nil` everywhere is one word; `std::expected` can be ignored and
+   read on failure; neither here. (Zig; `try` marking the call as in Swift.)
+4. **`errdefer` runs only when its block is left with an error.** With linearity, `errdefer free(x)` uses `x` up on the
+   error paths; on the success path it must still be used up (returned, moved, freed).
+5. **Errors carry no data**, only their name: details go through an out-parameter or a log, until sum types.
+6. **Bugs aren't errors**: a failed check (an index, overflow) stops the program; `fails` is for expected failures
+   (a missing file, bad input). (Joe Duffy, "The Error Model".)
+
+
+- Sum types and `match`'s syntax (under discussion).
 - `main` and how a program starts (with modules).
 - `unsafe`: making a slice from a pointer and a length, and the rest of what it allows.
 - The rest of the expressions: operators and their precedence, calls, `as` casts.
-- `match`'s syntax (with sum types).
 - The rest of SKETCH.md: initialization, sum types, generics, modules, defer, conversions, uniform calls.
 - The first milestone.
 - Interop details: declaring C functions in Cx by hand, or reading C headers.
