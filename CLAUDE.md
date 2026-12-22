@@ -22,10 +22,10 @@ fun-lang (the user's language: Claude helps) and Pith (Claude's language: the us
 
 2026-12-22: the repository, the aim and the principles, and the first decisions: simple types (sized integers,
 checked overflow everywhere, `+%` to wrap), declarations and mutability
-(`let`/`var`, `*T`/`^T`, `[]T`/`[^]T`, `fn`, `type`, `*p`), then type inference and literal types (untyped
+(`let`/`var`, `*T`/`^T`, `[*]T`/`[^]T`, `fn`, `type`, `*p`), then type inference and literal types (untyped
 literals, `isize` by default, `&x` keeps `x`'s mutability), then loops (`for` over ranges and slices, `while` with
 a step, `loop`, `0..n reversed`, `for ^item`, `as label`), then statements (`if` as an expression, null checks
 that narrow, `match` for `switch`, no `++`/`--`/`goto`), then function types (`fn(...) -> T` is a
-function pointer, `-> never`), lambdas (lifted, non-escaping, `closure(...) -> T`), and string literals (untyped: `[]u8`
+function pointer, `-> never`), lambdas (lifted, non-escaping, `closure(...) -> T`), and string literals (untyped: `[*]u8`
 or `*c_char`; `\\` lines for multi-line text), and slices and arrays (checked `usize` indexing, `s[a..b]`,
-`[N]T` values, `buffer[..]`, `equal`). The rest of `design/SKETCH.md` is still a proposal.
+`[N]T` values, `buffer[..]`, `equal`), and views and owners (`*T`/`[*]T`, `^T`/`[^]T`, `@T`/`[@]T`, linear owners). The rest of `design/SKETCH.md` is still a proposal.

@@ -5,7 +5,7 @@ items move to DECISIONS.md.
 
 ## Declarations and mutability: decided
 
-See DECISIONS.md (2026-12-22): `let`/`var`, `*T`/`^T`, `[]T`/`[^]T`, `fn` and `type`, `*p`. The examples
+See DECISIONS.md (2026-12-22): `let`/`var`, `*T`/`^T`, `[*]T`/`[^]T`, `fn` and `type`, `*p`. The examples
 below still use the first sketch's syntax in places.
 
 ## Every variable is initialized
@@ -13,9 +13,9 @@ below still use the first sketch's syntax in places.
 `x: i32;` is an error; `x: i32 = undefined;` says it on purpose. Why: reading an uninitialized variable is one of
 C's quietest bugs.
 
-## Slices: `[]T`, a pointer and a length (its spelling is decided: `[]T` reads, `[^]T` writes)
+## Slices: `[*]T`, a pointer and a length (its spelling is decided: `[*]T` reads, `[^]T` writes)
 
-String literals are `[]u8`. Indexing checks the bounds; `unsafe` turns that off. C: a struct per element type,
+String literals are `[*]u8`. Indexing checks the bounds; `unsafe` turns that off. C: a struct per element type,
 `struct Slice_u8 { uint8_t const* items; size_t length; }`, and indexing through a checked inline function.
 Why: most of C's memory bugs are a pointer that lost its length.
 

@@ -78,12 +78,12 @@ var count: i32 = 0;                  // mutable
    writes its Node (C: `Node* const*`). `?` makes a pointer nullable: `?*T`, `?^T`. Why: the access is part of
    the pointer you choose, so no parentheses are ever needed (an earlier `!` sigil after a type needed them for
    pointers to pointers).
-4. **Slices: `[]T` reads, `[^]T` writes.** Why: they compose with the element type better than a sigil in front
+4. **Slices: `[*]T` reads, `[^]T` writes** (first spelled `[*]T`; `[*]T` since Views and owners, for symmetry). Why: they compose with the element type better than a sigil in front
    (`[^]*Node`: a writable slice of read-only pointers).
 5. **Fields have no mutability of their own**: they're part of whichever variable holds the struct, so a `var`
    struct's fields can all change and a `let` one's can't. A field's pointer type still says what it allows.
    Immutability is shallow, as in C: a `let` struct with a `^Node` field can still write that Node. Why: a field
-   isn't a place of its own; deep immutability would need ownership, which Cx leaves out.
+   isn't a place of its own; deep immutability would need Rust's kind of ownership (who may write), which Cx leaves out.
 6. **Functions and types have their own keywords: `fn name(...) -> T {...}` and `type Name = ...`.** Why: easier
    to read than a uniform `name: type = value` for everything.
 7. **Dereference is C's prefix `*p`, and `.` reaches through pointers** (`node.value` for a `*Node` or a `^Node`,
@@ -224,7 +224,7 @@ var handler: fn(i32) -> i32 = first;
 handler = second;                                // naming a function gives its pointer: no &
 result := handler(1);
 
-fn fail(message: []u8) -> never { ... }
+fn fail(message: [*]u8) -> never { ... }
 if node == null { fail("no node"); }
 use(node.value);                                 // narrowed: fail doesn't come back
 ```
@@ -244,9 +244,9 @@ use(node.value);                                 // narrowed: fail doesn't come 
 ### Lambdas (2026-12-22)
 
 ```
-fn count_if(values: []i32, keep: closure(i32) -> bool) -> usize { ... }
+fn count_if(values: [*]i32, keep: closure(i32) -> bool) -> usize { ... }
 
-fn count_above(values: []i32, limit: i32) -> usize
+fn count_above(values: [*]i32, limit: i32) -> usize
 {
     return count_if(values, fn(value: i32) -> bool { return value > limit; });
 }
@@ -290,7 +290,7 @@ size_t count_above(Slice_i32 const values, int32_t const limit)
 ### String literals (2026-12-22)
 
 ```
-greeting := "hello";              // []u8, length 5
+greeting := "hello";              // [*]u8, length 5
 size := "é".length;               // 2: UTF-8 bytes
 puts("hello");                    // the same kind of literal as a C string: *c_char, zero-terminated
 var buffer: [16]u8 = "hello";     // a writable copy; the rest is zeros
@@ -302,10 +302,10 @@ usage :=
 ;
 ```
 
-1. **A string literal is its UTF-8 bytes, stored statically, and untyped**: it becomes a read-only `[]u8` (the
+1. **A string literal is its UTF-8 bytes, stored statically, and untyped**: it becomes a read-only `[*]u8` (the
    default) or a `*c_char` when that's what its use expects. Every literal ends in a zero byte, so the C string is
    always safe. Why: the same rule as numeric literals (the use decides), and C functions take literals with no
-   conversion. Only literals: a `[]u8` from anywhere else needs an explicit step to become a C string (interop).
+   conversion. Only literals: a `[*]u8` from anywhere else needs an explicit step to become a C string (interop).
    C: `(Slice_u8){.items = (uint8_t const*)"hello", .length = 5}`, or the plain `"hello"`.
 2. **Literals are read-only**: no `[^]u8` comes from one (writing a literal is undefined in C). A writable copy is
    an array initialized from it, `var buffer: [16]u8 = "hello"`: zeros after it, an error if it doesn't fit.
@@ -323,7 +323,7 @@ usage :=
 ### Slices and arrays (2026-12-22)
 
 ```
-fn sum(values: []i32) -> i64 { ... }
+fn sum(values: [*]i32) -> i64 { ... }
 
 var buffer: [16]u8 = "hello";
 total := sum(numbers[..]);       // an array becomes a slice only by slicing it
@@ -340,9 +340,9 @@ struct Slice_u8    { uint8_t const* items; size_t length; };
 struct SliceMut_u8 { uint8_t* items; size_t length; };
 ```
 
-1. **A slice is a pointer and a length, passed by value**: `[]T` is `Slice_T` (`T const* items`), `[^]T` is
+1. **A slice is a pointer and a length, passed by value**: `[*]T` is `Slice_T` (`T const* items`), `[^]T` is
    `SliceMut_T` (`T* items`), one struct per element type, made when used; compound types are mangled
-   (`[]*Node` is `Slice_Node_const_ptr`). `[^]T` converts to `[]T` on its own. `s.length` is a `usize`, `s.items` a
+   (`[*]*Node` is `Slice_Node_const_ptr`). `[^]T` converts to `[*]T` on its own. `s.length` is a `usize`, `s.items` a
    `*T` or `^T`. Why: most of C's memory bugs are a pointer that lost its length.
 2. **Indexing is checked in every build**, like overflow: `s[i]` with `i >= s.length` stops the program. C: a small
    `static inline` function. **The index is a `usize`** (a literal fits; an `isize` takes `as`, checked). Writing
@@ -352,23 +352,59 @@ struct SliceMut_u8 { uint8_t* items; size_t length; };
 4. **`[N]T` is a fixed array, and a value**: assigning copies it (C: `memcpy`); as a field it's a plain C array, so
    layouts match C. **Arrays aren't passed or returned by value** (pass a slice): C can't without wrapping, and a
    big copy shouldn't be invisible. `a.length` is a constant; indexing is checked (when compiling, for a literal).
-5. **An array becomes a slice only by slicing it, `buffer[..]`**: a `[^]T` for a `var` array, a `[]T` for a `let`
+5. **An array becomes a slice only by slicing it, `buffer[..]`**: a `[^]T` for a `var` array, a `[*]T` for a `let`
    (as with `&x`). Why: no implicit conversion apart from narrowing mutability.
 6. **No pointer arithmetic**: `p[i]`, `p + 1` and `p - q` are gone; a pointer is one item, memory is walked with
    slices. Making a slice from a pointer and a length is the one unsafe step (with unsafe and interop).
-7. **Slices aren't nullable**: the empty slice is `[]` (C: `{NULL, 0}`); no `?[]T`.
+7. **Slices aren't nullable**: the empty slice is `[]` (C: `{NULL, 0}`); no `?[*]T`.
 8. **`==` isn't defined on slices; `equal(a, b)` compares contents** (C: a loop, `memcmp` for bytes). Why: `==` stays
    a single comparison everywhere; identity is `a.items == b.items`.
 9. **A slice is a view: it never owns what it shows** (a literal, an array, C's memory, another slice). Copying it
    copies the view, never the items, and freeing is never its job. **Read-only means "I can't write through this",
-   not "nobody writes it"**: a `[]T` and a `[^]T` may show the same memory, as with `*T` and `^T` (no ownership).
+   not "nobody writes it"**: a `[*]T` and a `[^]T` may show the same memory, as with `*T` and `^T` (a view says nothing about who else sees the memory).
 10. **A pointer or a slice into a local can't escape its function**: `return &count`, `return buffer[..]`, or
    storing one in a global or a field, is an error; passing it to a call is fine. Why: the common dangling
    pointer, caught by a check local to one function, as for closures. What a callee does with it isn't checked
    (that would need lifetimes in signatures, which Cx leaves out).
 
+### Views and owners (2026-12-22)
+
+| | one item (length known when compiling) | many items (length at runtime) |
+|---|---|---|
+| **read view** | `*T` | `[*]T` |
+| **read-write view** | `^T` | `[^]T` |
+| **owner** | `@T` | `[@]T` |
+
+1. **Pointers and slices are one family**: a pointer is a view of exactly one item, a slice a view of a length
+   known at runtime. **The same marks mean the same in both columns**: `*` reads, `^` writes, `@` owns; the
+   brackets say a length comes with it. So the read-only slice is `[*]T`, not `[*]T`. Why: the rules (`^` narrows to
+   `*`, views never free, owners move, views don't escape their function) then hold for both columns at once.
+   (yandroskaos's framing: a pointer is a slice of size 1.)
+2. **Both columns stay separate types**, rather than pointers being slices of length 1. Why: the length known
+   when compiling is what makes a pointer one word, laid out as C's `T*` (exact interop), non-null with no runtime
+   check, and readable in C (`Config const* config`, `node.value`, not `node[0].value`).
+3. **The columns connect**: `&s[i]` gives a `*T` or `^T` to one item (checked like any index), and `p[..]` makes a
+   pointer a slice of length 1.
+4. **Views point anywhere** (the heap, the stack, statics, C's memory), **are copied freely and never free.**
+   Pointers to locals are views: out-parameters (`remainder: ^i32`), structs lent rather than copied, slices of
+   stack arrays.
+5. **Owners point to the heap only, and moving is the only way they're copied**: assigning one, passing it to an
+   owner parameter or returning it moves it, and the old name can't be used after. A real copy is explicit
+   (`copy(x)`, a new allocation). **Whoever holds an owner frees it**, explicitly (no destructors; `defer` pairs
+   with it). In C an owner is a plain `T*`: all of it is checked when compiling. A view taken from an owner follows
+   rule 10 of slices (it can't escape the function).
+6. **Fields can own** (`next: ?@Node`): a struct with an owning field must be used up as an owner. Trees are owners
+   all the way down (`left: ?@Node`). **Shared or cyclic shapes** (parent pointers, doubly linked lists, graphs, a
+   VM heap) **have one owner of the whole** (an arena, a pool, a collector), and their nodes point at each other
+   with views kept in fields. Those are C's raw pointers: no separate raw type, and unchecked for dangling, as in C.
+7. **Owners are linear: every owner is used up exactly once on every path** (moved, returned, or freed), so a
+   forgotten free is a compile error, as are using it after a move and freeing it twice. Where paths join, each
+   has used it up or none has. Why: moving is mandatory, and a leak is the bug linearity catches that affine types
+   don't; `defer` keeps the free written once. Checked by following paths, as narrowing does.
+
 ## Open
 
+- Owners: taking out of an owning field (`take`, in the language or a library); allocation and freeing functions.
 - `main` and how a program starts (with modules).
 - `unsafe`: making a slice from a pointer and a length, and the rest of what it allows.
 - The rest of the expressions: operators and their precedence, calls, `as` casts.
