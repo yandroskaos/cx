@@ -3,34 +3,23 @@
 Each item says what it is, why, and what C it becomes. Everything here is open until both of us agree; agreed
 items move to DECISIONS.md.
 
-## Declarations read left to right: `name: type = value`
+## Declarations and mutability: decided
 
-```
-count: i32 = 0;                                   // immutable
-var total: f64 = 0;                               // mutable, on request
-add: (a: i32, b: i32) -> i32 = { return a + b; }
-```
-
-Why: C's declarations read inside out (`int (*f)(int)`), and `char* x, y` makes `y` a char. cpp2 uses this form,
-and so does fun's redesign. C: `int32_t const count = 0;`, `int32_t add(int32_t const a, int32_t const b)`.
-
-## Const by default, `var` for mutable
-
-Parameters can't be changed; neither can what a pointer points to, unless the type says `*var T`. Why: the safe
-choice should be the short one (fun's C VM needed ~300 consts added by hand). C: `const` everywhere it applies.
+See DECISIONS.md (2026-12-22): `let`/`var`, `*T`/`^T`, `[]T`/`[^]T`, `fn` and `type`, `*p`. The examples
+below still use the first sketch's syntax in places.
 
 ## Every variable is initialized
 
 `x: i32;` is an error; `x: i32 = undefined;` says it on purpose. Why: reading an uninitialized variable is one of
 C's quietest bugs.
 
-## Slices: `[]T`, a pointer and a length
+## Slices: `[]T`, a pointer and a length (its spelling is decided: `[]T` reads, `[^]T` writes)
 
 String literals are `[]u8`. Indexing checks the bounds; `unsafe` turns that off. C: a struct per element type,
 `struct Slice_u8 { uint8_t const* items; size_t length; }`, and indexing through a checked inline function.
 Why: most of C's memory bugs are a pointer that lost its length.
 
-## Pointers that can't be null: `*T`, and `?*T` for those that can
+## Pointers that can't be null: `*T`, and `?*T` for those that can (the `?` is decided; the check is open)
 
 A `?*T` must be checked before it's used (`if p { ... }`, where p is a `*T` inside). C: plain pointers; the check
 is the compiler's, so it costs nothing at runtime.
