@@ -87,13 +87,54 @@ q: *u8 = &count;             // read-only on purpose: ^ converts to * on its own
    without saying so.
 
 Known rough edge: an inferred `isize` against a `usize` length (`i < values.length`) is an error, since there
-are no implicit conversions. Loops that infer their index from the range they walk should cover the common case.
+are no implicit conversions. Loops infer their index from the range they walk, which covers the common case (see Loops).
+
+### Loops (2026-12-22)
+
+```
+for i in 0..n { ... }                     // 0, 1, ..., n-1
+for i in 0..n reversed { ... }            // n-1, ..., 1, 0: the same numbers, the other way
+for value in values { ... }               // each item of a slice, a copy
+for i, value in values { ... }            // with its index
+for ^item in bytes { *item = 0; }         // writes each item of a [^]T: item is a ^T
+while node != null { ... }
+while i < n : i += 1 { ... }              // the step runs after each pass, after a continue too
+loop { ... }                              // until a break or a return
+for row in rows as outer
+{
+    for cell in row { if cell == 0 { continue outer; } }
+}
+```
+
+1. **Three loops: `for` walks a range or a slice, `while` repeats while a condition holds, `loop` repeats until
+   a `break` or `return`.** C's `for (init; cond; step)` and `do ... while` are gone. Why: almost every C loop
+   is one of the three, and the general `for` is where loops go wrong.
+2. **Ranges are half-open, `a..b`**: `a` up to `b`, `b` left out. **The index takes its type from the range**:
+   in `0..values.length` the untyped `0` takes `usize` from the length, so the index is a `usize` (fixing the
+   rough edge of literal types); two typed ends must agree. C: `for (size_t i = 0; i < n; i++)`.
+3. **`a..b reversed` walks the same numbers backwards**: [a, b) from `b - 1` down to `a`; the ends stay where
+   they are, only the direction changes. The word goes after the range, so the range reads first and isn't
+   mistaken for one with swapped ends. Not `b..a`: which ends are in would get unclear (`n..0`
+   reads as starting at `n`, which `0..n` leaves out), and the direction would depend on the values (a range
+   meant to be empty, `start..end` with `end < start`, would silently run backwards). The direction comes from
+   the code, never from the data. C: `for (size_t i = n; i-- > 0;)`.
+4. **Loop variables are immutable** in the body. Why: an index that changes under the loop is a classic bug.
+5. **Walking a slice gives copies; `for ^item in s` gives a `^T` to each item of a `[^]T`**, to write it. Why: the
+   sigil already means "writes"; no reference type is needed, it's a plain pointer. C: `T* const item =
+   &s.items[i];`. Items need no bounds checks inside: the loop stays inside the slice.
+6. **`while` takes an optional step, `while cond : step`**, run after every pass, a `continue` included. Why: it's
+   the one thing C's `for` does that a `while` can't, and a step written at the end of a body is skipped by
+   `continue`. (Zig has the same form.)
+7. **Labels: `as name` after a loop's head; `break name` and `continue name`.** Why: leaving two loops at once
+   needs a flag or a `goto` in C; `name:` would look like a declaration in Cx.
+8. **Braces are always required, and conditions take no parentheses.** Why: a body that only looks like it's
+   inside the loop (or the if) is gone ("goto fail").
 
 ## Open
 
 - Function types and function pointers (something like `fn(i32) -> i32`).
 - String literals (with slices).
-- Loops and the other statements.
+- The other statements (if, switch or match, return, assignment operators).
 - The rest of SKETCH.md: initialization, sum types, generics, modules, defer, conversions, uniform calls.
 - The first milestone.
 - Interop details: declaring C functions in Cx by hand, or reading C headers.
