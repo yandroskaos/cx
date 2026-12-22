@@ -32,4 +32,5 @@ or `*c_char`; `\\` lines for multi-line text), and slices and arrays (checked `u
 `resize`, `take`, shells), struct literals (every field, `..`
 for zeros) and `defer` (block-scoped, copied before every exit), and errors
 (`error { }` sets, `fails E`, `try`/`catch`, `errdefer`), and sum types (`enum` with data, `match` narrowing the
-name, arms as blocks). The rest of `design/SKETCH.md` is still a proposal.
+name, arms as blocks). 2026-12-23: fixes after reviewing the whole (labels and casts,
+struct literals in heads, outermost narrowing, no owners as items, untyped constant lets, left-to-right). The rest of `design/SKETCH.md` is still a proposal.

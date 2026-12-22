@@ -602,9 +602,37 @@ struct Value
 6. **Later**: `?T` for values that aren't pointers (generics), errors with data (a sum type after `fails`), nested
    patterns (`pair { first = 0 }`).
 
+### Fixes after a review of the whole (2026-12-23)
+
+```
+for i in 0..(n as usize) as outer { ... }     // the label is the as after the range; a cast there takes ()
+if p == (Point { x = 0, y = 0 }) { ... }      // a struct literal in a head takes ()
+let limit := 10;                              // an untyped constant: an isize, a usize, a u8... where used
+first := values[limit];                       // fine: limit takes usize here
+```
+
+1. **In a loop head, an `as` after the range is the label; a cast there needs parentheses.** Why: `0..n as outer`
+   would also read as casting `n` to a type `outer`.
+2. **A struct literal directly in the head of an `if`, `while`, `for` or `match` needs parentheses.** Why: the
+   parser can't tell which `{` starts the body. (Rust's rule.)
+3. **Only the outermost mark narrows on its own**: `^^T` to `*^T`, `*^T` to `**T`, `[^]T` to `[*]T`; never `^^T` to
+   `^*T`, or `[^]^T` to `[^]*T`. Why: through the narrowed slot a read-only pointer could be stored where others
+   see a `^`, and written through. (C refuses `T**` to `T const**` for the same reason.)
+4. **Owners can't be items of arrays or slices** (no `[@]@T`, no `[N]@T`), for now. Why: linearity tracks owners by
+   name, and items have none; collections of nodes have one owner of the whole and hand out views.
+5. **A `let` initialized by a constant expression is an untyped constant**: it takes its type where it's used,
+   as a literal does (so `values[limit]` works). A `let` from anything else has its type. (Go's `const`.)
+6. **Evaluation is left to right** (operands and arguments), stricter than C, which leaves it unspecified. A `try`,
+   or an `if` or `match` expression with statements in its arms, is lowered to temporaries in that order; other
+   expressions stay C expressions (an `if` with single values in its arms is a `?:`).
+
 ## Open
 
 - `main` and how a program starts (with modules).
+- Modules and error numbers: compiling the whole program at once (one number per error name, as Zig), or file by
+  file (numbers from a hash of the name, collisions checked).
+- Implementation: overflow checks through C23's `ckd_add` and friends, gcc/clang builtins, or emitted fallbacks;
+  include guards for generated types (`Slice_T`, closures) across C files.
 - `unsafe`: making a slice from a pointer and a length, and the rest of what it allows.
 - The rest of the expressions: operators and their precedence, calls, `as` casts.
 - The rest of SKETCH.md: generics, modules, conversions, uniform calls.
