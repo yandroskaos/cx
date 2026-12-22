@@ -25,4 +25,5 @@ checked overflow everywhere, `+%` to wrap), declarations and mutability
 (`let`/`var`, `*T`/`^T`, `[]T`/`[^]T`, `fn`, `type`, `*p`), then type inference and literal types (untyped
 literals, `isize` by default, `&x` keeps `x`'s mutability), then loops (`for` over ranges and slices, `while` with
 a step, `loop`, `0..n reversed`, `for ^item`, `as label`), then statements (`if` as an expression, null checks
-that narrow, `match` for `switch`, no `++`/`--`/`goto`). The rest of `design/SKETCH.md` is still a proposal.
+that narrow, `match` for `switch`, no `++`/`--`/`goto`), then function types (`fn(...) -> T` is a
+function pointer, `-> never`). The rest of `design/SKETCH.md` is still a proposal.

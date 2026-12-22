@@ -95,6 +95,7 @@ var count: i32 = 0;                  // mutable
 ```
 let limit = 10;              // isize: no context, so the default
 var count: u8 = 0;           // u8: the literal takes the declared type
+var total := 0;              // error: a var with only a literal to go by must say its type
 size := 1 << 40;             // isize, computed exactly before it gets its type
 x: u8 = 300;                 // error: 300 doesn't fit a u8
 ratio: f64 = 1;              // fine: an integer literal can become a float
@@ -122,6 +123,11 @@ q: *u8 = &count;             // read-only on purpose: ^ converts to * on its own
 8. **`&x` gives the most the place allows: `^T` when `x` is `var`, `*T` when it's `let`.** Narrowing to `*T`
    is a conversion that's always allowed. Why: inference never invents a write access, and never loses one
    without saying so.
+9. **A `var` whose type would come only from an untyped literal must say its type**: `var count := 0` is an
+   error, `var count: usize = 0` isn't; `let limit := 10` is fine (an `isize`). Why: the default only matters
+   where the value will change, and there the right type is the writer's call (a counter usually ends up
+   compared with a length, a usize; a balance goes below zero, signed). With `isize` as the default for `let`s,
+   nothing crashes on a subtraction and no inferred counter hides a mismatch. (Zig has a stricter version.)
 
 Known rough edge: an inferred `isize` against a `usize` length (`i < values.length`) is an error, since there
 are no implicit conversions. Loops infer their index from the range they walk, which covers the common case (see Loops).
@@ -208,9 +214,37 @@ while cursor != null
    rather than changing the precedence silently.
 9. **`return`, `break`, `continue`, blocks and `;` are as in C.** Returning several values is for later.
 
+### Function types (2026-12-22)
+
+```
+type NativeFunction = fn(arguments: *Value, out: ^Value, data: *void) -> i32;
+type Compare = fn(*Node, *Node) -> i32;          // parameter names optional in a type
+
+var handler: fn(i32) -> i32 = first;
+handler = second;                                // naming a function gives its pointer: no &
+result := handler(1);
+
+fn fail(message: []u8) -> never { ... }
+if node == null { fail("no node"); }
+use(node.value);                                 // narrowed: fail doesn't come back
+```
+
+1. **A function type is written as a declaration without a name or a body: `fn(i32, i32) -> i32`.** Parameter
+   names are optional and don't change the type. C: `int32_t (*)(int32_t, int32_t)`.
+2. **A function type already is a pointer**: no `*` or `^` in front (`^` would mean writing the code, and C only
+   ever handles pointers to functions). `?fn(...)` is nullable, checked like any nullable. Naming a function gives
+   its pointer; calling one is `f(x)`; a `var` of a function type can be reassigned.
+3. **A `fn` type can't capture local variables**: it's exactly a C function pointer, so it can be handed to C
+   (`qsort`). Context goes in an explicit pointer, as in C. Lambdas: under discussion (see Open).
+4. **`-> never` marks a function that doesn't return**, checked by the compiler. Why: narrowing needs to know the
+   path past `fail(...)` is only reached when the check passed. C: `_Noreturn`.
+5. **No variadic Cx functions** (pass a slice; `...` only declares C functions such as `printf`), **no default or
+   named arguments, no overloading.**
+
 ## Open
 
-- Function types and function pointers (something like `fn(i32) -> i32`).
+- Lambdas: lifted into named functions with a context parameter (under discussion).
+- `main` and how a program starts (with modules).
 - String literals (with slices).
 - The rest of the expressions: operators and their precedence, calls, `as` casts.
 - `match`'s syntax (with sum types).
