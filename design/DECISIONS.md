@@ -402,9 +402,57 @@ struct SliceMut_u8 { uint8_t* items; size_t length; };
    has used it up or none has. Why: moving is mandatory, and a leak is the bug linearity catches that affine types
    don't; `defer` keeps the free written once. Checked by following paths, as narrowing does.
 
+### Allocation and freeing (2026-12-22)
+
+```
+node := new Node { value = 5, next = null };    // @Node, initialized; out of memory stops the program
+spare := try new Node { value = 6, next = null }; // ?@Node: null when out of memory
+bytes := new [4096]u8;                          // [@]u8, all zeros
+bytes = resize(bytes, 8192);                    // the old owner is used up; new items are zeros
+free(bytes);
+
+fn free_list(head: ?@Node)
+{
+    if head != null
+    {
+        next := head.next;                      // moved out of a field: head is now a shell
+        free(head);                             // a shell can only be freed
+        free_list(next);
+    }
+}
+```
+
+C:
+
+```c
+Node* const node = cx_allocate(sizeof(Node));   // malloc, stopping the program on null
+*node = (Node){.value = 5, .next = NULL};
+```
+
+1. **`new`, `free`, `resize`, `take`, `replace` and `copy` are built in** (until generics can write them). They map
+   to `malloc`, `calloc`, `realloc` and `free`.
+2. **`new T {...}` makes one item from a value**: no uninitialized memory, as for every variable.
+3. **`new [n]T` makes a buffer filled with zeros**, a `[@]T`. C: `calloc`, which also catches `n * size` overflowing.
+   Any other fill is a loop (`for ^item in bytes`).
+4. **Running out of memory stops the program** (with the usual message), so `new` gives an `@T`; **`try new` gives a
+   `?@T`** for code that can recover. The same for `resize` and `try resize`.
+5. **`free(p)` uses an owner up.** Freeing a struct that still owns its fields is an error: move or free them first.
+6. **Moving a field out of an owner you hold is allowed**: the owner becomes a shell, which can only be freed or
+   have an owner put back. **Through a view the struct stays whole**: `take(&node.next)` leaves `null`,
+   `replace(&node.next, other)` leaves `other`. (Rust allows the same partial moves out of a `Box`.)
+7. **`resize(owner, n)` uses the old owner up and gives a new one** (`realloc`); new items are zeros.
+8. **`copy(x)` is a new allocation of the same items, only when they own nothing**: a shallow copy of owners would
+   end in a double free; a deep copy is a function of your own, kept honest by linearity.
+9. **Owners are `malloc`/`free` memory only. Other allocators (arenas, pools) hold a `[@]u8` block and hand out
+   views**, freeing everything when the arena is freed. Why: an `@T` always goes to `free`, so nothing is freed by
+   the wrong allocator.
+10. **Owners from C** (`strdup`, a library's `create`) are declared `?@T`, and go to `free` or to the library's
+   own `destroy` declared as taking an `@T` (with interop).
+
 ## Open
 
-- Owners: taking out of an owning field (`take`, in the language or a library); allocation and freeing functions.
+- Struct literals: `Node { value = 5, next = null }` (used above; with initialization).
+- `defer`.
 - `main` and how a program starts (with modules).
 - `unsafe`: making a slice from a pointer and a length, and the rest of what it allows.
 - The rest of the expressions: operators and their precedence, calls, `as` casts.

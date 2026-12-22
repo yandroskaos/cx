@@ -28,4 +28,5 @@ a step, `loop`, `0..n reversed`, `for ^item`, `as label`), then statements (`if`
 that narrow, `match` for `switch`, no `++`/`--`/`goto`), then function types (`fn(...) -> T` is a
 function pointer, `-> never`), lambdas (lifted, non-escaping, `closure(...) -> T`), and string literals (untyped: `[*]u8`
 or `*c_char`; `\\` lines for multi-line text), and slices and arrays (checked `usize` indexing, `s[a..b]`,
-`[N]T` values, `buffer[..]`, `equal`), and views and owners (`*T`/`[*]T`, `^T`/`[^]T`, `@T`/`[@]T`, linear owners). The rest of `design/SKETCH.md` is still a proposal.
+`[N]T` values, `buffer[..]`, `equal`), and views and owners (`*T`/`[*]T`, `^T`/`[^]T`, `@T`/`[@]T`, linear owners), and allocation (`new`, `try new`, `free`,
+`resize`, `take`, shells). The rest of `design/SKETCH.md` is still a proposal.
