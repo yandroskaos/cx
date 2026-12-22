@@ -320,10 +320,57 @@ usage :=
    What's before the `\\` is the code's indentation, not the text's. Why: no rule for stripping indentation, and
    no closing delimiter that the text could contain. C: one literal per line, `"usage: fun FILE\n" "  runs..."`.
 
+### Slices and arrays (2026-12-22)
+
+```
+fn sum(values: []i32) -> i64 { ... }
+
+var buffer: [16]u8 = "hello";
+total := sum(numbers[..]);       // an array becomes a slice only by slicing it
+head := buffer[0..5];            // [^]u8: buffer is var
+tail := head[2..];               // from 2 to the end
+head[0] = 'H';                   // checked: 0 < head.length
+same := equal(head, "Hello");    // contents; == isn't defined on slices
+```
+
+C:
+
+```c
+struct Slice_u8    { uint8_t const* items; size_t length; };
+struct SliceMut_u8 { uint8_t* items; size_t length; };
+```
+
+1. **A slice is a pointer and a length, passed by value**: `[]T` is `Slice_T` (`T const* items`), `[^]T` is
+   `SliceMut_T` (`T* items`), one struct per element type, made when used; compound types are mangled
+   (`[]*Node` is `Slice_Node_const_ptr`). `[^]T` converts to `[]T` on its own. `s.length` is a `usize`, `s.items` a
+   `*T` or `^T`. Why: most of C's memory bugs are a pointer that lost its length.
+2. **Indexing is checked in every build**, like overflow: `s[i]` with `i >= s.length` stops the program. C: a small
+   `static inline` function. **The index is a `usize`** (a literal fits; an `isize` takes `as`, checked). Writing
+   `s[i] = x` needs a `[^]T`. Loops over a slice need no checks.
+3. **Slicing takes a range: `s[a..b]`, `s[a..]`, `s[..b]`, `s[..]`**, half-open as in loops, checked once (`a <= b <=
+   length`), and keeps the slice's kind.
+4. **`[N]T` is a fixed array, and a value**: assigning copies it (C: `memcpy`); as a field it's a plain C array, so
+   layouts match C. **Arrays aren't passed or returned by value** (pass a slice): C can't without wrapping, and a
+   big copy shouldn't be invisible. `a.length` is a constant; indexing is checked (when compiling, for a literal).
+5. **An array becomes a slice only by slicing it, `buffer[..]`**: a `[^]T` for a `var` array, a `[]T` for a `let`
+   (as with `&x`). Why: no implicit conversion apart from narrowing mutability.
+6. **No pointer arithmetic**: `p[i]`, `p + 1` and `p - q` are gone; a pointer is one item, memory is walked with
+   slices. Making a slice from a pointer and a length is the one unsafe step (with unsafe and interop).
+7. **Slices aren't nullable**: the empty slice is `[]` (C: `{NULL, 0}`); no `?[]T`.
+8. **`==` isn't defined on slices; `equal(a, b)` compares contents** (C: a loop, `memcmp` for bytes). Why: `==` stays
+   a single comparison everywhere; identity is `a.items == b.items`.
+9. **A slice is a view: it never owns what it shows** (a literal, an array, C's memory, another slice). Copying it
+   copies the view, never the items, and freeing is never its job. **Read-only means "I can't write through this",
+   not "nobody writes it"**: a `[]T` and a `[^]T` may show the same memory, as with `*T` and `^T` (no ownership).
+10. **A pointer or a slice into a local can't escape its function**: `return &count`, `return buffer[..]`, or
+   storing one in a global or a field, is an error; passing it to a call is fine. Why: the common dangling
+   pointer, caught by a check local to one function, as for closures. What a callee does with it isn't checked
+   (that would need lifetimes in signatures, which Cx leaves out).
+
 ## Open
 
 - `main` and how a program starts (with modules).
-- `==` on slices: comparing contents, or not allowed (with slices).
+- `unsafe`: making a slice from a pointer and a length, and the rest of what it allows.
 - The rest of the expressions: operators and their precedence, calls, `as` casts.
 - `match`'s syntax (with sum types).
 - The rest of SKETCH.md: initialization, sum types, generics, modules, defer, conversions, uniform calls.
