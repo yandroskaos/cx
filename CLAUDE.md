@@ -26,4 +26,4 @@ checked overflow everywhere, `+%` to wrap), declarations and mutability
 literals, `isize` by default, `&x` keeps `x`'s mutability), then loops (`for` over ranges and slices, `while` with
 a step, `loop`, `0..n reversed`, `for ^item`, `as label`), then statements (`if` as an expression, null checks
 that narrow, `match` for `switch`, no `++`/`--`/`goto`), then function types (`fn(...) -> T` is a
-function pointer, `-> never`). The rest of `design/SKETCH.md` is still a proposal.
+function pointer, `-> never`), and lambdas (lifted, non-escaping, `closure(...) -> T`). The rest of `design/SKETCH.md` is still a proposal.

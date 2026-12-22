@@ -235,15 +235,60 @@ use(node.value);                                 // narrowed: fail doesn't come 
    ever handles pointers to functions). `?fn(...)` is nullable, checked like any nullable. Naming a function gives
    its pointer; calling one is `f(x)`; a `var` of a function type can be reassigned.
 3. **A `fn` type can't capture local variables**: it's exactly a C function pointer, so it can be handed to C
-   (`qsort`). Context goes in an explicit pointer, as in C. Lambdas: under discussion (see Open).
+   (`qsort`). Context goes in an explicit pointer, as in C, or in a lambda (see Lambdas).
 4. **`-> never` marks a function that doesn't return**, checked by the compiler. Why: narrowing needs to know the
    path past `fail(...)` is only reached when the check passed. C: `_Noreturn`.
 5. **No variadic Cx functions** (pass a slice; `...` only declares C functions such as `printf`), **no default or
    named arguments, no overloading.**
 
+### Lambdas (2026-12-22)
+
+```
+fn count_if(values: []i32, keep: closure(i32) -> bool) -> usize { ... }
+
+fn count_above(values: []i32, limit: i32) -> usize
+{
+    return count_if(values, fn(value: i32) -> bool { return value > limit; });
+}
+```
+
+C:
+
+```c
+struct count_above_lambda_1 { int32_t const* limit; };          // what it captures
+
+static bool count_above_lambda_1_run(void const* context, int32_t const value)
+{
+    struct count_above_lambda_1 const* captured = context;
+    return value > *captured->limit;
+}
+
+size_t count_above(Slice_i32 const values, int32_t const limit)
+{
+    struct count_above_lambda_1 context = {.limit = &limit};      // on the stack
+    return count_if(values, (Closure_bool_i32){.run = count_above_lambda_1_run, .context = &context});
+}
+```
+
+1. **A lambda is a function written in place, in the long form**: `fn(value: i32) -> bool { ... }`, parameters and
+   result type written, as in a declaration. Why: predictable, and the same rule as signatures (they never infer).
+   A shorter form can come later if real code asks for it.
+2. **It's lifted into a named function** (`<function>_lambda_<n>`) **that takes a context: a struct of what it
+   captures**, built on the stack where the lambda is written. Why: plain C, no runtime, nothing hidden.
+3. **Captures are found by the compiler and taken by reference**, with our mutability: capturing a `var` lets the
+   lambda change it (a `^` in the context), a `let` only read it (a `*`).
+4. **Closures don't escape**: a closure can be passed to a function, kept in a local, and called; it can't be
+   stored in a field or a global, or returned, and a closure parameter can only be called or passed on. Why: the
+   context lives on the stack, so a closure must not outlive what it captures; that's checked locally, with no
+   allocation. What must be stored (handlers registered for later) keeps C's pattern: a `fn` and an explicit
+   context pointer, whose memory someone visibly owns. (Swift's non-escaping closures and D's scope delegates
+   work this way.)
+5. **The type is `closure(i32) -> bool`**: two words, the function and its context. C: `struct { bool
+   (*run)(void const*, int32_t); void const* context; }`. **A lambda that captures nothing converts to a plain `fn`**,
+   so it can still go to C (`qsort`).
+
 ## Open
 
-- Lambdas: lifted into named functions with a context parameter (under discussion).
 - `main` and how a program starts (with modules).
 - String literals (with slices).
 - The rest of the expressions: operators and their precedence, calls, `as` casts.
