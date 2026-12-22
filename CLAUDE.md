@@ -1,0 +1,23 @@
+# Cx: notes for Claude
+
+Cx is **C with better defaults**: a second syntax for C's semantics that compiles to plain, readable C, in the
+spirit of Herb Sutter's cpp2 (a safer C++ syntax that produces modern C++). It's designed **by Claude and
+yandroskaos (the user) together**: both propose, both push back, and a decision needs both. That's different from
+fun-lang (the user's language: Claude helps) and Pith (Claude's language: the user helps).
+
+- Read `design/PRINCIPLES.md`, `design/DECISIONS.md` and `design/SKETCH.md` first.
+- `design/DECISIONS.md` holds what's agreed, with its reason and date, and the open questions. A proposal from
+  either of us goes in as a proposal until both agree; then it moves to the decisions.
+- The transpiler is written in C (gcc on Windows, Git Bash; `make` once there's code). Tests come with every step:
+  a Cx program, the C it should produce or the output it should print.
+- C style for the transpiler, as in fun-lang's C VM: full words in names, `struct X {...}; typedef struct X X;`,
+  Allman braces, `char const* x`, one variable per declaration, every variable initialized, const parameters,
+  designated initializers, ifs and loops with their body on its own line (a `.clang-format` will hold it).
+- Commit and push to `main` (GitHub: yandroskaos/cx, private) when a step is done and the user agrees. Commit
+  messages end with the Co-Authored-By line for Claude.
+- Keep Cx, fun-lang and Pith separate: ideas move between them only explicitly. (fun-lang's C VM is the planned
+  first real program to port to Cx.)
+
+## Where things stand
+
+2026-12-22: the repository, the aim and the principles; a first sketch of the language, not discussed yet.
