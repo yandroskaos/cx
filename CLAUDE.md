@@ -23,4 +23,5 @@ fun-lang (the user's language: Claude helps) and Pith (Claude's language: the us
 2026-12-22: the repository, the aim and the principles, and the first decisions: declarations and mutability
 (`let`/`var`, `*T`/`^T`, `[]T`/`[^]T`, `fn`, `type`, `*p`), then type inference and literal types (untyped
 literals, `isize` by default, `&x` keeps `x`'s mutability), then loops (`for` over ranges and slices, `while` with
-a step, `loop`, `0..n reversed`, `for ^item`, `as label`). The rest of `design/SKETCH.md` is still a proposal.
+a step, `loop`, `0..n reversed`, `for ^item`, `as label`), then statements (`if` as an expression, null checks
+that narrow, `match` for `switch`, no `++`/`--`/`goto`). The rest of `design/SKETCH.md` is still a proposal.

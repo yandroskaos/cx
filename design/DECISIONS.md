@@ -130,11 +130,53 @@ for row in rows as outer
 8. **Braces are always required, and conditions take no parentheses.** Why: a body that only looks like it's
    inside the loop (or the if) is gone ("goto fail").
 
+### Statements (2026-12-22)
+
+```
+if count > 0 { ... } else if count == 0 { ... } else { ... }
+sign := if x < 0 { -1 } else { 1 };          // if as an expression: C's ?:
+total += value;                               // no ++ or --
+if (flags & MASK) == 0 { ... }               // parentheses required: & mixed with ==
+
+var cursor: ?*Node = head;
+while cursor != null
+{
+    total += cursor.value;                    // narrowed: checked, unchanged since
+    cursor = cursor.next;                     // assigned: ?*Node again from here
+}
+```
+
+1. **`if`: braces required, no parentheses, and the condition must be a `bool`** (`if count` is an error; write
+   `if count != 0`). Why: no implicit conversions, so no truthiness either.
+2. **`if` is also an expression**, `if c { a } else { b }`, and replaces `?:`. Why: reads better, nests without
+   puzzles (`a ? 1 : b ? -1 : 0`), and leaves `?` meaning only "nullable". C: `?:`.
+3. **Checking for null narrows the place checked, under its own name**, for as long as nothing could have changed
+   it: a `let` or a parameter stays narrowed; a `var` until it's assigned or its address is taken; a field until
+   it's assigned, or until any call or write through a pointer in between. Narrowing follows early exits (`if p ==
+   null { return; }`), `&&`, and the `else` side of `== null`. Where the compiler can't keep it, the error says
+   what may have changed it. Why: no second name for the same thing (Swift's `if let` fills code with them), and
+   the rule is one sentence; structured control flow (no `goto`) makes it straightforward to follow. C: a plain
+   `!= NULL`; the narrowing is the compiler's.
+4. **`match` replaces `switch`**: no fallthrough, several values per case, exhaustive (every enum value, or an
+   `else`), constants as cases. Its syntax is settled with sum types, which need it too. C: a `switch` with a
+   `break` in every case.
+5. **Assignment is a statement, not an expression**: no `if x = y`, no `a = b = c`, no comma operator. The
+   compound assignments (`+= -= *= /= %= &= |= ^= <<= >>=`) stay.
+6. **No `++` or `--`**: `i += 1`. Why: they're how two changes end up in one expression (`items[length++] =
+   x`), and ranges took most of their uses.
+7. **No `goto`.** Why: its uses are covered by labelled `break` and `continue`, `defer` (for cleanup) and `loop`
+   with `match` (for state machines). It can come back if a real need shows up.
+8. **Mixing bitwise operators (`& | ^ << >>`) with comparisons needs parentheses**: `x & mask == 0` is an error.
+   Why: C's precedence makes it `x & (mask == 0)`; requiring parentheses keeps the meaning a C reader expects,
+   rather than changing the precedence silently.
+9. **`return`, `break`, `continue`, blocks and `;` are as in C.** Returning several values is for later.
+
 ## Open
 
 - Function types and function pointers (something like `fn(i32) -> i32`).
 - String literals (with slices).
-- The other statements (if, switch or match, return, assignment operators).
+- The rest of the expressions: operators and their precedence, calls, `as` casts.
+- `match`'s syntax (with sum types).
 - The rest of SKETCH.md: initialization, sum types, generics, modules, defer, conversions, uniform calls.
 - The first milestone.
 - Interop details: declaring C functions in Cx by hand, or reading C headers.
