@@ -29,4 +29,5 @@ that narrow, `match` for `switch`, no `++`/`--`/`goto`), then function types (`f
 function pointer, `-> never`), lambdas (lifted, non-escaping, `closure(...) -> T`), and string literals (untyped: `[*]u8`
 or `*c_char`; `\\` lines for multi-line text), and slices and arrays (checked `usize` indexing, `s[a..b]`,
 `[N]T` values, `buffer[..]`, `equal`), and views and owners (`*T`/`[*]T`, `^T`/`[^]T`, `@T`/`[@]T`, linear owners), and allocation (`new`, `try new`, `free`,
-`resize`, `take`, shells). The rest of `design/SKETCH.md` is still a proposal.
+`resize`, `take`, shells), struct literals (every field, `..`
+for zeros) and `defer` (block-scoped, copied before every exit). The rest of `design/SKETCH.md` is still a proposal.

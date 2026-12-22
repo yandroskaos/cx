@@ -449,10 +449,63 @@ Node* const node = cx_allocate(sizeof(Node));   // malloc, stopping the program 
 10. **Owners from C** (`strdup`, a library's `create`) are declared `?@T`, and go to `free` or to the library's
    own `destroy` declared as taking an `@T` (with interop).
 
+### Struct literals (2026-12-22)
+
+```
+origin := Point { x = 0, y = 0 };               // C: (Point){.x = 0, .y = 0}
+config := Config { size = 64, .. };             // the rest are zeros, on purpose
+var table: [256]u8 = [1, 2, ..];                // array literal, then zeros
+list := new List { head = node, .. };           // node is moved in
+```
+
+1. **`Type { field = value, ... }`, with `=`** (`:` means "has the type"), fields in any order. C: a compound literal
+   with designated initializers, in the order written.
+2. **Every field must be written; `..` zeroes the rest on purpose**, and only when zero is valid for all of them
+   (numbers, `bool`, `?` pointers, empty slices, arrays of those). Why: C's silent zeros would make a non-null
+   pointer or an owner null, and a new field would get a zero everywhere without anyone noticing.
+3. **The type name is always written**, for now: `{` also opens blocks; leaving it out can come once the parser
+   shows it isn't ambiguous.
+4. **Array literals: `[1, 2, 3]`**, the length matching the type's, or ended with `..` for zeros.
+5. **An owner written into a literal is moved in.**
+6. **No default values in struct declarations** for now (C has none; with initialization).
+
+### Defer (2026-12-22)
+
+```
+fn read() -> i32
+{
+    buffer := new [4096]u8;
+    defer free(buffer);
+    if fill(buffer[..]) == 0 { return -1; }
+    return parse(buffer[..]);
+}
+```
+
+C:
+
+```c
+int32_t read(void)
+{
+    uint8_t* const buffer = ...;
+    if (fill(...) == 0) { free(buffer); return -1; }
+    int32_t const result = parse(...);    // the value is computed before the cleanup
+    free(buffer);
+    return result;
+}
+```
+
+1. **`defer statement;` or `defer { ... }` runs when its block exits**, in reverse order of the defers. The block,
+   not the function (Zig, not Go): a defer in a loop runs on every pass.
+2. **In C, the deferred code is copied before every way out of the block** (its end, each `return`, `break` and
+   `continue`), a returned value computed first. Why: what you'd write by hand; a `goto cleanup` is shorter but
+   harder to follow.
+3. **A defer body can't leave**: no `return`, `break` or `continue` in it.
+4. **`defer free(x)` is `x`'s use-up on every path**: `x` can still be viewed after it, not moved or freed again.
+5. **A call to a `-> never` function doesn't run the defers**: it doesn't return (C's `exit`).
+
 ## Open
 
-- Struct literals: `Node { value = 5, next = null }` (used above; with initialization).
-- `defer`.
+- Errors: how a function fails, and cleanup only on failure (Zig's `errdefer`), under discussion.
 - `main` and how a program starts (with modules).
 - `unsafe`: making a slice from a pointer and a length, and the rest of what it allows.
 - The rest of the expressions: operators and their precedence, calls, `as` casts.
