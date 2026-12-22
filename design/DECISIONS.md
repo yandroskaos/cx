@@ -287,10 +287,43 @@ size_t count_above(Slice_i32 const values, int32_t const limit)
    (*run)(void const*, int32_t); void const* context; }`. **A lambda that captures nothing converts to a plain `fn`**,
    so it can still go to C (`qsort`).
 
+### String literals (2026-12-22)
+
+```
+greeting := "hello";              // []u8, length 5
+size := "é".length;               // 2: UTF-8 bytes
+puts("hello");                    // the same kind of literal as a C string: *c_char, zero-terminated
+var buffer: [16]u8 = "hello";     // a writable copy; the rest is zeros
+newline: u8 = '\n';
+
+usage :=
+    \\usage: fun FILE
+    \\  runs FILE's main
+;
+```
+
+1. **A string literal is its UTF-8 bytes, stored statically, and untyped**: it becomes a read-only `[]u8` (the
+   default) or a `*c_char` when that's what its use expects. Every literal ends in a zero byte, so the C string is
+   always safe. Why: the same rule as numeric literals (the use decides), and C functions take literals with no
+   conversion. Only literals: a `[]u8` from anywhere else needs an explicit step to become a C string (interop).
+   C: `(Slice_u8){.items = (uint8_t const*)"hello", .length = 5}`, or the plain `"hello"`.
+2. **Literals are read-only**: no `[^]u8` comes from one (writing a literal is undefined in C). A writable copy is
+   an array initialized from it, `var buffer: [16]u8 = "hello"`: zeros after it, an error if it doesn't fit.
+3. **Escapes: `\n \t \r \\ \" \' \0`, `\xFF` for a byte, `\u{1F600}` for a code point** (written as its UTF-8
+   bytes). No octal escapes (`\012` reads like a decimal number).
+4. **A character literal is one ASCII character or one escape**, an untyped integer. `'é'` is an error: its value
+   (233) isn't the bytes `"é"` holds; write `'\u{E9}'` (the code point) or `0xC3` (a byte).
+5. **No implicit joining of adjacent literals** (C's `"a" "b"`). Why: a missing comma in a list of strings silently
+   joins two of them.
+6. **Multi-line text is a run of lines each starting with `\\`** (as in Zig): each line gives what follows its
+   `\\`, raw (no escapes), and the lines are joined with `\n` (none after the last; an empty `\\` line adds one).
+   What's before the `\\` is the code's indentation, not the text's. Why: no rule for stripping indentation, and
+   no closing delimiter that the text could contain. C: one literal per line, `"usage: fun FILE\n" "  runs..."`.
+
 ## Open
 
 - `main` and how a program starts (with modules).
-- String literals (with slices).
+- `==` on slices: comparing contents, or not allowed (with slices).
 - The rest of the expressions: operators and their precedence, calls, `as` casts.
 - `match`'s syntax (with sum types).
 - The rest of SKETCH.md: initialization, sum types, generics, modules, defer, conversions, uniform calls.
