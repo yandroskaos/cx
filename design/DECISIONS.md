@@ -549,6 +549,60 @@ ReadError read_header(File* const file, Header* const result);
 6. **Bugs aren't errors**: a failed check (an index, overflow) stops the program; `fails` is for expected failures
    (a missing file, bad input). (Joe Duffy, "The Error Model".)
 
+### Sum types and match (2026-12-22)
+
+```
+type Color = enum { red; green; blue; };
+type Value = enum
+{
+    number: f64;
+    string: @String;
+    list: ^List;
+    pair: struct { first: i32; second: i32; };
+    nothing;
+};
+
+v := Value.number(3.5);
+match value
+{
+    number { total += value.number; }          // value.number only exists in this arm
+    string, list { count += 1; }
+    nothing { }
+}
+match token := next_token() { ... }            // an expression gets a name once
+if value is number { use(value.number); }
+name := match color { red { "red" } green { "green" } blue { "blue" } };
+```
+
+C:
+
+```c
+enum ValueKind { Value_number, Value_string, Value_list, Value_pair, Value_nothing };
+struct Value
+{
+    enum ValueKind kind;
+    union { double number; String* string; List* list; struct { int32_t first; int32_t second; } pair; };
+};
+```
+
+1. **`enum` is both the plain enum and the sum type**: a case is a name, or a name with a type (written like a
+   field). A plain enum is a C `enum` (values can be set for interop: `red = 1`); one with data is a tag and a C11
+   anonymous union. **C's untagged `union` exists only for interop.** Why: one concept, not two; reading the wrong
+   member is the bug a sum type removes.
+2. **Values are made with the type's name: `Value.number(3.5)`, `Value.nothing`, `Color.red`** (as struct literals).
+3. **`match` narrows the matched name itself; there are no bindings**: in the `number` arm `value.number` is
+   allowed, elsewhere it's a compile error. An expression is named once, `match name := expression`; one case
+   alone is `if value is number`. The narrowing ends when something could change the value, by the rules of null
+   checks. Why: no second name for the same thing, as with null checks.
+4. **Arms are `pattern { block }`, as in `if`**, so `match` is an expression the same way. Several cases share an
+   arm (`string, list`); `else` takes the rest; every case must be handled; no fallthrough. On integers, constants
+   and ranges (`'0'..'9'`).
+5. **A case holding an owner makes the value own it** (it must be used up). Matching through a view lends it (in
+   the arm, `value.string` is a view); moving it out of a value you hold leaves a shell, as with fields.
+6. **Later**: `?T` for values that aren't pointers (generics), errors with data (a sum type after `fails`), nested
+   patterns (`pair { first = 0 }`).
+
+## Open
 
 - `main` and how a program starts (with modules).
 - `unsafe`: making a slice from a pointer and a length, and the rest of what it allows.
