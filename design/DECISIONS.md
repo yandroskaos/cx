@@ -615,9 +615,10 @@ first := values[limit];                       // fine: limit takes usize here
    would also read as casting `n` to a type `outer`.
 2. **A struct literal directly in the head of an `if`, `while`, `for` or `match` needs parentheses.** Why: the
    parser can't tell which `{` starts the body. (Rust's rule.)
-3. **Only the outermost mark narrows on its own**: `^^T` to `*^T`, `*^T` to `**T`, `[^]T` to `[*]T`; never `^^T` to
-   `^*T`, or `[^]^T` to `[^]*T`. Why: through the narrowed slot a read-only pointer could be stored where others
-   see a `^`, and written through. (C refuses `T**` to `T const**` for the same reason.)
+3. **A mark narrows on its own (`^` to `*`) only if every mark outside it is `*` after the conversion**: `^^T` to
+   `*^T`, `^^T` to `**T`, `*^T` to `**T`, `[^]T` to `[*]T`; never `^^T` to `^*T`, or `[^]^T` to `[^]*T`. Why: with a
+   `^` left outside, a read-only pointer could be stored into a slot that others see as holding a `^`, and then
+   written through (`*q = &constant; *p = 7;`). C refuses `T**` to `T const**` for this reason; this is C++'s rule.
 4. **Owners can't be items of arrays or slices** (no `[@]@T`, no `[N]@T`), for now. Why: linearity tracks owners by
    name, and items have none; collections of nodes have one owner of the whole and hand out views.
 5. **A `let` initialized by a constant expression is an untyped constant**: it takes its type where it's used,
