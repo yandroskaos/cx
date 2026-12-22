@@ -550,10 +550,9 @@ ReadError read_header(File* const file, Header* const result);
    (a missing file, bad input). (Joe Duffy, "The Error Model".)
 
 
-- Sum types and `match`'s syntax (under discussion).
 - `main` and how a program starts (with modules).
 - `unsafe`: making a slice from a pointer and a length, and the rest of what it allows.
 - The rest of the expressions: operators and their precedence, calls, `as` casts.
-- The rest of SKETCH.md: initialization, sum types, generics, modules, defer, conversions, uniform calls.
+- The rest of SKETCH.md: generics, modules, conversions, uniform calls.
 - The first milestone.
 - Interop details: declaring C functions in Cx by hand, or reading C headers.

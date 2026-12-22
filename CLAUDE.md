@@ -31,4 +31,5 @@ or `*c_char`; `\\` lines for multi-line text), and slices and arrays (checked `u
 `[N]T` values, `buffer[..]`, `equal`), and views and owners (`*T`/`[*]T`, `^T`/`[^]T`, `@T`/`[@]T`, linear owners), and allocation (`new`, `try new`, `free`,
 `resize`, `take`, shells), struct literals (every field, `..`
 for zeros) and `defer` (block-scoped, copied before every exit), and errors
-(`error { }` sets, `fails E`, `try`/`catch`, `errdefer`). The rest of `design/SKETCH.md` is still a proposal.
+(`error { }` sets, `fails E`, `try`/`catch`, `errdefer`), and sum types (`enum` with data, `match` narrowing the
+name, arms as blocks). The rest of `design/SKETCH.md` is still a proposal.
