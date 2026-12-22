@@ -21,4 +21,5 @@ fun-lang (the user's language: Claude helps) and Pith (Claude's language: the us
 ## Where things stand
 
 2026-12-22: the repository, the aim and the principles, and the first decisions: declarations and mutability
-(`let`/`var`, `*T`/`^T`, `[]T`/`[^]T`, `fn`, `type`, `*p`). The rest of `design/SKETCH.md` is still a proposal.
+(`let`/`var`, `*T`/`^T`, `[]T`/`[^]T`, `fn`, `type`, `*p`), then type inference and literal types (untyped
+literals, `isize` by default, `&x` keeps `x`'s mutability). The rest of `design/SKETCH.md` is still a proposal.

@@ -53,10 +53,46 @@ var count: i32 = 0;                  // mutable
    C's `->`). Reading through `*p` works with either pointer; writing (`*q = 5`) needs a `^`. Why: the most
    readable, and the check comes from the type, as in C.
 
+### Type inference and literal types (2026-12-22)
+
+```
+let limit = 10;              // isize: no context, so the default
+var count: u8 = 0;           // u8: the literal takes the declared type
+size := 1 << 40;             // isize, computed exactly before it gets its type
+x: u8 = 300;                 // error: 300 doesn't fit a u8
+ratio: f64 = 1;              // fine: an integer literal can become a float
+whole: i32 = 2.0;            // error: a literal with a fraction never becomes an integer
+p := &count;                 // ^u8: count is var
+q: *u8 = &count;             // read-only on purpose: ^ converts to * on its own
+```
+
+1. **Inference leaves the type out**: `let x = v`, `var x = v`, and `x := v` when `let` is left out too (`:=`
+   is `name: type = value` without the type; the `:` stays, since `x = v` is an assignment). Why: no new
+   operator, only an optional part.
+2. **Variables may infer their type; parameters, return types and fields never do.** Why: a signature or a
+   struct is the interface you read to learn what something takes and holds, and C needs it written anyway.
+3. **Literals are untyped until their use gives them a type** (a declared type, a parameter, the other operand),
+   and must fit it, checked when compiling: no silent wrapping. Constant expressions are computed exactly
+   before they get a type. Why: with no implicit conversions, a literal with a fixed type would need a cast
+   for every variable of another type. (Go does the same.)
+4. **With no context, an integer is `isize` and a number with a fraction is `f64`.** Why: the machine's word,
+   as Go does, rather than C's `int`.
+5. **Integers can become floats; a literal with a fraction never becomes an integer**, not even `2.0`. Why: an
+   integer variable should only ever hold what was written as an integer.
+6. **No suffixes** (`5u8`): the type comes from the declaration, or from `as` (`5 as u8`).
+7. **`true` and `false` are `bool`; `'a'` is an untyped integer; `null` takes its type from its use** (so
+   `x := null` is an error).
+8. **`&x` gives the most the place allows: `^T` when `x` is `var`, `*T` when it's `let`.** Narrowing to `*T`
+   is a conversion that's always allowed. Why: inference never invents a write access, and never loses one
+   without saying so.
+
+Known rough edge: an inferred `isize` against a `usize` length (`i < values.length`) is an error, since there
+are no implicit conversions. Loops that infer their index from the range they walk should cover the common case.
+
 ## Open
 
 - Function types and function pointers (something like `fn(i32) -> i32`).
-- Type inference: `x := value` (used in examples, not agreed), and the type of a bare literal such as `0`.
+- String literals (with slices).
 - Loops and the other statements.
 - The rest of SKETCH.md: initialization, sum types, generics, modules, defer, conversions, uniform calls.
 - The first milestone.
