@@ -11,6 +11,43 @@ they're agreed.
 - **2026-12-22: the name is Cx**, and it's designed by both of us together (neither leads alone).
 - **2026-12-22: a private repository, `yandroskaos/cx`**, set up like Pith's (design notes, then the code).
 
+### Simple types (2026-12-22)
+
+| Cx | C |
+|---|---|
+| `i8` `i16` `i32` `i64` | `int8_t` `int16_t` `int32_t` `int64_t` |
+| `u8` `u16` `u32` `u64` | `uint8_t` `uint16_t` `uint32_t` `uint64_t` |
+| `isize` | `ptrdiff_t` |
+| `usize` | `size_t` |
+| `f32` `f64` | `float` `double` |
+| `bool` | `bool` |
+| `void` (only behind a pointer: `*void`, `^void`) | `void` |
+
+```
+hash = (hash ^ byte) *% 1099511628211;     // wraps on purpose: FNV-1a
+total += price;                            // overflow stops the program, in every build
+```
+
+1. **Integers have their size in their name**: `i8` to `i64`, `u8` to `u64`, and `isize`/`usize` for the machine's
+   word (`isize` is the default for literals). **Floats are `f32` and `f64`**, **`bool` is its own type**. Why:
+   `int`, `long` and `short` change size with the platform, and `char` is signed or not depending on the compiler.
+2. **No `char`**: bytes are `u8`, and `'a'` is an untyped integer. **No `void` return type**: a function that returns
+   nothing has no `-> T`; `void` only exists behind a pointer.
+3. **C's own types, `c_int`, `c_long`, `c_char` and the rest, exist only to declare C functions**; values convert to
+   and from them at the boundary. (Rust's FFI does the same.)
+4. **Overflow is an error in every build, signed and unsigned**: the program stops. Why: in C, signed overflow is
+   undefined and unsigned overflow wraps silently; either way a wrong number goes on. C: `__builtin_add_overflow`
+   and the like, so the generated C never has undefined behaviour.
+5. **`+%`, `-%` and `*%` wrap on purpose** (two's complement). Why: hashes and checksums need it, and the operator
+   says it's intended. (Zig has the same operators.)
+6. **Division by zero, and shifting by the type's width or more, are errors in every build.** Why: both are
+   undefined in C.
+7. **Converting between number types takes `as` and is checked**: `300 as u8` stops the program rather than giving
+   44. Cutting bits on purpose gets its own spelling (with conversions). **`bool` converts to a number with `as`**
+   (0 or 1); the other way is a comparison, `x != 0`.
+8. **A failed check stops the program with a message saying where in the Cx source** (file and line). (Claude's
+   addition when recording: to confirm.)
+
 ### Declarations and mutability (2026-12-22)
 
 ```

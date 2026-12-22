@@ -20,7 +20,8 @@ fun-lang (the user's language: Claude helps) and Pith (Claude's language: the us
 
 ## Where things stand
 
-2026-12-22: the repository, the aim and the principles, and the first decisions: declarations and mutability
+2026-12-22: the repository, the aim and the principles, and the first decisions: simple types (sized integers,
+checked overflow everywhere, `+%` to wrap), declarations and mutability
 (`let`/`var`, `*T`/`^T`, `[]T`/`[^]T`, `fn`, `type`, `*p`), then type inference and literal types (untyped
 literals, `isize` by default, `&x` keeps `x`'s mutability), then loops (`for` over ranges and slices, `while` with
 a step, `loop`, `0..n reversed`, `for ^item`, `as label`), then statements (`if` as an expression, null checks
