@@ -168,6 +168,8 @@ struct Node
         struct
         {
             Token const* name;
+            Token const** modules; // lexer.Token: the modules' names before it
+            size_t module_count;
         } type_name;
         struct
         {
@@ -337,8 +339,10 @@ struct Node
         } field_access;
         struct
         {
-            Token const* type_name;
-            Token const* case_name; // Expr.binary { ... }: an enum's case whose data has fields
+            Token const** path; // the names before {: Type, module.Type, Type.case, module.Type.case
+            size_t path_length;
+            Token const* type_name; // the checker's reading of the path: the type's name
+            Token const* case_name; // and an enum's case whose data has fields (Expr.binary { ... })
             Nodes fields;           // field values
             bool zero_rest; // .. at the end
         } struct_literal;

@@ -226,6 +226,11 @@ static void print_node(Node const* const node, size_t const depth, char const* c
             return;
         case NODE_TYPE_NAME:
             fputs("type name ", stdout);
+            for (size_t index = 0; index < node->as.type_name.module_count; index++)
+            {
+                print_name(node->as.type_name.modules[index]);
+                putchar('.');
+            }
             print_name(node->as.type_name.name);
             putchar('\n');
             return;
@@ -457,11 +462,13 @@ static void print_node(Node const* const node, size_t const depth, char const* c
             return;
         case NODE_STRUCT_LITERAL:
             fputs("struct literal ", stdout);
-            print_name(node->as.struct_literal.type_name);
-            if (node->as.struct_literal.case_name != NULL)
+            for (size_t index = 0; index < node->as.struct_literal.path_length; index++)
             {
-                putchar('.');
-                print_name(node->as.struct_literal.case_name);
+                if (index > 0)
+                {
+                    putchar('.');
+                }
+                print_name(node->as.struct_literal.path[index]);
             }
             fputs(node->as.struct_literal.zero_rest ? " .." : "", stdout);
             puts(parentheses);

@@ -1,0 +1,15 @@
+use lexer;
+use numbers.checked;
+
+pub type Problem = error { ..lexer.LexError, ..numbers.checked.ArithmeticError };
+pub type Parser = struct { lexer: lexer.Lexer; token: lexer.Token; };
+
+pub fn calculate(text: [*]u8) -> i64 fails Problem
+{
+    var parser = Parser { lexer = lexer.Lexer { text = text, at = 0 }, token = lexer.Token.end };
+    let box = new lexer.Lexer { text = text, at = 0 };
+    let pair = lexer.Token.pair { first = 1, second = 2 };
+    let sum = try checked.add(1, numbers.checked.largest);
+    let tokens: [*]lexer.Token = [..];
+    return sum;
+}

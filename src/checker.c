@@ -2491,6 +2491,9 @@ static bool zero_is_valid(Checker* const checker, Type const* const type)
 
 static Type const* check_struct_literal(Checker* const checker, Node* const node)
 {
+    Node* const literal = node;
+    literal->as.struct_literal.type_name = literal->as.struct_literal.path[0];
+    literal->as.struct_literal.case_name = literal->as.struct_literal.path_length > 1 ? literal->as.struct_literal.path[1] : NULL;
     Token const* const name = node->as.struct_literal.type_name;
     Symbol* const symbol = lookup(checker, name);
     if (symbol == NULL || symbol->kind != SYMBOL_TYPE)

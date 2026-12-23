@@ -232,9 +232,15 @@ static Node* parse_error_type(Parser* const parser)
     {
         if (accept(parser, TOKEN_RANGE))
         {
-            Node* const include = new_node(parser, NODE_TYPE_NAME, current(parser)->position);
-            include->as.type_name.name = expect_name(parser, "after .. in an error set");
-            nodes_push(parser->arena, &node->as.error_type.includes, include);
+            if (!check(parser, TOKEN_IDENTIFIER))
+            {
+                fail_expected(parser, "a name", "after .. in an error set");
+            }
+            nodes_push(parser->arena, &node->as.error_type.includes, parse_type(parser)); // a set's name: lexer.LexError
+            if (node->as.error_type.includes.items[node->as.error_type.includes.length - 1]->kind != NODE_TYPE_NAME)
+            {
+                report_error(current(parser)->position, "an error set includes another by its name");
+            }
         }
         else
         {
@@ -312,8 +318,26 @@ static Node* parse_type(Parser* const parser)
             {
                 return parse_error_type(parser);
             }
+            // lexer.Token: names of modules, then the type's
             Node* const node = new_node(parser, NODE_TYPE_NAME, token->position);
             node->as.type_name.name = advance(parser);
+            size_t count = 0;
+            while (check(parser, TOKEN_DOT) && peek_kind(parser, 1) == TOKEN_IDENTIFIER)
+            {
+                advance(parser);
+                count++;
+                node->as.type_name.name = advance(parser);
+            }
+            if (count > 0)
+            {
+                Token const** const modules = arena_allocate(parser->arena, count * sizeof(Token const*));
+                for (size_t index = 0; index < count; index++)
+                {
+                    modules[index] = &parser->tokens->items[parser->position - (count - index) * 2 - 1];
+                }
+                node->as.type_name.modules = modules;
+                node->as.type_name.module_count = count;
+            }
             return node;
         }
         default:
@@ -403,14 +427,40 @@ static void check_no_increment(Parser const* const parser, Token const* const fi
     }
 }
 
+// Whether a struct literal starts here: Name { or Name.Name... {, outside a head
+static bool at_struct_literal(Parser const* const parser)
+{
+    if (parser->in_head || !check(parser, TOKEN_IDENTIFIER))
+    {
+        return false;
+    }
+    size_t offset = 1;
+    while (peek_kind(parser, offset) == TOKEN_DOT && peek_kind(parser, offset + 1) == TOKEN_IDENTIFIER)
+    {
+        offset += 2;
+    }
+    return peek_kind(parser, offset) == TOKEN_LEFT_BRACE;
+}
+
+// Type { ... }, and its qualified forms: module.Type { }, Type.case { }, module.Type.case { }
 static Node* parse_struct_literal(Parser* const parser)
 {
     Node* const node = new_node(parser, NODE_STRUCT_LITERAL, current(parser)->position);
-    node->as.struct_literal.type_name = advance(parser);
-    if (accept(parser, TOKEN_DOT))
+    size_t const first = parser->position;
+    size_t length = 1;
+    advance(parser);
+    while (accept(parser, TOKEN_DOT))
     {
-        node->as.struct_literal.case_name = advance(parser);
+        advance(parser);
+        length++;
     }
+    Token const** const path = arena_allocate(parser->arena, length * sizeof(Token const*));
+    for (size_t index = 0; index < length; index++)
+    {
+        path[index] = &parser->tokens->items[first + index * 2];
+    }
+    node->as.struct_literal.path = path;
+    node->as.struct_literal.path_length = length;
     advance(parser);
     Context const saved = enter_brackets(parser);
     while (!check(parser, TOKEN_RIGHT_BRACE))
@@ -469,12 +519,7 @@ static Node* parse_primary(Parser* const parser)
     switch (current_kind(parser))
     {
         case TOKEN_IDENTIFIER:
-            if (peek_kind(parser, 1) == TOKEN_LEFT_BRACE && !parser->in_head)
-            {
-                return parse_struct_literal(parser);
-            }
-            // Expr.binary { ... }: a case's data given by its fields
-            if (peek_kind(parser, 1) == TOKEN_DOT && peek_kind(parser, 2) == TOKEN_IDENTIFIER && peek_kind(parser, 3) == TOKEN_LEFT_BRACE && !parser->in_head)
+            if (at_struct_literal(parser))
             {
                 return parse_struct_literal(parser);
             }
@@ -591,7 +636,7 @@ static Node* parse_new(Parser* const parser)
         node->as.new_value.item = parse_type(parser);
         return node;
     }
-    if (!check(parser, TOKEN_IDENTIFIER) || peek_kind(parser, 1) != TOKEN_LEFT_BRACE || parser->in_head)
+    if (!at_struct_literal(parser))
     {
         fail_expected(parser, "a struct literal (new T { ... }) or [n]T", "after new");
     }

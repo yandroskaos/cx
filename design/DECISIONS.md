@@ -982,6 +982,54 @@ than one file, as it is in fun-lang.
     keep the count of allocations right.
 11. **A block's last call without `;` in a statement is emitted as a statement**, before the block's defers.
 
+### The fourth milestone (2026-12-23)
+
+Modules: `calc` split into files, with the same input and output, so only the split is new.
+
+```
+tests/programs/calc/main.cx             // reads lines, prints values or errors' names; use parser;
+tests/programs/calc/lexer.cx            // pub type Token, Lexer, fn next; pub type LexError = error { syntax, overflow }
+tests/programs/calc/numbers/checked.cx  // pub fn add, subtract, multiply, divide; pub type ArithmeticError
+tests/programs/calc/parser.cx           // pub fn calculate; pub type Problem = error { ..lexer.LexError, ..checked.ArithmeticError }
+```
+
+| Area | In milestone 4 |
+|---|---|
+| Parser | qualified names in types and literals: `lexer.Token`, `lexer.Token.number(5)`, `lexer.Lexer { ... }` |
+| Checker | a global scope per module; `use` declares the module's name; only `pub` names through it; cycles; `main` only in the root |
+| Emitter | a `.c` and a `.h` per module; `pub` names with their module's prefix; one shared header for the program's types |
+| Driver | `cx main.cx [-o DIR]` follows the uses, writes every module, rewrites only what changed |
+| Tests | folder programs in `tests/programs/NAME/`; checker tests of several files in `tests/modules/NAME/` |
+
+1. **Paths start at the root's folder** (the file given to `cx`): `use numbers.checked;` is `numbers/checked.cx` there,
+   whoever writes it. Why: a module has one name in the whole program (`numbers_checked` in C).
+2. **A module is reached by its last name, or by its full path**: after `use numbers.checked;`, both `checked.add(...)`
+   and `numbers.checked.add(...)`; the C name keeps the full path (`numbers_checked_add`). Two uses with the same last
+   name are an error (aliases later). Why: the short form for every day, the long one where it reads better.
+3. **One shared header, `cx.h`, has every type of the program**: the runtime, the error enum, every module's structs and
+   enums, and the generated slices, arrays, closures and function types. A module's `.h` has its `pub` functions'
+   prototypes and `pub` globals (`extern`). Why: generated types are shared between modules and need the structs
+   first, and cycles cost nothing. The cost: changing a type recompiles everything (decision 6 of the modules).
+4. **Every type outside the root module has its module's prefix in C, `pub` or not** (`lexer_Token`), so two modules
+   can each have a private `State`; functions are as decided (a private one `static` with its bare name). The root
+   module's names stay bare.
+5. **No field privacy yet**: a `pub` struct shows all its fields.
+6. **Output**: `cx main.cx -o DIR` writes `DIR/main.c`, `DIR/lexer.c`, `DIR/lexer.h`, `DIR/numbers/checked.c`, ... and
+   `cx.h`, keeping the source's folders; without `-o`, next to each source. A file whose content is the same isn't
+   written again, so `make` recompiles only what changed.
+7. **`--tree`, `--check` and `--c` print every module**, each after a `// module lexer` line. A single file is a
+   program of one module: every test so far stays as it is.
+8. **Later**: aliases (`use p = compiler.parser;`), libraries outside the root's folder, field privacy, and the port of
+   fun-lang's lexer (milestone 5).
+
+### Parser details for the fourth milestone (2026-12-23)
+
+1. **A struct literal keeps its whole path of names, and the checker reads it**: the parser can't tell `lexer.Lexer { }`
+   (module and type) from `Expr.binary { }` (type and case).
+2. **Qualified values need no syntax of their own**: `lexer.next(x)`, `numbers.checked.largest` and `lexer.Token.end` are
+   field accesses, and the checker tells a module from a value.
+3. **In a type, every name before the last is a module's**: `a.b.T` is the type `T` of the module `a.b`.
+
 ## Open
 
 - Implementation: a fallback for overflow checks where there are no gcc/clang builtins (C23's `ckd_add`, or emitted

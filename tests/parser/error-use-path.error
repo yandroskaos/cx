@@ -1,0 +1,1 @@
+tests/parser/error-use-path.cx:1:13: error: expected a name after the dot, found ';'

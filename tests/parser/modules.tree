@@ -1,0 +1,60 @@
+file
+  use lexer
+  use numbers.checked
+  type Problem pub
+    error
+      type name lexer.LexError
+      type name numbers.checked.ArithmeticError
+  type Parser pub
+    struct
+      field lexer
+        type name lexer.Lexer
+      field token
+        type name lexer.Token
+  fn calculate pub
+    parameter text
+      slice [*]
+        type name u8
+    result: type name i64
+    fails: type name Problem
+    body: block
+      var parser
+        value: struct literal Parser
+          value lexer
+            struct literal lexer.Lexer
+              value text
+                name text
+              value at
+                integer 0
+          value token
+            field access .end
+              field access .Token
+                name lexer
+      let box
+        value: new
+          struct literal lexer.Lexer
+            value text
+              name text
+            value at
+              integer 0
+      let pair
+        value: struct literal lexer.Token.pair
+          value first
+            integer 1
+          value second
+            integer 2
+      let sum
+        value: try
+          call
+            callee: field access .add
+              name checked
+            integer 1
+            field access .largest
+              field access .checked
+                name numbers
+      let tokens
+        type: slice [*]
+          type name lexer.Token
+        value: array literal ..
+      return
+        name sum
