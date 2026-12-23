@@ -1,0 +1,2 @@
+fn g() { }
+fn f(c: bool) -> i32 { let x: i32 = if c { g(); } else { 2 }; return x; }

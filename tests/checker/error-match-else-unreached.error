@@ -1,0 +1,1 @@
+tests/checker/error-match-else-unreached.cx:2:64: error: every case is matched already: this else is never reached

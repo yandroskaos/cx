@@ -1,0 +1,1 @@
+tests/checker/error-closure-result.cx:1:11: error: a closure only goes in a parameter: it can't outlive the call it's passed to

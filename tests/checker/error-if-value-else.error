@@ -1,0 +1,1 @@
+tests/checker/error-if-value-else.cx:1:37: error: an if that gives a value needs an else

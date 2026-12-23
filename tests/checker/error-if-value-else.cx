@@ -1,0 +1,1 @@
+fn f(c: bool) -> i32 { let x: i32 = if c { 1 }; return x; }

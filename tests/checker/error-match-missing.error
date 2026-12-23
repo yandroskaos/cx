@@ -1,0 +1,1 @@
+tests/checker/error-match-missing.cx:2:29: error: blue isn't matched: match every case, or end with else

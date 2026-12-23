@@ -1,0 +1,1 @@
+fn f(text: [*]u8) -> [*]u8 { return from_c_string(text.items); }

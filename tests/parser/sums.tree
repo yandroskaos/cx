@@ -167,6 +167,14 @@ file
             call
               callee: name leak
               name x
+      let pair
+        value: struct literal Expr.binary
+          value operation
+            character 43
+          value left
+            name a
+          value right
+            name b
       let total
         value: if
           condition: true

@@ -1,0 +1,1 @@
+tests/checker/error-block-value-unused.cx:2:25: error: this gives a value that isn't wanted here: end it with ; to drop it

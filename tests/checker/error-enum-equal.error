@@ -1,0 +1,1 @@
+tests/checker/error-enum-equal.cx:2:45: error: Value has data: compare its case with is, or match it

@@ -1,0 +1,345 @@
+file
+  type Color
+    enum
+      case red
+      case green
+        value: integer 4 : untyped integer
+      case blue
+  type Token
+    enum
+      case number
+        type: type name i64
+      case operator
+        type: type name u8
+      case word
+        type: slice [*]
+          type name u8
+      case pair
+        type: struct
+          field first
+            type name i32
+          field second
+            type name i32
+      case end
+  type Problem
+    error
+      name syntax
+      name overflow
+  extern "stdlib.h"
+    fn abort
+      result: type name never
+  fn next
+    parameter text
+      slice [*]
+        type name u8
+    result: type name Token
+    body: block
+      if
+        condition: binary == : bool
+          field access .length : usize
+            name text : [*]u8
+          integer 0 : usize
+        then: block
+          return
+            field access .end : Token
+              name Token : Token
+      return
+        call : Token
+          callee: field access .operator : Token
+            name Token : Token
+          index : u8
+            name text : [*]u8
+            at: integer 0 : usize
+  fn weight
+    parameter token
+      type name Token
+    result: type name i64
+    body: block
+      match
+        value: name token : Token
+        arm
+          name number : Token
+          block
+            return
+              field access .number : i64
+                name token : Token
+        arm
+          name operator : Token
+          block
+            return
+              as : i64
+                field access .operator : u8
+                  name token : Token
+                type: type name i64
+        arm
+          name pair : Token
+          block
+            return
+              as : i64
+                binary + () : i32
+                  field access .first : i32
+                    field access .pair : Token.pair
+                      name token : Token
+                  field access .second : i32
+                    field access .pair : Token.pair
+                      name token : Token
+                type: type name i64
+        arm
+          name word : Token
+          name end : Token
+          block
+            return
+              integer 0 : i64
+  fn kind
+    parameter character
+      type name u8
+    result: type name u8
+    body: block
+      return
+        match : u8
+          value: name character : u8
+          arm
+            range : u8
+              character 48 : u8
+              character 57 : u8
+            block : u8
+              value: character 100 : u8
+          arm
+            range : u8
+              character 97 : u8
+              character 122 : u8
+            range : u8
+              character 65 : u8
+              character 90 : u8
+            block : u8
+              value: character 119 : u8
+          arm
+            character 32 : u8
+            block : u8
+              value: character 115 : u8
+          else
+            block : u8
+              value: character 63 : u8
+  fn parse
+    parameter text
+      slice [*]
+        type name u8
+    result: type name i64
+    fails: type name Problem
+    body: block
+      if
+        condition: binary == : bool
+          field access .length : usize
+            name text : [*]u8
+          integer 0 : usize
+        then: block
+          return
+            name syntax : Problem
+      return
+        integer 1 : i64
+  fn describe
+    parameter text
+      slice [*]
+        type name u8
+    result: slice [*]
+      type name u8
+    body: block
+      let value
+        value: catch problem : i64
+          call : i64
+            callee: name parse : fn([*]u8) -> i64 fails Problem
+            name text : [*]u8
+          block: block : never
+            return
+              match : [*]u8
+                value: name problem : Problem
+                arm
+                  name syntax : Problem
+                  block : [*]u8
+                    value: string "syntax" : [*]u8
+                arm
+                  name overflow : Problem
+                  block : [*]u8
+                    value: string "overflow" : [*]u8
+      let fallback
+        value: catch problem : i64
+          call : i64
+            callee: name parse : fn([*]u8) -> i64 fails Problem
+            name text : [*]u8
+          block: block : i64
+            value: if : i64
+              condition: binary == : bool
+                name problem : Problem
+                name overflow : Problem
+              then: block : i64
+                value: unary - : i64 = -1
+                  integer 1 : untyped integer
+              else: block : i64
+                value: integer 0 : i64
+      return
+        if : [*]u8
+          condition: binary > : bool
+            binary + : i64
+              name value : i64
+              name fallback : i64
+            integer 0 : i64
+          then: block : [*]u8
+            value: string "ok" : [*]u8
+          else: block : [*]u8
+            value: string "zero" : [*]u8
+  fn code
+    parameter color
+      type name Color
+    result: type name i32
+    body: block
+      let shade
+        type: type name i32
+        value: if : i32
+          condition: binary == : bool
+            name color : Color
+            field access .red : Color
+              name Color : Color
+          then: block : i32
+            value: integer 1 : i32
+          else: if : i32
+            condition: binary == : bool
+              name color : Color
+              field access .green : Color
+                name Color : Color
+            then: block : i32
+              value: integer 2 : i32
+            else: block : i32
+              value: integer 3 : i32
+      return
+        binary + : i32
+          name shade : i32
+          as : i32
+            name color : Color
+            type: type name i32
+  fn first
+    parameter text
+      slice [*]
+        type name u8
+    result: type name i64
+    body: block
+      match token
+        value: call : Token
+          callee: name next : fn([*]u8) -> Token
+          name text : [*]u8
+        arm
+          name number : Token
+          block
+            let doubled
+              value: binary * : i64
+                field access .number : i64
+                  name token : Token
+                integer 2 : i64
+            return
+              name doubled : i64
+        else
+          block
+      let token
+        value: struct literal Token.pair : Token
+          value first
+            integer 1 : i32
+          value second
+            integer 2 : i32
+      if
+        condition: binary && : bool
+          is pair : bool
+            name token : Token
+          binary > : bool
+            field access .first : i32
+              field access .pair : Token.pair
+                name token : Token
+            integer 0 : i32
+        then: block
+          return
+            as : i64
+              field access .second : i32
+                field access .pair : Token.pair
+                  name token : Token
+              type: type name i64
+      let value
+        type: type name i64
+        value: match : i64
+          value: name token : Token
+          arm
+            name number : Token
+            block : i64
+              value: field access .number : i64
+                name token : Token
+          arm
+            name end : Token
+            block : never
+              value: call : never
+                callee: name abort : fn() -> never
+          else
+            block : i64
+              value: unary - : i64 = -1
+                integer 1 : untyped integer
+      return
+        name value : i64
+  type Box
+    struct
+      field value
+        type name i64
+  type Tree
+    enum
+      case leaf
+        type: type name i64
+      case node
+        type: pointer @
+          type name Box
+  fn make
+    parameter value
+      type name i64
+    result: type name Tree
+    body: block
+      if
+        condition: binary > : bool
+          name value : i64
+          integer 10 : i64
+        then: block
+          return
+            call : Tree
+              callee: field access .node : Tree
+                name Tree : Tree
+              new : @Box
+                struct literal Box : Box
+                  value value
+                    name value : i64
+      return
+        call : Tree
+          callee: field access .leaf : Tree
+            name Tree : Tree
+          name value : i64
+  fn total
+    parameter value
+      type name i64
+    result: type name i64
+    body: block
+      match tree
+        value: call : Tree
+          callee: name make : fn(i64) -> Tree
+          name value : i64
+        arm
+          name leaf : Tree
+          block
+            return
+              field access .leaf : i64
+                name tree : Tree
+        arm
+          name node : Tree
+          block
+            let box
+              value: field access .node : @Box
+                name tree : Tree
+            defer
+              expression
+                call : void
+                  callee: name free : void
+                  name box : @Box
+            return
+              field access .value : i64
+                name box : @Box

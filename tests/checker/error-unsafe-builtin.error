@@ -1,0 +1,1 @@
+tests/checker/error-unsafe-builtin.cx:1:50: error: from_c_string is unsafe: call it inside unsafe { }

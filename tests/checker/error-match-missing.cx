@@ -1,0 +1,2 @@
+type Color = enum { red; green; blue; };
+fn f(color: Color) -> i32 { match color { red { return 1; } green { return 2; } } return 0; }

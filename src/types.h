@@ -30,6 +30,8 @@ enum TypeKind
     TYPE_OPAQUE, // a C type known only by name: only behind pointers
     TYPE_FUNCTION,
     TYPE_ERROR, // an error set: error { ... }
+    TYPE_ENUM,  // a plain enum, or a sum type: its cases are its fields (type null for a case without data)
+    TYPE_NEVER, // what a function that doesn't return gives, and an arm that leaves: fits any type
 };
 typedef enum TypeKind TypeKind;
 
@@ -40,6 +42,7 @@ struct TypeField
 {
     Token const* name;
     Type const* type;
+    __int128 value; // an enum's case: its number
 };
 typedef struct TypeField TypeField;
 
@@ -57,7 +60,7 @@ struct Type
     Type const* target;
     // TYPE_ARRAY
     uint64_t length;
-    // TYPE_STRUCT (filled once its declaration is checked) and TYPE_OPAQUE
+    // TYPE_STRUCT and TYPE_ENUM (filled once its declaration is checked) and TYPE_OPAQUE
     struct Node const* declaration;
     TypeField* fields;
     size_t field_count;
@@ -68,6 +71,7 @@ struct Type
     Type const* result; // TYPE_VOID: returns nothing
     bool is_variadic;
     Type const* fails; // the error set it can fail with, or null
+    bool is_closure;   // closure(...): a function and its context
     // TYPE_ERROR: its names, those of the sets it includes too (filled once its declaration is checked)
     Token const** error_names;
     size_t error_count;
@@ -88,6 +92,7 @@ struct BuiltinTypes
     Type const* untyped_float;
     Type const* untyped_string;
     Type const* null_type;
+    Type const* never;
     Type const* out_of_memory; // the error set of try new and try resize: error { out_of_memory }
 };
 typedef struct BuiltinTypes BuiltinTypes;
@@ -104,13 +109,18 @@ Type const* nullable_type(Type const* const target);
 Type const* slice_type(TokenKind const mark, Type const* const item);
 Type const* array_type(uint64_t const length, Type const* const item);
 Type const* function_type(Type const** const parameters, size_t const count, Type const* const result, bool const is_variadic, Type const* const fails);
+Type const* closure_type(Type const** const parameters, size_t const count, Type const* const result, Type const* const fails);
 Type* named_type(TypeKind const kind, Token const* const name, struct Node const* const declaration);
 
 bool is_untyped(Type const* const type);
 bool is_numeric(Type const* const type); // integers and floats, typed or not
 bool is_integer(Type const* const type); // typed or not
 
-// Whether a value of the type owns memory, and so is linear: @T, [@]T, ?@T, and structs with such a field
+// Whether an enum has a case with data (a sum type, not a plain C enum)
+bool has_data(Type const* const type);
+
+// Whether a value of the type owns memory, and so is linear: @T, [@]T, ?@T, and structs and enums with such a
+// field or case
 bool owns(Type const* const type);
 
 // Whether every name of the error set part is in whole

@@ -1,0 +1,1 @@
+tests/checker/error-adopt-owner.cx:1:39: error: adopt takes a view (*T, ^T or a slice) of memory from malloc, not @u8

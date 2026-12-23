@@ -1,0 +1,1 @@
+tests/checker/error-match-overlap.cx:1:49: error: this is matched already (line 1)

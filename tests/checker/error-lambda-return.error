@@ -1,0 +1,1 @@
+tests/checker/error-lambda-return.cx:2:15: error: this lambda can reach its end without returning a value

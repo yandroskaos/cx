@@ -1,4 +1,5 @@
 #include "ast.h"
+#include "checker.h"
 #include "types.h"
 
 #include <stdio.h>
@@ -297,7 +298,13 @@ static void print_node(Node const* const node, size_t const depth, char const* c
             print_child(node->as.arm.body, inner, NULL, strings);
             return;
         case NODE_LAMBDA:
-            printf("lambda%s\n", checked);
+            fputs("lambda", stdout);
+            for (size_t index = 0; index < node->as.function.capture_count; index++)
+            {
+                fputs(index == 0 ? " captures " : ", ", stdout);
+                print_name(node->as.function.captures[index]->name);
+            }
+            printf("%s\n", checked);
             print_children(&node->as.function.parameters, inner, strings);
             print_child(node->as.function.result, inner, "result", strings);
             print_child(node->as.function.fails, inner, "fails", strings);
@@ -451,6 +458,11 @@ static void print_node(Node const* const node, size_t const depth, char const* c
         case NODE_STRUCT_LITERAL:
             fputs("struct literal ", stdout);
             print_name(node->as.struct_literal.type_name);
+            if (node->as.struct_literal.case_name != NULL)
+            {
+                putchar('.');
+                print_name(node->as.struct_literal.case_name);
+            }
             fputs(node->as.struct_literal.zero_rest ? " .." : "", stdout);
             puts(parentheses);
             print_children(&node->as.struct_literal.fields, inner, strings);

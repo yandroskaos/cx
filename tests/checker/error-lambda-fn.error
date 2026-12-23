@@ -1,0 +1,1 @@
+tests/checker/error-lambda-fn.cx:2:49: error: this lambda captures base, so it's a closure, not a fn: the parameter must be closure(...)

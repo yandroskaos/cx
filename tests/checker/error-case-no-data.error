@@ -1,0 +1,1 @@
+tests/checker/error-case-no-data.cx:2:35: error: Color.red holds no data: write it without ( )

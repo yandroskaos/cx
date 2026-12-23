@@ -137,7 +137,9 @@ struct Node
             bool is_export;
             bool is_variadic; // ... after the parameters (extern only)
             bool is_unsafe;   // unsafe fn: called only inside unsafe
-        } function;            // also a lambda's (no name)
+            struct Symbol** captures; // a lambda: the locals from outside it that it uses, by reference
+            size_t capture_count;
+        } function; // also a lambda's (no name)
         struct
         {
             Token const* name;
@@ -336,7 +338,8 @@ struct Node
         struct
         {
             Token const* type_name;
-            Nodes fields;   // field values
+            Token const* case_name; // Expr.binary { ... }: an enum's case whose data has fields
+            Nodes fields;           // field values
             bool zero_rest; // .. at the end
         } struct_literal;
         struct

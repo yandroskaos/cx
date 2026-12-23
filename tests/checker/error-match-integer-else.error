@@ -1,0 +1,1 @@
+tests/checker/error-match-integer-else.cx:1:28: error: not every u8 is matched: end with else

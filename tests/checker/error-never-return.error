@@ -1,0 +1,1 @@
+tests/checker/error-never-return.cx:1:22: error: this function never returns (-> never): it ends the program, or loops forever

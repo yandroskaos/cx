@@ -252,7 +252,7 @@ file
             callee: name read_word : fn([^]u8) -> usize fails ReadError
             slice : [^]u8
               name scratch : [@]u8
-          block: block
+          block: block : never
             if
               condition: binary == : bool
                 name failure : ReadError

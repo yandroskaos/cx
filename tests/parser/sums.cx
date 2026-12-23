@@ -27,6 +27,7 @@ fn f(value: Expr, c: u8) -> i64
     each(fn(line: [*]u8) fails Error { count += 1; });
     text := unsafe { from_c_string(&buffer[0]) };
     unsafe { leak(x); }
+    pair := Expr.binary { operation = '+', left = a, right = b };
     total := if true { a := 1; a + 2 } else { 0 };
     return total;
 }

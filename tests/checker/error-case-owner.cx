@@ -1,0 +1,2 @@
+type Tree = enum { leaf: i64; node: @Tree; };
+fn f(tree: Tree) { match tree { leaf { } node { } } }

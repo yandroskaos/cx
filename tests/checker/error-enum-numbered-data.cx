@@ -1,0 +1,1 @@
+type Value = enum { number: i64; nothing = 3; };

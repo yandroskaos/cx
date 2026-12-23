@@ -1,0 +1,1 @@
+tests/checker/error-unsafe-owner-cast.cx:1:41: error: an owner isn't cast: leak it to a view first, or adopt the view after

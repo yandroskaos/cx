@@ -29,6 +29,18 @@ struct Scope
 struct Flow;
 typedef struct Flow Flow;
 
+// A lambda being checked: what's declared outside it (below boundary) and used in it is captured
+struct Lambda;
+typedef struct Lambda Lambda;
+
+struct Lambda
+{
+    Lambda* outer;
+    Scope const* boundary; // the scope the lambda is written in
+    Node* node;
+    size_t capture_capacity;
+};
+
 struct Loop;
 typedef struct Loop Loop;
 
@@ -63,6 +75,8 @@ struct Checker
     Node const* target;  // the place being assigned or having its address taken: not narrowed
     Node const* callee;  // the function being called: a failing function is a value only there
     DeferMode defer_mode;
+    int unsafe_depth; // inside unsafe { } or an unsafe fn: the closed list is allowed
+    Lambda* lambda;   // the innermost lambda being checked, or null
     size_t made; // owners made so far in this statement and not in a variable yet: a way out would lose them
 };
 typedef struct Checker Checker;
@@ -81,6 +95,12 @@ static Type const* check_expression(Checker* const checker, Node* const node, Ty
 static void check_statement(Checker* const checker, Node* const node);
 static Type const* resolve_type(Checker* const checker, Node* const node);
 static void require_value_type(Checker* const checker, Type const* const type, Position const position);
+static Type const* check_block_value(Checker* const checker, Node* const block, Type const* const expected);
+static void check_block_end(Checker* const checker, Node* const value);
+static void complete_enum(Checker* const checker, Type const* const type);
+static void forbid_closure(Type const* const type, Position const position);
+static void fill_fields(Checker* const checker, Type* const writable, Nodes const* const fields);
+static void check_fits(Node const* const node, __int128 const value, Type const* const type);
 
 // Names and messages
 
@@ -163,7 +183,7 @@ static Symbol* lookup(Checker const* const checker, Token const* const name)
 
 static bool is_builtin_function(Token const* const name)
 {
-    static char const* const names[] = {"free", "resize", "take", "replace", "copy"};
+    static char const* const names[] = {"free", "resize", "take", "replace", "copy", "leak", "slice", "from_c_string", "unchecked", "adopt"};
     for (size_t index = 0; index < sizeof names / sizeof names[0]; index++)
     {
         if (is_named(name, names[index]))
@@ -567,9 +587,14 @@ static void complete_struct(Checker* const checker, Type const* const type)
         report_error(symbol->name->position, "%s holds itself: a struct can only hold itself through a pointer", type->name);
     }
     symbol->resolution = RESOLUTION_UNDER_WAY;
-    Node const* const declaration = symbol->declaration;
-    Nodes const* const fields = &declaration->as.type_declaration.type->as.struct_type.fields;
-    Type* const writable = (Type*)type;
+    fill_fields(checker, (Type*)type, &symbol->declaration->as.type_declaration.type->as.struct_type.fields);
+    symbol->resolution = RESOLUTION_DONE;
+}
+
+// A struct's fields from their declarations
+static void fill_fields(Checker* const checker, Type* const writable, Nodes const* const fields)
+{
+    Type const* const type = writable;
     writable->fields = arena_allocate(checker->arena, (fields->length == 0 ? 1 : fields->length) * sizeof(TypeField));
     writable->field_count = 0;
     for (size_t index = 0; index < fields->length; index++)
@@ -584,8 +609,97 @@ static void complete_struct(Checker* const checker, Type const* const type)
         }
         Type const* const field_type = resolve_type(checker, field->as.field.type);
         require_value_type(checker, field_type, field->as.field.type->position);
-        writable->fields[index] = (TypeField){.name = field->as.field.name, .type = field_type};
+        forbid_closure(field_type, field->as.field.type->position);
+        writable->fields[index] = (TypeField){.name = field->as.field.name, .type = field_type, .value = 0};
         writable->field_count = index + 1;
+    }
+}
+
+// An enum's cases: their data, and a plain enum's numbers (from 0, or after the one given)
+static void complete_enum(Checker* const checker, Type const* const type)
+{
+    Symbol* const symbol = type_symbol(type);
+    if (symbol == NULL || symbol->resolution == RESOLUTION_DONE)
+    {
+        return;
+    }
+    if (symbol->resolution == RESOLUTION_UNDER_WAY)
+    {
+        report_error(symbol->name->position, "%s holds itself: an enum can only hold itself through a pointer", type->name);
+    }
+    symbol->resolution = RESOLUTION_UNDER_WAY;
+    Nodes const* const cases = &symbol->declaration->as.type_declaration.type->as.enum_type.cases;
+    if (cases->length == 0)
+    {
+        report_error(symbol->name->position, "an enum has at least one case");
+    }
+    Type* const writable = (Type*)type;
+    writable->fields = arena_allocate(checker->arena, cases->length * sizeof(TypeField));
+    writable->field_count = 0;
+    Scope* const saved = checker->scope;
+    checker->scope = checker->globals;
+    __int128 next = 0;
+    Node const* numbered = NULL;
+    Node const* with_data = NULL;
+    for (size_t index = 0; index < cases->length; index++)
+    {
+        Node* const item = cases->items[index];
+        Token const* const name = item->as.enum_case.name;
+        for (size_t earlier = 0; earlier < index; earlier++)
+        {
+            if (same_name(cases->items[earlier]->as.enum_case.name, name))
+            {
+                report_error(item->position, "%.*s is already a case of %s", (int)name->length, name->text, type->name);
+            }
+        }
+        Type const* data = NULL;
+        Node* const written = item->as.enum_case.type;
+        if (written != NULL && written->kind == NODE_STRUCT_TYPE)
+        {
+            // Its data is a struct of its own: Expr.binary, Expr_binary in C
+            Type* const made = named_type(TYPE_STRUCT, name, NULL);
+            made->name = arena_format(checker->arena, "%s.%.*s", type->name, (int)name->length, name->text);
+            made->c_name = arena_format(checker->arena, "%s_%.*s", type->c_name, (int)name->length, name->text);
+            fill_fields(checker, made, &written->as.struct_type.fields);
+            data = made;
+        }
+        else if (written != NULL)
+        {
+            data = resolve_type(checker, written);
+            require_value_type(checker, data, written->position);
+            forbid_closure(data, written->position);
+        }
+        if (data != NULL)
+        {
+            with_data = item;
+        }
+        if (item->as.enum_case.value != NULL)
+        {
+            Node* const value = item->as.enum_case.value;
+            Type const* const value_type = check_expression(checker, value, NULL);
+            if (value_type->kind != TYPE_UNTYPED_INTEGER || !value->constant.is_known)
+            {
+                report_error(value->position, "a case's number is a constant integer");
+            }
+            check_fits(value, value->constant.integer, builtin_type("c_int", 5));
+            next = value->constant.integer;
+            numbered = item;
+        }
+        for (size_t earlier = 0; earlier < index; earlier++)
+        {
+            if (writable->fields[earlier].value == next)
+            {
+                report_error(item->position, "%.*s has the number of %.*s", (int)name->length, name->text, (int)writable->fields[earlier].name->length, writable->fields[earlier].name->text);
+            }
+        }
+        writable->fields[index] = (TypeField){.name = name, .type = data, .value = next};
+        writable->field_count = index + 1;
+        next++;
+    }
+    checker->scope = saved;
+    if (numbered != NULL && with_data != NULL)
+    {
+        report_error(numbered->position, "only an enum without data numbers its cases (they're for C)");
     }
     symbol->resolution = RESOLUTION_DONE;
 }
@@ -605,14 +719,47 @@ static void require_value_type(Checker* const checker, Type const* const type, P
     {
         report_error(position, "an error set goes after fails, not as a value's type (for now)");
     }
+    if (type->kind == TYPE_NEVER)
+    {
+        report_error(position, "never is only a function's result (-> never): no value has it");
+    }
     if (type->kind == TYPE_STRUCT)
     {
         complete_struct(checker, type);
+    }
+    if (type->kind == TYPE_ENUM)
+    {
+        complete_enum(checker, type);
     }
     if (type->kind == TYPE_ARRAY)
     {
         require_value_type(checker, type->target, position);
     }
+}
+
+// A closure lives only as a parameter: it can't outlive the call it's passed to
+static void forbid_closure(Type const* const type, Position const position)
+{
+    if (type->kind == TYPE_FUNCTION && type->is_closure)
+    {
+        report_error(position, "a closure only goes in a parameter: it can't outlive the call it's passed to");
+    }
+}
+
+// A function's result: a value's type, or nothing (void), or never
+static Type const* resolve_result(Checker* const checker, Node* const node)
+{
+    if (node == NULL)
+    {
+        return builtin.void_type;
+    }
+    Type const* const result = resolve_type(checker, node);
+    if (result->kind != TYPE_NEVER)
+    {
+        require_value_type(checker, result, node->position);
+    }
+    forbid_closure(result, node->position);
+    return result;
 }
 
 static Type const* resolve_alias(Checker* const checker, Symbol* const symbol)
@@ -718,6 +865,21 @@ static void require_no_owner_items(Type const* const item, Position const positi
     }
 }
 
+// What a function fails with: an error set, or null
+static Type const* resolve_fails(Checker* const checker, Node* const node)
+{
+    if (node == NULL)
+    {
+        return NULL;
+    }
+    Type const* const fails = resolve_type(checker, node);
+    if (fails->kind != TYPE_ERROR)
+    {
+        report_error(node->position, "fails takes an error set (error { ... }), not %s", fails->name);
+    }
+    return fails;
+}
+
 static Type const* resolve_type(Checker* const checker, Node* const node)
 {
     switch (node->kind)
@@ -760,11 +922,13 @@ static Type const* resolve_type(Checker* const checker, Node* const node)
         case NODE_POINTER_TYPE:
         {
             Type const* const target = resolve_type(checker, node->as.pointer_type.target);
+            forbid_closure(target, node->position);
             return pointer_type(node->as.pointer_type.mark, target);
         }
         case NODE_NULLABLE_TYPE:
         {
             Type const* const target = resolve_type(checker, node->as.nullable_type.target);
+            forbid_closure(target, node->position);
             if (target->kind != TYPE_POINTER && target->kind != TYPE_FUNCTION)
             {
                 report_error(node->position, "? goes on a pointer or a function (a slice is never null: it's empty)");
@@ -775,6 +939,7 @@ static Type const* resolve_type(Checker* const checker, Node* const node)
         {
             Type const* const item = resolve_type(checker, node->as.slice_type.item);
             require_value_type(checker, item, node->as.slice_type.item->position);
+            forbid_closure(item, node->position);
             require_no_owner_items(item, node->as.slice_type.item->position);
             return slice_type(node->as.slice_type.mark, item);
         }
@@ -783,11 +948,14 @@ static Type const* resolve_type(Checker* const checker, Node* const node)
             uint64_t const length = constant_length(checker, node->as.array_type.length);
             Type const* const item = resolve_type(checker, node->as.array_type.item);
             require_value_type(checker, item, node->as.array_type.item->position);
+            forbid_closure(item, node->position);
             require_no_owner_items(item, node->as.array_type.item->position);
             return array_type(length, item);
         }
         case NODE_STRUCT_TYPE:
             report_error(node->position, "a struct is declared on its own: type Name = struct { ... };");
+        case NODE_ENUM_TYPE:
+            report_error(node->position, "an enum is declared on its own: type Name = enum { ... };");
         case NODE_FUNCTION_TYPE:
         {
             Nodes const* const parameters = &node->as.function_type.parameters;
@@ -798,13 +966,13 @@ static Type const* resolve_type(Checker* const checker, Node* const node)
                 types[index] = resolve_type(checker, parameter->as.parameter.type);
                 require_value_type(checker, types[index], parameter->position);
             }
-            Type const* result = builtin.void_type;
-            if (node->as.function_type.result != NULL)
+            Type const* const result = resolve_result(checker, node->as.function_type.result);
+            Type const* const fails = resolve_fails(checker, node->as.function_type.fails);
+            if (node->as.function_type.is_closure)
             {
-                result = resolve_type(checker, node->as.function_type.result);
-                require_value_type(checker, result, node->as.function_type.result->position);
+                return closure_type(types, parameters->length, result, fails);
             }
-            return function_type(types, parameters->length, result, false, NULL);
+            return function_type(types, parameters->length, result, false, fails);
         }
         default:
             report_error(node->position, "expected a type");
@@ -923,9 +1091,9 @@ static void convert_type(Node* const node, Type const* const target)
     char found[TEXT_SIZE] = {0};
     char wanted[TEXT_SIZE] = {0};
     require_value(node);
-    if (from == target)
+    if (from == target || from->kind == TYPE_NEVER)
     {
-        return;
+        return; // never: an arm that leaves fits any type
     }
     switch (from->kind)
     {
@@ -1067,9 +1235,9 @@ static Place place_of(Node const* const node)
             Type const* const base = node->as.field_access.value->type;
             if (base->kind == TYPE_POINTER)
             {
-                return (Place){.is_place = base->target->kind == TYPE_STRUCT, .is_writable = writes(base->mark), .root = NULL, .why_read_only = "writing through a pointer needs a ^"};
+                return (Place){.is_place = base->target->kind == TYPE_STRUCT || base->target->kind == TYPE_ENUM, .is_writable = writes(base->mark), .root = NULL, .why_read_only = "writing through a pointer needs a ^"};
             }
-            if (base->kind == TYPE_STRUCT)
+            if (base->kind == TYPE_STRUCT || base->kind == TYPE_ENUM)
             {
                 return place_of(node->as.field_access.value);
             }
@@ -1373,7 +1541,11 @@ static Type const* check_binary(Checker* const checker, Node* const node, Type c
     if (operation == TOKEN_EQUAL || operation == TOKEN_NOT_EQUAL)
     {
         TypeKind const kind = operand->kind;
-        fits = is_numeric(operand) || kind == TYPE_BOOL || kind == TYPE_POINTER || kind == TYPE_NULLABLE || kind == TYPE_FUNCTION || kind == TYPE_ERROR;
+        fits = is_numeric(operand) || kind == TYPE_BOOL || kind == TYPE_POINTER || kind == TYPE_NULLABLE || kind == TYPE_FUNCTION || kind == TYPE_ERROR || (kind == TYPE_ENUM && !has_data(operand));
+        if (kind == TYPE_ENUM && has_data(operand))
+        {
+            report_error(node->position, "%s has data: compare its case with is, or match it", operand->name);
+        }
         if (kind == TYPE_SLICE)
         {
             report_error(node->position, "slices have no ==: compare their contents with equal, their places with .items");
@@ -1613,6 +1785,35 @@ static void require_none_made(size_t const made_before, Position const position,
     }
 }
 
+// Enum.case(data)
+static Type const* check_construction(Checker* const checker, Node* const node, Type const* const type)
+{
+    Node const* const callee = node->as.call.callee;
+    Token const* const name = callee->as.field_access.name;
+    bool const is_case = callee->kind == NODE_FIELD_ACCESS && callee->as.field_access.value->symbol != NULL && callee->as.field_access.value->symbol->kind == SYMBOL_TYPE;
+    if (!is_case)
+    {
+        report_error(node->position, "%s isn't a function: it can't be called", type->name);
+    }
+    Type const* const data = type->fields[field_index(type, name)].type;
+    if (data == NULL)
+    {
+        report_error(node->position, "%s.%.*s holds no data: write it without ( )", type->name, (int)name->length, name->text);
+    }
+    if (data->kind == TYPE_STRUCT && data->declaration == NULL)
+    {
+        report_error(node->position, "give %s.%.*s's fields: %s.%.*s { ... }", type->name, (int)name->length, name->text, type->name, (int)name->length, name->text);
+    }
+    if (node->as.call.arguments.length != 1)
+    {
+        report_error(node->position, "%s.%.*s takes its data: one value", type->name, (int)name->length, name->text);
+    }
+    check_value(checker, node->as.call.arguments.items[0], data);
+    node->type = type;
+    made_owner(checker, type);
+    return type;
+}
+
 static Type const* check_call(Checker* const checker, Node* const node)
 {
     Node* const callee = node->as.call.callee;
@@ -1626,6 +1827,10 @@ static Type const* check_call(Checker* const checker, Node* const node)
     Type const* const type = check_operand(checker, callee, NULL);
     checker->callee = NULL;
     char text[TEXT_SIZE] = {0};
+    if (type->kind == TYPE_ENUM)
+    {
+        return check_construction(checker, node, type);
+    }
     if (type->kind == TYPE_NULLABLE)
     {
         may_be_null(callee);
@@ -1684,6 +1889,10 @@ static Type const* check_call(Checker* const checker, Node* const node)
     facts_forget_deep(checker->flow);
     node->type = type->result;
     made_owner(checker, node->type);
+    if (node->type->kind == TYPE_NEVER)
+    {
+        checker->flow->unreachable = true; // it doesn't come back
+    }
     return node->type;
 }
 
@@ -1704,6 +1913,10 @@ static void set_emptied(Checker* const checker, Node const* const place, bool co
 static void require_fields_empty(Checker const* const checker, Node const* const node, Type const* const pointer)
 {
     Type const* const type = pointer->target;
+    if (pointer->kind == TYPE_POINTER && type->kind == TYPE_ENUM && owns(type))
+    {
+        not_yet(node->position, "freeing an @ of an enum whose cases own (move the value out first)", 4);
+    }
     if (pointer->kind != TYPE_POINTER || type->kind != TYPE_STRUCT || !owns(type))
     {
         return;
@@ -1778,9 +1991,89 @@ static uint64_t literal_emptied(Node const* value)
 }
 
 // free, resize, take, replace and copy
+// leak (safe), and the unsafe ones: slice, from_c_string, unchecked, adopt
+static Type const* check_unsafe_builtin(Checker* const checker, Node* const node, Token const* const name)
+{
+    Nodes const* const arguments = &node->as.call.arguments;
+    char text[TEXT_SIZE] = {0};
+    size_t const count = is_named(name, "slice") ? 2 : 1;
+    if (arguments->length != count)
+    {
+        report_error(node->position, "%.*s takes %zu argument%s", (int)name->length, name->text, count, count == 1 ? "" : "s");
+    }
+    if (!is_named(name, "leak") && checker->unsafe_depth == 0)
+    {
+        report_error(node->position, "%.*s is unsafe: call it inside unsafe { }", (int)name->length, name->text);
+    }
+    Node* const first = arguments->items[0];
+    node->as.call.callee->type = builtin.void_type;
+    if (is_named(name, "leak"))
+    {
+        // The owner gives its memory up for good: what's left is a view that never dies
+        Type const* const type = check_operand(checker, first, NULL);
+        Type const* const pointer = type->kind == TYPE_NULLABLE ? type->target : type;
+        if ((pointer->kind != TYPE_POINTER && pointer->kind != TYPE_SLICE) || pointer->mark != TOKEN_AT)
+        {
+            report_error(first->position, "leak takes an owner (@T, [@]T or ?@T), not %s", describe(type, text));
+        }
+        use_up(checker, first, false);
+        Type const* const view = pointer->kind == TYPE_POINTER ? pointer_type(TOKEN_CARET, pointer->target) : slice_type(TOKEN_CARET, pointer->target);
+        node->type = type->kind == TYPE_NULLABLE ? nullable_type(view) : view;
+        return node->type;
+    }
+    if (is_named(name, "unchecked"))
+    {
+        if (first->kind != NODE_INDEX)
+        {
+            report_error(first->position, "unchecked takes an index: unchecked(s[i])");
+        }
+        node->type = check_operand(checker, first, NULL);
+        return node->type;
+    }
+    Type const* const type = check_operand(checker, first, NULL);
+    bool const view = (type->kind == TYPE_POINTER || type->kind == TYPE_SLICE) && type->mark != TOKEN_AT;
+    if (is_named(name, "adopt"))
+    {
+        // C's memory, from malloc: now an owner, freed with free
+        if (!view)
+        {
+            report_error(first->position, "adopt takes a view (*T, ^T or a slice) of memory from malloc, not %s", describe(type, text));
+        }
+        node->type = type->kind == TYPE_POINTER ? pointer_type(TOKEN_AT, type->target) : slice_type(TOKEN_AT, type->target);
+        made_owner(checker, node->type);
+        return node->type;
+    }
+    if (!view || type->kind != TYPE_POINTER || type->target->kind == TYPE_VOID || type->target->kind == TYPE_OPAQUE)
+    {
+        report_error(first->position, "%.*s takes a pointer (*T or ^T) to items, not %s", (int)name->length, name->text, describe(type, text));
+    }
+    if (is_named(name, "from_c_string"))
+    {
+        // A C string's bytes, up to its 0
+        if (type->target != builtin.c_char && type->target != builtin.u8)
+        {
+            report_error(first->position, "from_c_string takes a *c_char or a *u8, not %s", describe(type, text));
+        }
+        node->type = slice_type(TOKEN_STAR, builtin.u8);
+        return node->type;
+    }
+    check_value(checker, arguments->items[1], builtin.usize);
+    node->type = slice_type(type->mark, type->target); // slice(pointer, length)
+    return node->type;
+}
+
 static Type const* check_builtin(Checker* const checker, Node* const node, bool const handled)
 {
     Token const* const name = node->as.call.callee->as.leaf.token;
+    bool const unsafe_list = is_named(name, "leak") || is_named(name, "slice") || is_named(name, "from_c_string") || is_named(name, "unchecked") || is_named(name, "adopt");
+    if (unsafe_list && handled)
+    {
+        report_error(node->position, "%.*s can't fail: no try or catch", (int)name->length, name->text);
+    }
+    if (unsafe_list)
+    {
+        return check_unsafe_builtin(checker, node, name);
+    }
     Nodes const* const arguments = &node->as.call.arguments;
     char text[TEXT_SIZE] = {0};
     size_t const count = is_named(name, "resize") || is_named(name, "replace") ? 2 : 1;
@@ -1880,9 +2173,97 @@ static Type const* check_builtin(Checker* const checker, Node* const node, bool 
     return node->type;
 }
 
+// The key of what an enum's place is known to hold: place, then .#case
+static char const* case_key(Checker const* const checker, char const* const key, Token const* const name)
+{
+    return key == NULL ? NULL : arena_format(checker->arena, "%s.#%.*s", key, (int)name->length, name->text);
+}
+
+static Token const* case_name(Type const* const type, size_t const index)
+{
+    return type->kind == TYPE_ENUM ? type->fields[index].name : type->error_names[index];
+}
+
+static size_t case_count(Type const* const type)
+{
+    return type->kind == TYPE_ENUM ? type->field_count : type->error_count;
+}
+
+// Enum.case: a plain case, or one whose data follows (Enum.case(data), Enum.case { fields })
+static Type const* check_case_value(Checker* const checker, Node* const node, Symbol* const symbol)
+{
+    Node* const value = node->as.field_access.value;
+    Token const* const name = node->as.field_access.name;
+    Type const* const type = symbol->type == NULL ? resolve_alias(checker, symbol) : symbol->type;
+    if (type->kind != TYPE_ENUM)
+    {
+        report_error(node->position, "%s is a type: only an enum's cases are reached through it", type->name);
+    }
+    complete_enum(checker, type);
+    value->symbol = symbol;
+    value->type = type;
+    int const index = field_index(type, name);
+    if (index < 0)
+    {
+        report_error(name->position, "%s has no case %.*s", type->name, (int)name->length, name->text);
+    }
+    Type const* const data = type->fields[index].type;
+    if (data != NULL && checker->callee != node)
+    {
+        if (data->kind == TYPE_STRUCT && data->declaration == NULL)
+        {
+            report_error(node->position, "%s.%.*s holds data: give its fields (%s.%.*s { ... })", type->name, (int)name->length, name->text, type->name, (int)name->length, name->text);
+        }
+        report_error(node->position, "%s.%.*s holds data: give it (%s.%.*s(...))", type->name, (int)name->length, name->text, type->name, (int)name->length, name->text);
+    }
+    node->type = type;
+    return node->type;
+}
+
+// value.case: the data of the case the value is known to be (after is, or in a match's arm)
+static Type const* check_case_data(Checker* const checker, Node* const node, Type const* const base, Type const* const type)
+{
+    Node const* const value = node->as.field_access.value;
+    Token const* const name = node->as.field_access.name;
+    int const index = field_index(type, name);
+    if (index < 0)
+    {
+        report_error(name->position, "%s has no case %.*s", type->name, (int)name->length, name->text);
+    }
+    if (type->fields[index].type == NULL)
+    {
+        report_error(name->position, "%s.%.*s holds no data", type->name, (int)name->length, name->text);
+    }
+    Symbol* root = NULL;
+    bool deep = false;
+    char const* key = place_key(checker, value, &root, &deep);
+    if (key != NULL && base->kind == TYPE_POINTER)
+    {
+        key = arena_format(checker->arena, "%s.*", key);
+    }
+    if (!fact_known(checker->flow, case_key(checker, key, name), false))
+    {
+        report_error(node->position, "this needs the value known to be %.*s: match it, or check it with is", (int)name->length, name->text);
+    }
+    node->type = type->fields[index].type;
+    if (reached_read_only(node))
+    {
+        node->type = read_view(node->type);
+    }
+    return node->type;
+}
+
 static Type const* check_field_access(Checker* const checker, Node* const node)
 {
     Node* const value = node->as.field_access.value;
+    if (value->kind == NODE_NAME)
+    {
+        Symbol* const symbol = lookup(checker, value->as.leaf.token);
+        if (symbol != NULL && symbol->kind == SYMBOL_TYPE)
+        {
+            return check_case_value(checker, node, symbol);
+        }
+    }
     Type const* const base = check_operand(checker, value, NULL);
     Token const* const name = node->as.field_access.name;
     char text[TEXT_SIZE] = {0};
@@ -1891,6 +2272,10 @@ static Type const* check_field_access(Checker* const checker, Node* const node)
         may_be_null(value);
     }
     Type const* const type = base->kind == TYPE_POINTER ? base->target : base;
+    if (type->kind == TYPE_ENUM)
+    {
+        return check_case_data(checker, node, base, type);
+    }
     if (type->kind == TYPE_STRUCT)
     {
         complete_struct(checker, type);
@@ -2053,7 +2438,8 @@ static Type const* check_cast(Checker* const checker, Node* const node)
     }
     bool const numbers = (type->kind == TYPE_INTEGER || type->kind == TYPE_FLOAT) && (target->kind == TYPE_INTEGER || target->kind == TYPE_FLOAT);
     bool const from_bool = type->kind == TYPE_BOOL && target->kind == TYPE_INTEGER;
-    if (numbers || from_bool)
+    bool const from_enum = type->kind == TYPE_ENUM && !has_data(type) && target->kind == TYPE_INTEGER;
+    if (numbers || from_bool || from_enum)
     {
         return target;
     }
@@ -2061,9 +2447,19 @@ static Type const* check_cast(Checker* const checker, Node* const node)
     {
         report_error(node->position, "a number doesn't become a bool: compare it (x != 0)");
     }
-    if ((type->kind == TYPE_POINTER || type->kind == TYPE_NULLABLE) && (target->kind == TYPE_POINTER || target->kind == TYPE_NULLABLE))
+    bool const from_pointer = type->kind == TYPE_POINTER || type->kind == TYPE_NULLABLE;
+    bool const to_pointer = target->kind == TYPE_POINTER || target->kind == TYPE_NULLABLE;
+    if ((from_pointer && (to_pointer || target->kind == TYPE_INTEGER)) || (to_pointer && type->kind == TYPE_INTEGER))
     {
-        not_yet(node->position, "pointer casts (unsafe)", 3);
+        if (checker->unsafe_depth == 0)
+        {
+            report_error(node->position, "a cast of a pointer is unsafe: put it inside unsafe { }");
+        }
+        if (owns(type) || owns(target))
+        {
+            report_error(node->position, "an owner isn't cast: leak it to a view first, or adopt the view after");
+        }
+        return target;
     }
     report_error(node->position, "%s doesn't convert to %s", describe(type, from), describe(target, to));
 }
@@ -2101,7 +2497,28 @@ static Type const* check_struct_literal(Checker* const checker, Node* const node
     {
         report_error(node->position, "unknown type %.*s", (int)name->length, name->text);
     }
-    Type const* const type = symbol->type == NULL ? resolve_alias(checker, symbol) : symbol->type;
+    Type const* const named = symbol->type == NULL ? resolve_alias(checker, symbol) : symbol->type;
+    Type const* type = named;
+    Token const* const case_token = node->as.struct_literal.case_name;
+    if (case_token != NULL)
+    {
+        // Enum.case { fields }: the case's data is a struct
+        if (named->kind != TYPE_ENUM)
+        {
+            report_error(node->position, "%.*s isn't an enum", (int)name->length, name->text);
+        }
+        complete_enum(checker, named);
+        int const index = field_index(named, case_token);
+        if (index < 0)
+        {
+            report_error(case_token->position, "%s has no case %.*s", named->name, (int)case_token->length, case_token->text);
+        }
+        type = named->fields[index].type;
+        if (type == NULL || type->kind != TYPE_STRUCT)
+        {
+            report_error(node->position, "%s.%.*s's data has no fields", named->name, (int)case_token->length, case_token->text);
+        }
+    }
     if (type->kind != TYPE_STRUCT)
     {
         report_error(node->position, "%.*s isn't a struct", (int)name->length, name->text);
@@ -2154,8 +2571,12 @@ static Type const* check_struct_literal(Checker* const checker, Node* const node
             report_error(node->position, "%.*s can't be zero (a pointer that can't be null): give it", (int)missing->length, missing->text);
         }
     }
-    node->type = type;
-    return type;
+    node->type = named->kind == TYPE_ENUM ? named : type;
+    if (named->kind == TYPE_ENUM)
+    {
+        made_owner(checker, named);
+    }
+    return node->type;
 }
 
 static Type const* check_array_literal(Checker* const checker, Node* const node, Type const* const expected)
@@ -2196,6 +2617,71 @@ static Type const* check_array_literal(Checker* const checker, Node* const node,
 static void resolve_global(Checker* const checker, Symbol* const symbol);
 static void check_block(Checker* const checker, Node* const block);
 
+// Whether a symbol is declared in a scope between here and boundary (boundary excluded)
+static bool declared_since(Checker const* const checker, Symbol const* const symbol, Scope const* const boundary)
+{
+    for (Scope const* scope = checker->scope; scope != NULL && scope != boundary; scope = scope->parent)
+    {
+        for (Symbol const* other = scope->symbols; other != NULL; other = other->next)
+        {
+            if (other == symbol)
+            {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+static bool is_captured(Checker const* const checker, Symbol const* const symbol)
+{
+    return checker->lambda != NULL && !symbol->is_global && !declared_since(checker, symbol, checker->lambda->boundary);
+}
+
+// A local from outside the lambdas being checked: each of them captures it, by reference
+static void capture(Checker* const checker, Node const* const node, Symbol* const symbol)
+{
+    if (!is_captured(checker, symbol))
+    {
+        return;
+    }
+    if (owns(symbol->type) && node == checker->target)
+    {
+        report_error(node->position, "a lambda can't give an owner it captures a new value: it's lent to the lambda");
+    }
+    symbol->is_exposed = true; // calls may change it, through the lambda
+    for (Lambda* lambda = checker->lambda; lambda != NULL; lambda = lambda->outer)
+    {
+        if (declared_since(checker, symbol, lambda->boundary))
+        {
+            break;
+        }
+        Node* const owner = lambda->node;
+        bool known = false;
+        for (size_t index = 0; index < owner->as.function.capture_count; index++)
+        {
+            known = known || owner->as.function.captures[index] == symbol;
+        }
+        if (known)
+        {
+            continue;
+        }
+        if (owner->as.function.capture_count == lambda->capture_capacity)
+        {
+            size_t const capacity = lambda->capture_capacity == 0 ? 4 : lambda->capture_capacity * 2;
+            Symbol** const grown = arena_allocate(checker->arena, capacity * sizeof(Symbol*));
+            if (owner->as.function.capture_count > 0)
+            {
+                memcpy(grown, owner->as.function.captures, owner->as.function.capture_count * sizeof(Symbol*));
+            }
+            owner->as.function.captures = grown;
+            lambda->capture_capacity = capacity;
+        }
+        owner->as.function.captures[owner->as.function.capture_count] = symbol;
+        owner->as.function.capture_count++;
+    }
+}
+
 static Type const* check_name(Checker* const checker, Node* const node, Type const* const expected)
 {
     Token const* const name = node->as.leaf.token;
@@ -2215,9 +2701,13 @@ static Type const* check_name(Checker* const checker, Node* const node, Type con
         case SYMBOL_TYPE:
             report_error(node->position, "%.*s is a type, not a value", (int)name->length, name->text);
         case SYMBOL_FUNCTION:
-            if (symbol->type != NULL && symbol->type->fails != NULL && checker->callee != node)
+            if (symbol->declaration->as.function.is_unsafe && checker->callee != node)
             {
-                not_yet(node->position, "a function that can fail as a value (fails in function types)", 3);
+                report_error(node->position, "%.*s is an unsafe fn: it's called, not used as a value", (int)name->length, name->text);
+            }
+            if (symbol->declaration->as.function.is_unsafe && checker->unsafe_depth == 0)
+            {
+                report_error(node->position, "%.*s is an unsafe fn: call it inside unsafe { }", (int)name->length, name->text);
             }
             node->type = symbol->type;
             return node->type;
@@ -2231,6 +2721,10 @@ static Type const* check_name(Checker* const checker, Node* const node, Type con
             if (symbol->kind == SYMBOL_CONSTANT)
             {
                 node->constant = symbol->constant;
+            }
+            else
+            {
+                capture(checker, node, symbol);
             }
             Owner const* const owner = owner_of(checker->flow, symbol);
             if (owner != NULL && owner->state == OWNER_GONE && node != checker->target)
@@ -2343,13 +2837,17 @@ static Type const* check_catch(Checker* const checker, Node* const node, Type co
         Symbol* const error = declare(checker, SYMBOL_VARIABLE, node->as.catch_value.name, NULL);
         error->type = value->failure;
         error->resolution = RESOLUTION_DONE;
-        check_block(checker, fallback);
-        pop_scope(checker);
-        if (!checker->flow->unreachable)
+        node->symbol = error;
+        if (value->type->kind == TYPE_VOID)
         {
-            report_error(node->position, "catch's block must leave (return, break or continue): blocks don't give values yet");
+            check_block(checker, fallback); // nothing to replace: it ends, or leaves
         }
-        checker->flow = success;
+        else
+        {
+            check_block_value(checker, fallback, value->type); // the value in place of the one that failed, or it leaves
+        }
+        pop_scope(checker);
+        checker->flow = flow_join(checker->arena, success, checker->flow, node->position);
         checker->made = made_before + (owns(value->type) ? 1 : 0);
         return node->type;
     }
@@ -2359,6 +2857,358 @@ static Type const* check_catch(Checker* const checker, Node* const node, Type co
     }
     check_value(checker, fallback, value->type);
     checker->flow = flow_join(checker->arena, success, checker->flow, node->position);
+    return node->type;
+}
+
+static void check_condition(Checker* const checker, Node* const condition, Flow** const when_true, Flow** const when_false);
+static void end_scope(Checker* const checker);
+
+// The type a value without one to go by takes: isize, f64, [*]u8
+static Type const* default_type(Node const* const node, Type const* const type)
+{
+    switch (type->kind)
+    {
+        case TYPE_UNTYPED_INTEGER: return builtin.isize;
+        case TYPE_UNTYPED_FLOAT: return builtin.f64;
+        case TYPE_UNTYPED_STRING: return slice_type(TOKEN_STAR, builtin.u8);
+        case TYPE_NULL: report_error(node->position, "null needs a type to go by");
+        default: return type;
+    }
+}
+
+// The value an arm or a block gives: converted to what's wanted, or, with nothing to go by, with its own type
+// (an untyped one takes the default); an owner moves into it
+static Type const* give_value(Checker* const checker, Node* const node, Type const* const wanted)
+{
+    if (wanted != NULL)
+    {
+        check_value(checker, node, wanted);
+        return node->type;
+    }
+    Type const* const type = check_operand(checker, node, NULL);
+    if (is_untyped(type))
+    {
+        convert(node, default_type(node, type));
+    }
+    if (owns(node->type))
+    {
+        use_up(checker, node, false);
+    }
+    return node->type;
+}
+
+// One arm of an if or a match giving a value: the first that doesn't leave gives the type, if none was expected
+static void give_arm(Checker* const checker, Node* const arm, Type const** const type, Type const* const expected)
+{
+    Type const* const wanted = *type != NULL ? *type : expected;
+    Type const* const got = arm->kind == NODE_BLOCK ? check_block_value(checker, arm, wanted) : give_value(checker, arm, wanted);
+    if (*type == NULL && got->kind != TYPE_NEVER)
+    {
+        *type = got;
+    }
+}
+
+static void check_body(Checker* const checker, Node* const node, Type const* const type, Token const* const name);
+
+// fn(parameters) -> T { ... } written in place: a plain fn if it captures nothing, else a closure, which only goes
+// to a closure parameter
+static Type const* check_lambda(Checker* const checker, Node* const node, Type const* const expected)
+{
+    Nodes const* const parameters = &node->as.function.parameters;
+    Type const** const types = arena_allocate(checker->arena, (parameters->length == 0 ? 1 : parameters->length) * sizeof(Type const*));
+    for (size_t index = 0; index < parameters->length; index++)
+    {
+        Node* const parameter = parameters->items[index];
+        types[index] = resolve_type(checker, parameter->as.parameter.type);
+        require_value_type(checker, types[index], parameter->as.parameter.type->position);
+    }
+    Type const* const result = resolve_result(checker, node->as.function.result);
+    Type const* const fails = resolve_fails(checker, node->as.function.fails);
+    Type const* const plain = function_type(types, parameters->length, result, false, fails);
+    // Its own function: what's being checked outside it waits
+    Checker const saved = *checker;
+    Lambda lambda = {.outer = checker->lambda, .boundary = checker->scope, .node = node, .capture_capacity = 0};
+    checker->lambda = &lambda;
+    checker->loops = NULL;
+    checker->defer_mode = DEFER_NONE;
+    checker->handled = NULL;
+    checker->target = NULL;
+    checker->callee = NULL;
+    checker->made = 0;
+    check_body(checker, node, plain, NULL);
+    Scope* const scope = checker->scope;
+    *checker = saved;
+    checker->scope = scope;
+    bool const captures = node->as.function.capture_count > 0;
+    bool const wants_closure = expected != NULL && expected->kind == TYPE_FUNCTION && expected->is_closure;
+    Token const* const first = captures ? node->as.function.captures[0]->name : NULL;
+    if (captures && expected != NULL && expected->kind == TYPE_FUNCTION && !expected->is_closure)
+    {
+        report_error(node->position, "this lambda captures %.*s, so it's a closure, not a fn: the parameter must be closure(...)", (int)first->length, first->text);
+    }
+    if (captures && !wants_closure)
+    {
+        report_error(node->position, "this lambda captures %.*s: it goes straight to a closure parameter", (int)first->length, first->text);
+    }
+    node->type = wants_closure ? closure_type(types, parameters->length, result, fails) : plain;
+    return node->type;
+}
+
+// value is case
+static Type const* check_is(Checker* const checker, Node* const node)
+{
+    Type const* const base = check_operand(checker, node->as.is_case.value, NULL);
+    Type const* const type = base->kind == TYPE_POINTER ? base->target : base;
+    Token const* const name = node->as.is_case.name;
+    if (type->kind != TYPE_ENUM)
+    {
+        char text[TEXT_SIZE] = {0};
+        report_error(node->position, "is asks an enum's case, and %s isn't an enum", describe(base, text));
+    }
+    if (field_index(type, name) < 0)
+    {
+        report_error(name->position, "%s has no case %.*s", type->name, (int)name->length, name->text);
+    }
+    node->type = builtin.bool_type;
+    return node->type;
+}
+
+// if c { a } else { b } as a value: every arm gives one (or leaves)
+static Type const* check_if_value(Checker* const checker, Node* const node, Type const* const expected)
+{
+    if (node->as.if_statement.otherwise == NULL)
+    {
+        report_error(node->position, "an if that gives a value needs an else");
+    }
+    Flow* when_true = NULL;
+    Flow* when_false = NULL;
+    check_condition(checker, node->as.if_statement.condition, &when_true, &when_false);
+    Type const* type = NULL;
+    checker->flow = when_true;
+    give_arm(checker, node->as.if_statement.then, &type, expected);
+    Flow* const after_then = checker->flow;
+    checker->flow = when_false;
+    give_arm(checker, node->as.if_statement.otherwise, &type, expected);
+    checker->flow = flow_join(checker->arena, after_then, checker->flow, node->position);
+    node->type = type != NULL ? type : builtin.never;
+    return node->type;
+}
+
+// One integer pattern's range (a constant is one from itself to itself)
+struct Span
+{
+    __int128 first;
+    __int128 last;
+    Position where;
+};
+typedef struct Span Span;
+
+static __int128 pattern_constant(Checker* const checker, Node* const pattern, Type const* const type)
+{
+    check_value(checker, pattern, type);
+    if (!pattern->constant.is_known)
+    {
+        report_error(pattern->position, "a pattern is a constant (or a range of them, a..b)");
+    }
+    return pattern->constant.integer;
+}
+
+// match value { pattern, pattern { ... } else { ... } }: on an enum's cases, an error set's names, or integers
+// (constants and ranges, which include their end); every value is matched, by one arm
+static Type const* check_match(Checker* const checker, Node* const node, Type const* const expected, bool const gives)
+{
+    push_scope(checker);
+    Node* const value = node->as.match.value;
+    Type const* subject = check_operand(checker, value, NULL);
+    if (is_untyped(subject))
+    {
+        convert(value, default_type(value, subject));
+        subject = value->type;
+    }
+    Symbol* root = NULL;
+    bool deep = false;
+    char const* key = NULL;
+    if (node->as.match.name != NULL)
+    {
+        // match name := value: a let for the arms
+        Symbol* const symbol = declare(checker, SYMBOL_VARIABLE, node->as.match.name, NULL);
+        symbol->type = subject;
+        symbol->resolution = RESOLUTION_DONE;
+        node->symbol = symbol;
+        if (owns(subject))
+        {
+            use_up(checker, value, false);
+            owner_add(checker->arena, checker->flow, symbol, OWNER_LIVE, node->position, checker->scope);
+        }
+        root = symbol;
+        key = symbol_key(checker, symbol);
+    }
+    else
+    {
+        key = place_key(checker, value, &root, &deep);
+        if (owns(subject) && key == NULL)
+        {
+            report_error(value->position, "this owns, and would be lost: name it (match name := ...)");
+        }
+    }
+    bool const by_case = subject->kind == TYPE_ENUM || subject->kind == TYPE_ERROR;
+    if (!by_case && subject->kind != TYPE_INTEGER)
+    {
+        char text[TEXT_SIZE] = {0};
+        report_error(value->position, "match takes an enum, an error or an integer, not %s", describe(subject, text));
+    }
+    if (subject->kind == TYPE_ENUM)
+    {
+        complete_enum(checker, subject);
+    }
+    Owner* const owner = root != NULL && value->kind != NODE_FIELD_ACCESS && value->kind != NODE_UNARY ? owner_of(checker->flow, root) : NULL;
+    size_t const cases = by_case ? case_count(subject) : 0;
+    bool* const seen = arena_allocate(checker->arena, (cases == 0 ? 1 : cases) * sizeof(bool));
+    Nodes const* const arms = &node->as.match.arms;
+    Span* const spans = arena_allocate(checker->arena, (arms->length == 0 ? 1 : arms->length) * 8 * sizeof(Span));
+    size_t span_count = 0;
+    size_t span_capacity = (arms->length == 0 ? 1 : arms->length) * 8;
+    Span* span_items = spans;
+    Flow* const start = checker->flow;
+    Flow* joined = NULL;
+    Type const* type = NULL;
+    bool has_else = false;
+    for (size_t index = 0; index < arms->length; index++)
+    {
+        Node* const arm = arms->items[index];
+        if (has_else)
+        {
+            report_error(arm->position, "else is the last arm");
+        }
+        checker->flow = flow_clone(checker->arena, start);
+        bool owning = false; // whether a case this arm takes owns: if none does, the value holds nothing to free
+        Nodes const* const patterns = &arm->as.arm.patterns;
+        if (arm->as.arm.is_else)
+        {
+            has_else = true;
+            bool left = !by_case;
+            for (size_t item = 0; item < cases; item++)
+            {
+                left = left || !seen[item];
+                owning = owning || (!seen[item] && subject->kind == TYPE_ENUM && subject->fields[item].type != NULL && owns(subject->fields[item].type));
+            }
+            if (!left)
+            {
+                report_error(arm->position, "every case is matched already: this else is never reached");
+            }
+        }
+        for (size_t item = 0; item < patterns->length; item++)
+        {
+            Node* const pattern = patterns->items[item];
+            if (by_case)
+            {
+                Token const* const name = pattern->kind == NODE_NAME ? pattern->as.leaf.token : NULL;
+                if (name == NULL)
+                {
+                    report_error(pattern->position, "a pattern here is a case's name");
+                }
+                size_t found = cases;
+                for (size_t other = 0; other < cases; other++)
+                {
+                    if (same_name(case_name(subject, other), name))
+                    {
+                        found = other;
+                    }
+                }
+                if (found == cases)
+                {
+                    report_error(pattern->position, "%s has no case %.*s", subject->name, (int)name->length, name->text);
+                }
+                if (seen[found])
+                {
+                    report_error(pattern->position, "%.*s is matched already", (int)name->length, name->text);
+                }
+                seen[found] = true;
+                pattern->type = subject;
+                owning = owning || (subject->kind == TYPE_ENUM && subject->fields[found].type != NULL && owns(subject->fields[found].type));
+                if (patterns->length == 1 && subject->kind == TYPE_ENUM)
+                {
+                    fact_add(checker->arena, checker->flow, case_key(checker, key, name), root, deep, false);
+                }
+                continue;
+            }
+            Span span = {.where = pattern->position};
+            if (pattern->kind == NODE_PATTERN_RANGE)
+            {
+                span.first = pattern_constant(checker, pattern->as.pattern_range.start, subject);
+                span.last = pattern_constant(checker, pattern->as.pattern_range.end, subject);
+                pattern->type = subject;
+                if (span.first > span.last)
+                {
+                    report_error(pattern->position, "a range's start comes before its end");
+                }
+            }
+            else
+            {
+                span.first = pattern_constant(checker, pattern, subject);
+                span.last = span.first;
+            }
+            for (size_t other = 0; other < span_count; other++)
+            {
+                if (span.first <= span_items[other].last && span_items[other].first <= span.last)
+                {
+                    report_error(pattern->position, "this is matched already (line %zu)", span_items[other].where.line);
+                }
+            }
+            if (span_count == span_capacity)
+            {
+                Span* const grown = arena_allocate(checker->arena, span_capacity * 2 * sizeof(Span));
+                memcpy(grown, span_items, span_count * sizeof(Span));
+                span_items = grown;
+                span_capacity *= 2;
+            }
+            span_items[span_count] = span;
+            span_count++;
+        }
+        if (owner != NULL && owner->state == OWNER_LIVE && !owning)
+        {
+            Owner* const here = owner_of(checker->flow, root);
+            here->state = OWNER_EMPTY;
+        }
+        if (gives)
+        {
+            give_arm(checker, arm->as.arm.body, &type, expected);
+        }
+        else
+        {
+            check_block(checker, arm->as.arm.body);
+        }
+        joined = joined == NULL ? checker->flow : flow_join(checker->arena, joined, checker->flow, arm->position);
+    }
+    if (!has_else && by_case)
+    {
+        for (size_t item = 0; item < cases; item++)
+        {
+            Token const* const name = case_name(subject, item);
+            if (!seen[item])
+            {
+                report_error(node->position, "%.*s isn't matched: match every case, or end with else", (int)name->length, name->text);
+            }
+        }
+    }
+    if (!has_else && !by_case)
+    {
+        unsigned __int128 covered = 0;
+        for (size_t item = 0; item < span_count; item++)
+        {
+            covered += (unsigned __int128)(span_items[item].last - span_items[item].first) + 1;
+        }
+        if (covered != (unsigned __int128)(integer_maximum(subject) - integer_minimum(subject)) + 1)
+        {
+            report_error(node->position, "not every %s is matched: end with else", subject->name);
+        }
+    }
+    checker->flow = joined != NULL ? joined : start;
+    end_scope(checker);
+    if (gives)
+    {
+        node->type = type != NULL ? type : builtin.never;
+    }
     return node->type;
 }
 
@@ -2408,6 +3258,17 @@ static Type const* check_expression(Checker* const checker, Node* const node, Ty
         case NODE_NEW: return check_new(checker, node);
         case NODE_TRY: return check_try(checker, node, expected);
         case NODE_CATCH: return check_catch(checker, node, expected);
+        case NODE_IS: return check_is(checker, node);
+        case NODE_IF: return check_if_value(checker, node, expected);
+        case NODE_MATCH: return check_match(checker, node, expected, true);
+        case NODE_UNSAFE:
+        {
+            checker->unsafe_depth++;
+            node->type = check_block_value(checker, node->as.unsafe_block.body, expected);
+            checker->unsafe_depth--;
+            return node->type;
+        }
+        case NODE_LAMBDA: return check_lambda(checker, node, expected);
         default:
             report_error(node->position, "expected an expression");
     }
@@ -2478,6 +3339,7 @@ static void check_variable(Checker* const checker, Node* const node, Symbol* con
         symbol->type = type;
     }
     symbol->is_mutable = is_mutable;
+    forbid_closure(symbol->type, node->position);
     if (symbol->is_global && owns(symbol->type))
     {
         report_error(node->position, "a global can't own (for now): an owner lives in a function, and is lent from there");
@@ -2512,15 +3374,7 @@ static void resolve_global(Checker* const checker, Symbol* const symbol)
 
 static Type const* function_signature(Checker* const checker, Node const* const node)
 {
-    Type const* fails = NULL;
-    if (node->as.function.fails != NULL)
-    {
-        fails = resolve_type(checker, node->as.function.fails);
-        if (fails->kind != TYPE_ERROR)
-        {
-            report_error(node->as.function.fails->position, "fails takes an error set (error { ... }), not %s", fails->name);
-        }
-    }
+    Type const* const fails = resolve_fails(checker, node->as.function.fails);
     Nodes const* const parameters = &node->as.function.parameters;
     Type const** const types = arena_allocate(checker->arena, (parameters->length == 0 ? 1 : parameters->length) * sizeof(Type const*));
     for (size_t index = 0; index < parameters->length; index++)
@@ -2536,12 +3390,7 @@ static Type const* function_signature(Checker* const checker, Node const* const 
             }
         }
     }
-    Type const* result = builtin.void_type;
-    if (node->as.function.result != NULL)
-    {
-        result = resolve_type(checker, node->as.function.result);
-        require_value_type(checker, result, node->as.function.result->position);
-    }
+    Type const* const result = resolve_result(checker, node->as.function.result);
     return function_type(types, parameters->length, result, node->as.function.is_variadic, fails);
 }
 
@@ -2569,6 +3418,10 @@ static void use_up(Checker* const checker, Node const* const node, bool const is
         case NODE_NAME:
         {
             Symbol* const symbol = node->symbol;
+            if (symbol != NULL && symbol->kind == SYMBOL_VARIABLE && is_captured(checker, symbol))
+            {
+                report_error(node->position, "%.*s is captured: a lambda can view it, not move or free it", (int)symbol->name->length, symbol->name->text);
+            }
             Owner* const owner = symbol == NULL ? NULL : owner_of(checker->flow, symbol);
             if (owner == NULL)
             {
@@ -2610,6 +3463,23 @@ static void use_up(Checker* const checker, Node const* const node, bool const is
             if (base->type->kind == TYPE_POINTER && base->type->mark != TOKEN_AT)
             {
                 report_error(node->position, "an owner can't be moved out through a view: take(&...) or replace(&..., ...)");
+            }
+            if (base->type->kind == TYPE_ENUM)
+            {
+                // The data of the case it holds: once it's out, nothing is left to free
+                Owner* const whole = base->kind == NODE_NAME && base->symbol != NULL ? owner_of(checker->flow, base->symbol) : NULL;
+                if (whole == NULL)
+                {
+                    report_error(node->position, "a case's data is moved out of a variable (match name := ... names it)");
+                }
+                if (checker->defer_mode != DEFER_NONE || whole->state == OWNER_DEFERRED)
+                {
+                    report_error(node->position, "a defer uses up whole variables, not a case's data");
+                }
+                whole->state = OWNER_GONE;
+                whole->generation++;
+                whole->where = node->position;
+                return;
             }
             int index = -1;
             Owner* const owner = field_owner(checker, node, &index);
@@ -2823,6 +3693,7 @@ static void forget_changed(Checker* const checker, Node const* const node, bool*
             {
                 forget_changed(checker, node->as.block.statements.items[index], calls);
             }
+            forget_changed(checker, node->as.block.value, calls);
             return;
         case NODE_IF:
             forget_changed(checker, node->as.if_statement.condition, calls);
@@ -2927,6 +3798,19 @@ static void forget_changed(Checker* const checker, Node const* const node, bool*
             forget_changed(checker, node->as.catch_value.value, calls);
             forget_changed(checker, node->as.catch_value.fallback, calls);
             return;
+        case NODE_IS: forget_changed(checker, node->as.is_case.value, calls); return;
+        case NODE_UNSAFE: forget_changed(checker, node->as.unsafe_block.body, calls); return;
+        case NODE_MATCH:
+            forget_changed(checker, node->as.match.value, calls);
+            for (size_t index = 0; index < node->as.match.arms.length; index++)
+            {
+                forget_changed(checker, node->as.match.arms.items[index]->as.arm.body, calls);
+            }
+            return;
+        case NODE_LAMBDA:
+            *calls = true;
+            forget_changed(checker, node->as.function.body, calls);
+            return;
         default: return;
     }
 }
@@ -2940,7 +3824,76 @@ static void check_block(Checker* const checker, Node* const block)
     {
         check_statement(checker, block->as.block.statements.items[index]);
     }
+    check_block_end(checker, block->as.block.value);
     end_scope(checker);
+}
+
+// A block's last expression where no value is wanted: only a call that gives nothing
+static void check_block_end(Checker* const checker, Node* const value)
+{
+    if (value == NULL)
+    {
+        return;
+    }
+    checker->made = 0;
+    if (handled_value(value)->kind != NODE_CALL)
+    {
+        report_error(value->position, "a block's last expression without ; is its value, and no value is wanted here: end it with ;");
+    }
+    check_expression(checker, value, NULL);
+    if (value->type->kind != TYPE_VOID && value->type->kind != TYPE_NEVER)
+    {
+        report_error(value->position, "this gives a value that isn't wanted here: end it with ; to drop it");
+    }
+}
+
+// An if with an else, a match or an unsafe block, last in a block that gives a value: that value
+static bool gives_its_value(Node const* const node)
+{
+    return (node->kind == NODE_IF && node->as.if_statement.otherwise != NULL) || node->kind == NODE_MATCH || node->kind == NODE_UNSAFE;
+}
+
+// A block giving a value: its last expression's, or never if it leaves first
+static Type const* check_block_value(Checker* const checker, Node* const block, Type const* const expected)
+{
+    Nodes* const statements = &block->as.block.statements;
+    if (block->as.block.value == NULL && statements->length > 0 && gives_its_value(statements->items[statements->length - 1]))
+    {
+        block->as.block.value = statements->items[statements->length - 1];
+        statements->length--;
+    }
+    size_t const made_before = checker->made;
+    push_scope(checker);
+    for (size_t index = 0; index < statements->length; index++)
+    {
+        check_statement(checker, statements->items[index]);
+    }
+    checker->made = made_before;
+    Node* const value = block->as.block.value;
+    Type const* type = builtin.never;
+    if (value != NULL)
+    {
+        if (checker->flow->unreachable)
+        {
+            report_error(value->position, "this is never reached: the block leaves before it");
+        }
+        type = give_value(checker, value, expected);
+        Symbol const* const view = local_view(value);
+        for (Symbol const* symbol = checker->scope->symbols; view != NULL && symbol != NULL; symbol = symbol->next)
+        {
+            if (symbol == view)
+            {
+                report_error(value->position, "a pointer or a slice into the local %.*s can't leave its block", (int)view->name->length, view->name->text);
+            }
+        }
+    }
+    else if (!checker->flow->unreachable)
+    {
+        report_error(block->position, "this block gives no value: end it with one, written without ;");
+    }
+    end_scope(checker);
+    block->type = type;
+    return type;
 }
 
 static TokenKind assignment_operation(TokenKind const kind)
@@ -3162,6 +4115,22 @@ static void check_branches(Checker* const checker, Node* const node, Flow** cons
     check_operand(checker, node, builtin.bool_type);
     *when_true = flow_clone(checker->arena, checker->flow);
     *when_false = flow_clone(checker->arena, checker->flow);
+    if (node->kind == NODE_IS)
+    {
+        Node const* const value = node->as.is_case.value;
+        Symbol* root = NULL;
+        bool deep = false;
+        char const* key = place_key(checker, value, &root, &deep);
+        if (key != NULL && value->type->kind == TYPE_POINTER)
+        {
+            key = arena_format(checker->arena, "%s.*", key);
+        }
+        if (key != NULL)
+        {
+            fact_add(checker->arena, *when_true, case_key(checker, key, node->as.is_case.name), root, deep, false);
+        }
+        return;
+    }
     bool const comparison = node->kind == NODE_BINARY && (node->as.binary.operation == TOKEN_EQUAL || node->as.binary.operation == TOKEN_NOT_EQUAL);
     if (!comparison)
     {
@@ -3389,6 +4358,10 @@ static void check_return(Checker* const checker, Node* const node)
         checker->flow->unreachable = true;
         return;
     }
+    if (checker->result->kind == TYPE_NEVER)
+    {
+        report_error(node->position, "this function never returns (-> never): it ends the program, or loops forever");
+    }
     if (checker->result->kind == TYPE_VOID && value != NULL)
     {
         report_error(value->position, "this function returns nothing (it has no ->)");
@@ -3464,6 +4437,7 @@ static void check_defer(Checker* const checker, Node* const node)
         {
             check_statement(checker, body->as.block.statements.items[index]);
         }
+        check_block_end(checker, body->as.block.value);
     }
     else
     {
@@ -3571,6 +4545,14 @@ static void check_statement(Checker* const checker, Node* const node)
         case NODE_DEFER:
             check_defer(checker, node);
             return;
+        case NODE_MATCH:
+            check_match(checker, node, NULL, false);
+            return;
+        case NODE_UNSAFE:
+            checker->unsafe_depth++;
+            check_block(checker, node->as.unsafe_block.body);
+            checker->unsafe_depth--;
+            return;
         default:
             report_error(node->position, "expected a statement");
     }
@@ -3611,6 +4593,11 @@ static bool always_returns(Node const* const node)
     switch (node->kind)
     {
         case NODE_RETURN: return true;
+        case NODE_EXPRESSION_STATEMENT:
+        {
+            Type const* const type = node->as.expression_statement.expression->type;
+            return type != NULL && type->kind == TYPE_NEVER;
+        }
         case NODE_BLOCK:
             for (size_t index = 0; index < node->as.block.statements.length; index++)
             {
@@ -3619,7 +4606,17 @@ static bool always_returns(Node const* const node)
                     return true;
                 }
             }
-            return false;
+            return node->as.block.value != NULL && node->as.block.value->type != NULL && node->as.block.value->type->kind == TYPE_NEVER;
+        case NODE_MATCH:
+            for (size_t index = 0; index < node->as.match.arms.length; index++)
+            {
+                if (!always_returns(node->as.match.arms.items[index]->as.arm.body))
+                {
+                    return false;
+                }
+            }
+            return true;
+        case NODE_UNSAFE: return always_returns(node->as.unsafe_block.body);
         case NODE_IF:
             return node->as.if_statement.otherwise != NULL && always_returns(node->as.if_statement.then) && always_returns(node->as.if_statement.otherwise);
         case NODE_LOOP:
@@ -3647,6 +4644,15 @@ static void check_function(Checker* const checker, Node* const node)
     {
         check_main(node, type);
     }
+    check_body(checker, node, type, node->as.function.name);
+}
+
+// A function's or a lambda's parameters and body (name: null for a lambda)
+static void check_body(Checker* const checker, Node* const node, Type const* const type, Token const* const name)
+{
+    static Token const lambda_name = {.kind = TOKEN_IDENTIFIER, .text = "this lambda", .length = 11};
+    Token const* const shown = name != NULL ? name : &lambda_name;
+    Position const where = name != NULL ? name->position : node->position;
     checker->result = type->result;
     checker->fails = type->fails;
     checker->loops = NULL;
@@ -3666,11 +4672,18 @@ static void check_function(Checker* const checker, Node* const node)
             owner_add(checker->arena, checker->flow, declared, OWNER_LIVE, parameter->position, checker->scope);
         }
     }
+    int const unsafe_depth = checker->unsafe_depth;
+    checker->unsafe_depth = node->as.function.is_unsafe ? 1 : (name != NULL ? 0 : unsafe_depth);
     check_block(checker, node->as.function.body);
     end_scope(checker);
-    if (type->result->kind != TYPE_VOID && !always_returns(node->as.function.body))
+    checker->unsafe_depth = unsafe_depth;
+    if (type->result->kind == TYPE_NEVER && !always_returns(node->as.function.body))
     {
-        report_error(node->as.function.name->position, "%.*s can reach its end without returning a value", (int)node->as.function.name->length, node->as.function.name->text);
+        report_error(where, "%.*s is -> never, but can reach its end", (int)shown->length, shown->text);
+    }
+    if (type->result->kind != TYPE_VOID && type->result->kind != TYPE_NEVER && !always_returns(node->as.function.body))
+    {
+        report_error(where, "%.*s can reach its end without returning a value", (int)shown->length, shown->text);
     }
     checker->result = NULL;
     checker->fails = NULL;
@@ -3703,6 +4716,12 @@ static void collect(Checker* const checker, Node* const declaration, bool const 
                 made->is_extern = in_extern;
                 symbol->type = made;
             }
+            else if (type->kind == NODE_ENUM_TYPE)
+            {
+                Type* const made = named_type(TYPE_ENUM, declaration->as.type_declaration.name, declaration);
+                made->is_extern = in_extern;
+                symbol->type = made;
+            }
             return;
         }
         case NODE_FUNCTION:
@@ -3729,7 +4748,7 @@ static void collect(Checker* const checker, Node* const declaration, bool const 
             }
             return;
         case NODE_USE:
-            not_yet(declaration->position, "modules (use)", 3);
+            not_yet(declaration->position, "modules (use)", 4);
         default:
             report_error(declaration->position, "expected a declaration");
     }
@@ -3749,6 +4768,10 @@ static void resolve(Checker* const checker, Node* const declaration)
             else if (symbol->type->kind == TYPE_STRUCT)
             {
                 complete_struct(checker, symbol->type);
+            }
+            else if (symbol->type->kind == TYPE_ENUM)
+            {
+                complete_enum(checker, symbol->type);
             }
             else if (symbol->type->kind == TYPE_ERROR)
             {

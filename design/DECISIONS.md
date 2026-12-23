@@ -926,6 +926,34 @@ than one file, as it is in fun-lang.
 7. **A range in a match pattern includes its end** (`'0'..'9'` takes `'9'`), while a `for` range stops before it.
    Why: a pattern names the values it takes, a loop counts up to a length.
 
+### Checker details for the third milestone (2026-12-23)
+
+1. **A case's value:** `Color.red` (plain), `Value.number(3.5)` (one value of data), and for data with fields a struct
+   literal, `Expr.binary { operation = '+', left = a, right = b }` (the struct is `Expr.binary`, `Expr_binary` in C).
+2. **A case's data is read only where the value is known to be that case:** an arm for that one case, or after
+   `value is case` (also through `&&`). An arm for several cases reads no data.
+3. **An `if` or `match` value with nothing to go by takes the literal defaults** (`isize`, `f64`, `[*]u8`), like `x := 1`.
+4. **Owners in cases:** in a match over an owner, an arm whose cases own nothing holds nothing to free; an arm whose
+   case owns uses its data up (moving `tree.node` out uses up the whole value). An owning value that isn't a variable
+   is matched with a name (`match t := make() { ... }`). Freeing an `@` of such an enum waits for milestone 4.
+5. **Plain enums compare with `==` and convert to integers with `as`;** enums with data have no `==` (`is`, `match`).
+   Case numbers fit a C `int` and differ.
+6. **An integer match needs `else` unless its ranges cover the type;** an `else` after every case is matched is an error.
+7. **A match gets an error from `catch e`:** error sets aren't value types yet.
+8. **A catch block gives the value in place of the failed one, or leaves;** after a call that gives nothing it may end.
+9. **An `if` with `else`, a `match` or an `unsafe` block written last in a block that gives a value is that value**, so
+   nested matches need no parentheses.
+10. **Closures:** a closure type only goes on a parameter (no variables, fields, results or pointers); a lambda that
+    captures goes straight to a closure parameter; one that captures nothing is a plain `fn` (it can go in a `let`);
+    a named function doesn't convert to a closure, for now.
+11. **A lambda's captures:** it can't move, free or reassign a captured owner; captured locals count as exposed (any
+    call may change them); what's known of them outside doesn't hold inside; `break` and `continue` don't leave it.
+12. **Unsafe:** an `unsafe fn` is only called, inside `unsafe` (a lambda written inside `unsafe` is unsafe too).
+    `slice(p, n)` keeps `p`'s mark; `from_c_string` takes `*c_char` or `*u8` and gives `[*]u8`; `unchecked(s[i])` takes an
+    index; `adopt` makes a view an owner; pointer casts (to pointers and integers, and back) never apply to owners.
+    `leak(owner)` is safe and gives a `^` view. `to_c_string` is left out for now.
+13. **`never` is a built-in type name**, only a function's result; a call to a `-> never` function ends the path.
+
 ## Open
 
 - Implementation: a fallback for overflow checks where there are no gcc/clang builtins (C23's `ckd_add`, or emitted

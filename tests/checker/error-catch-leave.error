@@ -1,1 +1,0 @@
-tests/checker/error-catch-leave.cx:3:19: error: catch's block must leave (return, break or continue): blocks don't give values yet

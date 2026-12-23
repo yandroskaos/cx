@@ -1,0 +1,1 @@
+tests/checker/error-enum-numbered-data.cx:1:34: error: only an enum without data numbers its cases (they're for C)

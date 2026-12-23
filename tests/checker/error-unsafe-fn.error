@@ -1,0 +1,1 @@
+tests/checker/error-unsafe-fn.cx:2:10: error: raw is an unsafe fn: call it inside unsafe { }

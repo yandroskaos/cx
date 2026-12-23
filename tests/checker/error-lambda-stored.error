@@ -1,0 +1,1 @@
+tests/checker/error-lambda-stored.cx:1:41: error: this lambda captures count: it goes straight to a closure parameter

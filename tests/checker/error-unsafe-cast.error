@@ -1,0 +1,1 @@
+tests/checker/error-unsafe-cast.cx:1:34: error: a cast of a pointer is unsafe: put it inside unsafe { }

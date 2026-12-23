@@ -1,0 +1,1 @@
+fn f(visit: closure(i32)) { let kept = visit; }

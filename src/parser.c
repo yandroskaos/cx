@@ -407,6 +407,10 @@ static Node* parse_struct_literal(Parser* const parser)
 {
     Node* const node = new_node(parser, NODE_STRUCT_LITERAL, current(parser)->position);
     node->as.struct_literal.type_name = advance(parser);
+    if (accept(parser, TOKEN_DOT))
+    {
+        node->as.struct_literal.case_name = advance(parser);
+    }
     advance(parser);
     Context const saved = enter_brackets(parser);
     while (!check(parser, TOKEN_RIGHT_BRACE))
@@ -466,6 +470,11 @@ static Node* parse_primary(Parser* const parser)
     {
         case TOKEN_IDENTIFIER:
             if (peek_kind(parser, 1) == TOKEN_LEFT_BRACE && !parser->in_head)
+            {
+                return parse_struct_literal(parser);
+            }
+            // Expr.binary { ... }: a case's data given by its fields
+            if (peek_kind(parser, 1) == TOKEN_DOT && peek_kind(parser, 2) == TOKEN_IDENTIFIER && peek_kind(parser, 3) == TOKEN_LEFT_BRACE && !parser->in_head)
             {
                 return parse_struct_literal(parser);
             }

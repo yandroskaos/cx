@@ -1,0 +1,1 @@
+tests/checker/error-block-no-value.cx:2:42: error: this block gives no value: end it with one, written without ;

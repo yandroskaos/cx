@@ -1,0 +1,2 @@
+fn apply(change: fn(i32) -> i32) -> i32 { return change(1); }
+fn f() -> i32 { let base: i32 = 3; return apply(fn(value: i32) -> i32 { return value + base; }); }

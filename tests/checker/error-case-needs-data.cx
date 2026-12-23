@@ -1,0 +1,2 @@
+type Value = enum { number: i64; nothing; };
+fn f() -> Value { return Value.number; }

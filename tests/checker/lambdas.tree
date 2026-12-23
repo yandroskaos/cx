@@ -1,0 +1,241 @@
+file
+  type Problem
+    error
+      name bad
+  extern "stdlib.h"
+    fn malloc
+      parameter size
+        type name usize
+      result: nullable
+        pointer ^
+          type name void
+  fn each
+    parameter items
+      slice [*]
+        type name i32
+    parameter visit
+      closure type
+        parameter
+          type name i32
+    body: block
+      for item
+        in: name items : [*]i32
+        body: block
+          expression
+            call : void
+              callee: name visit : closure(i32)
+              name item : i32
+  fn apply
+    parameter items
+      slice [*]
+        type name i32
+    parameter change
+      fn type
+        parameter
+          type name i32
+        result: type name i32
+    result: type name i32
+    body: block
+      return
+        call : i32
+          callee: name change : fn(i32) -> i32
+          index : i32
+            name items : [*]i32
+            at: integer 0 : usize
+  fn check
+    parameter value
+      type name i32
+    result: type name i32
+    fails: type name Problem
+    body: block
+      if
+        condition: binary < : bool
+          name value : i32
+          integer 0 : i32
+        then: block
+          return
+            name bad : Problem
+      return
+        name value : i32
+  fn run
+    parameter step
+      fn type
+        parameter
+          type name i32
+        result: type name i32
+        fails: type name Problem
+    parameter value
+      type name i32
+    result: type name i32
+    fails: type name Problem
+    body: block
+      return
+        try : i32
+          call : i32
+            callee: name step : fn(i32) -> i32 fails Problem
+            name value : i32
+  fn total
+    parameter items
+      slice [*]
+        type name i32
+    result: type name i32
+    body: block
+      var sum
+        type: type name i32
+        value: integer 0 : i32
+      let scale
+        type: type name i32
+        value: integer 2 : i32
+      expression
+        call : void
+          callee: name each : fn([*]i32, closure(i32))
+          name items : [*]i32
+          lambda captures sum, scale : closure(i32)
+            parameter item
+              type name i32
+            body: block
+              assign +=
+                name sum : i32
+                binary * : i32
+                  name item : i32
+                  name scale : i32
+      expression
+        call : void
+          callee: name each : fn([*]i32, closure(i32))
+          name items : [*]i32
+          lambda captures items, sum : closure(i32)
+            parameter item
+              type name i32
+            body: block
+              expression
+                call : void
+                  callee: name each : fn([*]i32, closure(i32))
+                  name items : [*]i32
+                  lambda captures sum, item : closure(i32)
+                    parameter other
+                      type name i32
+                    body: block
+                      assign +=
+                        name sum : i32
+                        binary - : i32
+                          name other : i32
+                          name item : i32
+      let twice
+        value: lambda : fn(i32) -> i32
+          parameter value
+            type name i32
+          result: type name i32
+          body: block
+            return
+              binary * : i32
+                name value : i32
+                integer 2 : i32
+      let first
+        value: binary + : i32
+          call : i32
+            callee: name apply : fn([*]i32, fn(i32) -> i32) -> i32
+            name items : [*]i32
+            name twice : fn(i32) -> i32
+          call : i32
+            callee: name apply : fn([*]i32, fn(i32) -> i32) -> i32
+            name items : [*]i32
+            lambda : fn(i32) -> i32
+              parameter value
+                type name i32
+              result: type name i32
+              body: block
+                return
+                  binary + : i32
+                    name value : i32
+                    integer 1 : i32
+      let checked
+        value: catch problem : i32
+          call : i32
+            callee: name run : fn(fn(i32) -> i32 fails Problem, i32) -> i32 fails Problem
+            name check : fn(i32) -> i32 fails Problem
+            name first : i32
+          block: block : i32
+            value: integer 0 : i32
+      return
+        binary + : i32
+          name sum : i32
+          name checked : i32
+  fn bytes unsafe
+    parameter pointer
+      pointer *
+        type name u8
+    parameter length
+      type name usize
+    result: slice [*]
+      type name u8
+    body: block
+      return
+        call : [*]u8
+          callee: name slice : void
+          name pointer : *u8
+          name length : usize
+  fn text
+    parameter buffer
+      slice [*]
+        type name u8
+    result: type name usize
+    body: block
+      let all
+        value: unsafe : [*]u8
+          block : [*]u8
+            value: call : [*]u8
+              callee: name from_c_string : void
+              field access .items : *u8
+                name buffer : [*]u8
+      let part
+        value: unsafe : [*]u8
+          block : [*]u8
+            value: call : [*]u8
+              callee: name bytes : fn(*u8, usize) -> [*]u8
+              field access .items : *u8
+                name buffer : [*]u8
+              integer 1 : usize
+      let byte
+        value: unsafe : u8
+          block : u8
+            value: call : u8
+              callee: name unchecked : void
+              index : u8
+                name buffer : [*]u8
+                at: integer 0 : usize
+      let address
+        value: unsafe : usize
+          block : usize
+            value: as : usize
+              field access .items : *u8
+                name buffer : [*]u8
+              type: type name usize
+      let memory
+        value: unsafe : @u8
+          block : @u8
+            value: call : @u8
+              callee: name adopt : void
+              as : ^u8
+                call : ?^void
+                  callee: name malloc : fn(usize) -> ?^void
+                  integer 8 : usize
+                type: pointer ^
+                  type name u8
+      let kept
+        value: call : ^u8
+          callee: name leak : void
+          name memory : @u8
+      assign =
+        unary * : u8
+          name kept : ^u8
+        name byte : u8
+      return
+        binary + : usize
+          binary + : usize
+            field access .length : usize
+              name all : [*]u8
+            field access .length : usize
+              name part : [*]u8
+          binary % : usize
+            name address : usize
+            integer 2 : usize

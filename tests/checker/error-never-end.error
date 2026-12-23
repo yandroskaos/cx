@@ -1,0 +1,1 @@
+tests/checker/error-never-end.cx:1:4: error: stop is -> never, but can reach its end

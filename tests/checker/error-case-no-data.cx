@@ -1,0 +1,2 @@
+type Color = enum { red; green; };
+fn f() -> Color { return Color.red(1); }

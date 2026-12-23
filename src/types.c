@@ -35,6 +35,7 @@ static BuiltinEntry builtins[] = {
     {.name = "f64", .c_name = "double", .kind = TYPE_FLOAT, .is_signed = true, .bits = 64},
     {.name = "bool", .c_name = "bool", .kind = TYPE_BOOL},
     {.name = "void", .c_name = "void", .kind = TYPE_VOID},
+    {.name = "never", .c_name = "void", .kind = TYPE_NEVER},
     {.name = "c_char", .c_name = "char", .kind = TYPE_INTEGER, .is_signed = CHAR_MIN < 0, .bits = CHAR_BIT},
     {.name = "c_schar", .c_name = "signed char", .kind = TYPE_INTEGER, .is_signed = true, .bits = CHAR_BIT},
     {.name = "c_uchar", .c_name = "unsigned char", .kind = TYPE_INTEGER, .is_signed = false, .bits = CHAR_BIT},
@@ -112,6 +113,7 @@ void types_initialize(Arena* const arena)
     builtin.u64 = builtin_type("u64", 3);
     builtin.f64 = builtin_type("f64", 3);
     builtin.c_char = builtin_type("c_char", 6);
+    builtin.never = builtin_type("never", 5);
     Type* const untyped_integer = new_type(TYPE_UNTYPED_INTEGER);
     untyped_integer->name = "untyped integer";
     builtin.untyped_integer = untyped_integer;
@@ -208,12 +210,13 @@ Type const* array_type(uint64_t const length, Type const* const item)
     return remember(type);
 }
 
-Type const* function_type(Type const** const parameters, size_t const count, Type const* const result, bool const is_variadic, Type const* const fails)
+static Type const* make_function(Type const** const parameters, size_t const count, Type const* const result, bool const is_variadic, Type const* const fails, bool const is_closure)
 {
     for (size_t index = 0; index < made.length; index++)
     {
         Type const* const type = made.items[index];
-        if (type->kind != TYPE_FUNCTION || type->parameter_count != count || type->result != result || type->is_variadic != is_variadic || type->fails != fails)
+        bool const fits = type->kind == TYPE_FUNCTION && type->parameter_count == count && type->result == result && type->is_variadic == is_variadic && type->fails == fails && type->is_closure == is_closure;
+        if (!fits)
         {
             continue;
         }
@@ -238,7 +241,30 @@ Type const* function_type(Type const** const parameters, size_t const count, Typ
     type->result = result;
     type->is_variadic = is_variadic;
     type->fails = fails;
+    type->is_closure = is_closure;
     return remember(type);
+}
+
+Type const* function_type(Type const** const parameters, size_t const count, Type const* const result, bool const is_variadic, Type const* const fails)
+{
+    return make_function(parameters, count, result, is_variadic, fails, false);
+}
+
+Type const* closure_type(Type const** const parameters, size_t const count, Type const* const result, Type const* const fails)
+{
+    return make_function(parameters, count, result, false, fails, true);
+}
+
+bool has_data(Type const* const type)
+{
+    for (size_t index = 0; type->kind == TYPE_ENUM && index < type->field_count; index++)
+    {
+        if (type->fields[index].type != NULL)
+        {
+            return true;
+        }
+    }
+    return false;
 }
 
 Type* named_type(TypeKind const kind, Token const* const name, struct Node const* const declaration)
@@ -261,9 +287,10 @@ bool owns(Type const* const type)
         case TYPE_NULLABLE: return owns(type->target);
         case TYPE_ARRAY: return owns(type->target);
         case TYPE_STRUCT:
+        case TYPE_ENUM:
             for (size_t index = 0; index < type->field_count; index++)
             {
-                if (owns(type->fields[index].type))
+                if (type->fields[index].type != NULL && owns(type->fields[index].type))
                 {
                     return true;
                 }
@@ -377,7 +404,7 @@ static void describe_into(Type const* const type, Writer* const writer)
             return;
         }
         case TYPE_FUNCTION:
-            write_text(writer, "fn(");
+            write_text(writer, type->is_closure ? "closure(" : "fn(");
             for (size_t index = 0; index < type->parameter_count; index++)
             {
                 if (index > 0)

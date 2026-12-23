@@ -1,0 +1,2 @@
+type Value = enum { number: i64; nothing; };
+fn f(a: Value, b: Value) -> bool { return a == b; }

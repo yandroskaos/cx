@@ -1,0 +1,2 @@
+fn each(visit: closure(i32) -> i32) { }
+fn f() { each(fn(value: i32) -> i32 { }); }

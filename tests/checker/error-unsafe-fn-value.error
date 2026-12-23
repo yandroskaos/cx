@@ -1,0 +1,1 @@
+tests/checker/error-unsafe-fn-value.cx:2:27: error: raw is an unsafe fn: it's called, not used as a value
