@@ -1,0 +1,1 @@
+tests/lexer/error-escape-octal.cx:1:7: error: no octal escapes (C would read \01... as one): write \x.. for a byte

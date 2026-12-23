@@ -1,0 +1,13 @@
+1:1 let
+1:5 identifier a
+1:7 =
+1:9 integer 1
+1:10 ;
+2:1 let
+2:5 identifier b
+2:7 =
+2:9 string "x"
+2:12 ;
+3:3 string "one\ntwo"
+5:1 ;
+6:1 end

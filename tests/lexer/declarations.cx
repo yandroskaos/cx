@@ -1,0 +1,8 @@
+// From DECISIONS.md: declarations and mutability
+type Node = struct { value: i32; next: ?^Node; };
+fn push(var cursor: ^*Node, node: *Node) { *cursor = node; }
+limit: i32 = 10;
+let other := 20;
+var count: u8 = 0;
+pub fn sum(values: [*]i32) -> i64 fails ReadError { }
+owner: ?@Node = null;

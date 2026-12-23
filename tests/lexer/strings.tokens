@@ -1,0 +1,14 @@
+1:1 string "hello"
+1:9 string ""
+1:12 string "tab\there"
+1:24 string "quote \" backslash \\"
+1:48 string "\x00\xFF"
+1:59 string "\xC3\xA9"
+1:68 string "\xC3\xA9"
+1:72 identifier x
+2:1 identifier usage
+2:7 :=
+3:5 string "usage: fun FILE\n  runs FILE's main, \"raw\" \\n stays\n"
+6:1 ;
+7:1 string "after"
+8:1 end

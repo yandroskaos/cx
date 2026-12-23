@@ -1,0 +1,1 @@
+tests/lexer/error-character-empty.cx:1:6: error: a character literal holds one character

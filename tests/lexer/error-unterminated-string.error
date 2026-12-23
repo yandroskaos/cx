@@ -1,0 +1,1 @@
+tests/lexer/error-unterminated-string.cx:1:6: error: this string has no closing quote on its line (\\ lines are for text on several lines)

@@ -1,0 +1,1 @@
+tests/lexer/error-character-unknown.cx:1:6: error: unexpected character '$'

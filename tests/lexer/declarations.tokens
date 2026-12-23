@@ -1,0 +1,83 @@
+2:1 type
+2:6 identifier Node
+2:11 =
+2:13 struct
+2:20 {
+2:22 identifier value
+2:27 :
+2:29 identifier i32
+2:32 ;
+2:34 identifier next
+2:38 :
+2:40 ?
+2:41 ^
+2:42 identifier Node
+2:46 ;
+2:48 }
+2:49 ;
+3:1 fn
+3:4 identifier push
+3:8 (
+3:9 var
+3:13 identifier cursor
+3:19 :
+3:21 ^
+3:22 *
+3:23 identifier Node
+3:27 ,
+3:29 identifier node
+3:33 :
+3:35 *
+3:36 identifier Node
+3:40 )
+3:42 {
+3:44 *
+3:45 identifier cursor
+3:52 =
+3:54 identifier node
+3:58 ;
+3:60 }
+4:1 identifier limit
+4:6 :
+4:8 identifier i32
+4:12 =
+4:14 integer 10
+4:16 ;
+5:1 let
+5:5 identifier other
+5:11 :=
+5:14 integer 20
+5:16 ;
+6:1 var
+6:5 identifier count
+6:10 :
+6:12 identifier u8
+6:15 =
+6:17 integer 0
+6:18 ;
+7:1 pub
+7:5 fn
+7:8 identifier sum
+7:11 (
+7:12 identifier values
+7:18 :
+7:20 [
+7:21 *
+7:22 ]
+7:23 identifier i32
+7:26 )
+7:28 ->
+7:31 identifier i64
+7:35 fails
+7:41 identifier ReadError
+7:51 {
+7:53 }
+8:1 identifier owner
+8:6 :
+8:8 ?
+8:9 @
+8:10 identifier Node
+8:15 =
+8:17 null
+8:21 ;
+9:1 end

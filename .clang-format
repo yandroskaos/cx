@@ -1,0 +1,28 @@
+# Cx transpiler's C style (as fun-lang's C VM). Only these rules are enforced; ColumnLimit 0 keeps every line break as written.
+BasedOnStyle: LLVM
+Language: Cpp
+IndentWidth: 4
+ColumnLimit: 0
+BreakBeforeBraces: Allman          # braces on their own lines, an opening one above its closing one
+PointerAlignment: Left             # char* x
+QualifierAlignment: Right          # char const* c
+AllowShortEnumsOnASingleLine: false
+AllowShortFunctionsOnASingleLine: None
+AllowShortBlocksOnASingleLine: Never
+AllowShortIfStatementsOnASingleLine: Never
+AllowShortLoopsOnASingleLine: false
+AllowShortCaseLabelsOnASingleLine: true
+IndentCaseLabels: true
+AlignTrailingComments:
+  Kind: Leave
+AlignEscapedNewlines: Right
+AlignConsecutiveMacros: None
+AlignOperands: DontAlign
+ReflowComments: Never
+SortIncludes: Never
+SpaceBeforeParens: ControlStatements
+Cpp11BracedListStyle: true
+MaxEmptyLinesToKeep: 2
+KeepEmptyLines:
+  AtStartOfFile: true
+  AtStartOfBlock: false

@@ -1,0 +1,1 @@
+tests/lexer/error-exponent.cx:1:7: error: an exponent needs digits: 1e9, 2.5e-3

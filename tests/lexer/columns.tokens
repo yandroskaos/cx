@@ -1,0 +1,4 @@
+1:1 string "\xC3\xA9\xC3\xA9\xC3\xA9"
+1:7 identifier x
+2:3 identifier y
+3:1 end

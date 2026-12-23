@@ -1,0 +1,1 @@
+tests/lexer/error-leading-zero.cx:1:1: error: a number can't start with 0 (C would read it as octal): write it without

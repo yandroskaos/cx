@@ -1,0 +1,1 @@
+tests/lexer/error-too-big.cx:1:6: error: this number doesn't fit in 128 bits

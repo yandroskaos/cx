@@ -759,6 +759,20 @@ every check of what it covers in place.
    run, output compared); with `name.c` (the generated C compared exactly, where its shape is a promise: slices,
    loops, checks); with `name.error` (the expected error, for every rule the checker enforces). `test.sh` runs them.
 
+### Lexical details, found writing the lexer (2026-12-23)
+
+1. **Comments are `//` only**: no `/* */`, nested or not. Why: every line says on its own whether it's code or a
+   comment (editors, `grep`, diffs); commenting out a block is an editor command; C's non-nesting `/* */` breaks on
+   the first inner `*/`. (Zig's choice.)
+2. **Number literals are decimal, `0x` and `0b`; no octal, and `012` is an error** (C reads it as octal: ten).
+   No `_` separators, for now. Digits right after a number are an error (`5u8`: no suffixes).
+3. **`\0` followed by a digit is an error**: C reads `"\012"` as a newline, and Cx would otherwise read it as a zero
+   byte then `12`, silently something else.
+4. **A source file is valid UTF-8, and only ASCII is allowed outside strings and comments** (so names are ASCII).
+   Columns in messages count characters, not bytes.
+5. **`error` isn't a keyword**: `catch error { log(error); }` uses it as a name; the parser reads `error { ... }` as
+   an error set only where a type is expected.
+
 ## Open
 
 - Implementation: overflow checks through C23's `ckd_add` and friends, gcc/clang builtins, or emitted fallbacks;

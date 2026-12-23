@@ -1,0 +1,1 @@
+tests/lexer/error-character-ascii.cx:1:6: error: a character literal holds one ASCII character: write the code point ('\u{...}') or the byte (0x..)

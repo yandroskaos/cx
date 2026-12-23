@@ -1,0 +1,1 @@
+tests/lexer/error-hex-digits.cx:1:6: error: a number needs digits after its base: 0x1F, 0b101

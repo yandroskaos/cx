@@ -1,0 +1,42 @@
+1:1 as
+1:4 break
+1:10 catch
+1:16 closure
+1:24 continue
+1:33 defer
+1:39 else
+1:44 enum
+1:49 errdefer
+1:58 export
+1:65 extern
+1:72 fails
+1:78 false
+1:84 fn
+1:87 for
+1:91 if
+1:94 in
+1:97 is
+1:100 let
+1:104 loop
+2:1 match
+2:7 new
+2:11 null
+2:16 pub
+2:20 return
+2:27 reversed
+2:36 struct
+2:43 true
+2:48 try
+2:52 type
+2:57 unsafe
+2:64 use
+2:68 var
+2:72 while
+3:1 identifier error
+3:7 identifier never
+3:13 identifier free
+3:18 identifier i32
+3:22 identifier _private
+3:31 identifier letter
+3:38 identifier fn2
+4:1 end

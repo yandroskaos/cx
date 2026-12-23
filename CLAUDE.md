@@ -36,4 +36,5 @@ name, arms as blocks). 2026-12-23: fixes after reviewing the whole (labels and c
 struct literals in heads, outermost narrowing, no owners as items, untyped constant lets, left-to-right), unsafe (a closed list, every
 other check stays on) and interop (`extern "header"` blocks, safe calls, `export fn`), modules and main (a file is a module,
 `use` qualified, `pub`, whole program, three forms of `main`), precedence, and the first milestone (`wc`
-with a hash; the core without owners or errors). Next: writing the transpiler for milestone 1. The rest of `design/SKETCH.md` is still a proposal.
+with a hash; the core without owners or errors). The lexer is written (`src/lexer.c`, `cx --tokens`,
+tests in `tests/lexer/`, `make && ./test.sh`), with the lexical details it settled. Next: the parser. The rest of `design/SKETCH.md` is still a proposal.

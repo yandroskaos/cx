@@ -1,0 +1,1 @@
+tests/lexer/error-escape-surrogate.cx:1:7: error: \u{D800} isn't a Unicode code point

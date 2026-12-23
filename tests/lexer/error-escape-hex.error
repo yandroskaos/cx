@@ -1,0 +1,1 @@
+tests/lexer/error-escape-hex.cx:1:7: error: \x takes two hexadecimal digits: \x0A

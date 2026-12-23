@@ -1,0 +1,7 @@
+"hello" "" "tab\there" "quote \" backslash \\" "\x00\xFF" "\u{E9}" "é" x
+usage :=
+    \\usage: fun FILE
+    \\  runs FILE's main, "raw" \n stays
+	\\
+;
+"after"

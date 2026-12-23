@@ -1,0 +1,1 @@
+tests/lexer/error-suffix.cx:1:10: error: numbers take no suffix: give the type in the declaration, or use as (5 as u8)
