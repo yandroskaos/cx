@@ -1,0 +1,1 @@
+tests/checker/error-try-no-fails.cx:3:10: error: try passes E up, but this function can't fail: say fails, or catch it

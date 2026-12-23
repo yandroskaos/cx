@@ -1,0 +1,2 @@
+type Box = struct { value: i32; };
+fn f(n: i32) { b := new Box { value = 1 }; for i in 0..n { free(b); } }

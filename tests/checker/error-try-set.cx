@@ -1,0 +1,4 @@
+type E = error { bad };
+type F = error { worse };
+fn g() fails E { }
+fn f() fails F { try g(); }

@@ -1,0 +1,1 @@
+tests/parser/error-new-value.cx:1:10: error: expected a struct literal (new T { ... }) or [n]T after new, found a number

@@ -1,0 +1,2 @@
+type Box = struct { value: i32; next: ?@Box; };
+fn f(slot: ^?@Box) { *slot = new Box { value = 1, next = null }; }

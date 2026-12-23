@@ -1,0 +1,275 @@
+file
+  type ReadError
+    error
+      name too_long
+  type Error
+    error
+      name out_of_memory
+      type name ReadError
+  type Node
+    struct
+      field word
+        slice [@]
+          type name u8
+      field count
+        type name usize
+      field left
+        nullable
+          pointer @
+            type name Node
+      field right
+        nullable
+          pointer @
+            type name Node
+  fn compare
+    parameter a
+      slice [*]
+        type name u8
+    parameter b
+      slice [*]
+        type name u8
+    result: type name i32
+    body: block
+      return
+        integer 0 : i32
+  fn insert
+    parameter slot
+      pointer ^
+        nullable
+          pointer @
+            type name Node
+    parameter word
+      slice [*]
+        type name u8
+    fails: type name Error
+    body: block
+      if
+        condition: binary == : bool
+          unary * : ?@Node
+            name slot : ^?@Node
+          null : ?@Node
+        then: block
+          assign =
+            unary * : ?@Node
+              name slot : ^?@Node
+            try : ?@Node
+              new : @Node
+                struct literal Node : Node
+                  value word
+                    try : [@]u8
+                      call : [@]u8
+                        callee: name copy : void
+                        name word : [*]u8
+                  value count
+                    integer 1 : usize
+                  value left
+                    null : ?@Node
+                  value right
+                    null : ?@Node
+          return
+      let node
+        type: pointer ^
+          type name Node
+        value: unary * : ^Node
+          name slot : ^?@Node
+      let order
+        value: call : i32
+          callee: name compare : fn([*]u8, [*]u8) -> i32
+          name word : [*]u8
+          field access .word : [*]u8
+            name node : ^Node
+      if
+        condition: binary < : bool
+          name order : i32
+          integer 0 : i32
+        then: block
+          expression
+            try : void
+              call : void
+                callee: name insert : fn(^?@Node, [*]u8) fails Error
+                unary & : ^?@Node
+                  field access .left : ?@Node
+                    name node : ^Node
+                name word : [*]u8
+        else: if
+          condition: binary > : bool
+            name order : i32
+            integer 0 : i32
+          then: block
+            expression
+              try : void
+                call : void
+                  callee: name insert : fn(^?@Node, [*]u8) fails Error
+                  unary & : ^?@Node
+                    field access .right : ?@Node
+                      name node : ^Node
+                  name word : [*]u8
+          else: block
+            assign +=
+              field access .count : usize
+                name node : ^Node
+              integer 1 : usize
+  fn walk
+    parameter node
+      nullable
+        pointer *
+          type name Node
+    body: block
+      if
+        condition: binary == : bool
+          name node : ?*Node
+          null : ?*Node
+        then: block
+          return
+      expression
+        call : void
+          callee: name walk : fn(?*Node)
+          field access .left : ?*Node
+            name node : *Node
+      expression
+        call : void
+          callee: name walk : fn(?*Node)
+          field access .right : ?*Node
+            name node : *Node
+  fn release
+    parameter node
+      nullable
+        pointer @
+          type name Node
+    body: block
+      if
+        condition: binary != : bool
+          name node : ?@Node
+          null : ?@Node
+        then: block
+          expression
+            call : void
+              callee: name release : fn(?@Node)
+              call : ?@Node
+                callee: name take : void
+                unary & : ^?@Node
+                  field access .left : ?@Node
+                    name node : @Node
+          expression
+            call : void
+              callee: name release : fn(?@Node)
+              call : ?@Node
+                callee: name take : void
+                unary & : ^?@Node
+                  field access .right : ?@Node
+                    name node : @Node
+          expression
+            call : void
+              callee: name free : void
+              field access .word : [@]u8
+                name node : @Node
+          expression
+            call : void
+              callee: name free : void
+              name node : @Node
+  fn read_word
+    parameter buffer
+      slice [^]
+        type name u8
+    result: type name usize
+    fails: type name ReadError
+    body: block
+      if
+        condition: binary < : bool
+          field access .length : usize
+            name buffer : [^]u8
+          integer 4 : usize
+        then: block
+          return
+            name too_long : ReadError
+      return
+        integer 0 : usize
+  fn main
+    fails: type name Error
+    body: block
+      var buffer
+        type: array
+          length: integer 64 : usize
+          item: type name u8
+        value: array literal .. : [64]u8
+      var root
+        type: nullable
+          pointer @
+            type name Node
+        value: null : ?@Node
+      defer
+        expression
+          call : void
+            callee: name release : fn(?@Node)
+            name root : ?@Node
+      loop
+        body: block
+          let length
+            value: try : usize
+              call : usize
+                callee: name read_word : fn([^]u8) -> usize fails ReadError
+                slice : [^]u8
+                  name buffer : [64]u8
+          if
+            condition: binary == : bool
+              name length : usize
+              integer 0 : usize
+            then: block
+              break
+          expression
+            try : void
+              call : void
+                callee: name insert : fn(^?@Node, [*]u8) fails Error
+                unary & : ^?@Node
+                  name root : ?@Node
+                slice : [*]u8
+                  name buffer : [64]u8
+                  from: integer 0 : usize
+                  to: name length : usize
+      expression
+        call : void
+          callee: name walk : fn(?*Node)
+          name root : ?*Node
+      let scratch
+        value: new : [@]u8
+          length: integer 16 : usize
+          item: type name u8
+      errdefer
+        expression
+          call : void
+            callee: name free : void
+            name scratch : [@]u8
+      let n
+        value: catch : usize
+          call : usize
+            callee: name read_word : fn([^]u8) -> usize fails ReadError
+            slice : [^]u8
+              name scratch : [@]u8
+          fallback: integer 0 : usize
+      let size
+        value: catch failure : usize
+          call : usize
+            callee: name read_word : fn([^]u8) -> usize fails ReadError
+            slice : [^]u8
+              name scratch : [@]u8
+          block: block
+            if
+              condition: binary == : bool
+                name failure : ReadError
+                name too_long : ReadError
+              then: block
+                expression
+                  call : void
+                    callee: name free : void
+                    name scratch : [@]u8
+                return
+                  name failure : Error
+            expression
+              call : void
+                callee: name free : void
+                name scratch : [@]u8
+            return
+      expression
+        call : void
+          callee: name free : void
+          name scratch : [@]u8

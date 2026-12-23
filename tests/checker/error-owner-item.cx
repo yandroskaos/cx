@@ -1,0 +1,2 @@
+type Box = struct { value: i32; next: ?@Box; };
+type Pair = struct { boxes: [2]@Box; };

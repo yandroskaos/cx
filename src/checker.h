@@ -39,6 +39,9 @@ struct Symbol
     bool is_global;
     bool is_extern;       // declared in an extern block: C has it, under this name
     bool is_parameter;
+    bool is_exposed;   // its address was taken: a call or a write through a pointer may change it
+    Symbol* lent_from; // a local view of this owner's memory: unusable once that owner is used up
+    unsigned lent_generation; // which of the owner's values it views
     Resolution resolution;
     Symbol* next; // the next symbol of its scope
 };

@@ -1,0 +1,1 @@
+tests/checker/error-narrow-copy.cx:2:40: error: this may be null: check it first (if ... != null)

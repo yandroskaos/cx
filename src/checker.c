@@ -4,6 +4,7 @@
 #include "checker.h"
 #include "report.h"
 
+#include <stdarg.h>
 #include <stdio.h>
 #include <string.h>
 
@@ -25,6 +26,9 @@ struct Scope
     Scope* parent;
 };
 
+struct Flow;
+typedef struct Flow Flow;
+
 struct Loop;
 typedef struct Loop Loop;
 
@@ -32,7 +36,18 @@ struct Loop
 {
     Token const* label;
     Loop* outer;
+    Scope* scope; // the scope around the loop: what's declared below it is the loop's own
+    Flow* entry;  // the state at the start of every pass
+    Flow* exit;   // the state after the loop: where it ends, joined with every break; null if it never ends
 };
+
+enum DeferMode
+{
+    DEFER_NONE,
+    DEFER_ALWAYS,   // in a defer: what it uses up is used up when its block exits
+    DEFER_ON_ERROR, // in an errdefer: on the error paths only
+};
+typedef enum DeferMode DeferMode;
 
 struct Checker
 {
@@ -41,7 +56,13 @@ struct Checker
     Scope* globals;
     Scope* scope;
     Type const* result; // the result of the function being checked
+    Type const* fails;  // and what it fails with, or null
     Loop* loops;
+    Flow* flow;         // what's known on the path being checked
+    Node const* handled; // the call or new a try or a catch is around
+    Node const* target;  // the place being assigned or having its address taken: not narrowed
+    Node const* callee;  // the function being called: a failing function is a value only there
+    DeferMode defer_mode;
 };
 typedef struct Checker Checker;
 
@@ -139,12 +160,29 @@ static Symbol* lookup(Checker const* const checker, Token const* const name)
     return NULL;
 }
 
+static bool is_builtin_function(Token const* const name)
+{
+    static char const* const names[] = {"free", "resize", "take", "replace", "copy"};
+    for (size_t index = 0; index < sizeof names / sizeof names[0]; index++)
+    {
+        if (is_named(name, names[index]))
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
 // A new name in the current scope: no shadowing, so it mustn't be visible already
 static Symbol* declare(Checker* const checker, SymbolKind const kind, Token const* const name, Node* const declaration)
 {
     if (builtin_type(name->text, name->length) != NULL)
     {
         report_error(name->position, "%.*s is a built-in type's name", (int)name->length, name->text);
+    }
+    if (is_builtin_function(name))
+    {
+        report_error(name->position, "%.*s is built in", (int)name->length, name->text);
     }
     Symbol const* const existing = lookup(checker, name);
     if (existing != NULL)
@@ -163,6 +201,349 @@ static Symbol* declare(Checker* const checker, SymbolKind const kind, Token cons
         declaration->symbol = symbol;
     }
     return symbol;
+}
+
+// Paths: what's known on the path being checked. Facts say a place (a local, *p, a.b) isn't null, or is;
+// owners say what each local owner holds. An if splits the state and joins it after; a loop compares its
+// body's end with its start; an exit checks that every owner is used up.
+
+enum OwnerState
+{
+    OWNER_LIVE,     // owns something: must be used up
+    OWNER_EMPTY,    // known to be null, or holding nothing: nothing to free
+    OWNER_GONE,     // moved or freed
+    OWNER_DEFERRED, // a defer uses it up when its block exits: it can be viewed, not moved
+    OWNER_SHELL,    // some owning fields were moved out: it can only be freed, or have them put back
+};
+typedef enum OwnerState OwnerState;
+
+struct Owner
+{
+    Symbol* symbol;
+    OwnerState state;
+    uint64_t moved;   // OWNER_SHELL: the owning fields moved out, by index
+    uint64_t emptied; // owning fields known to hold null (from its literal, take, or = null), by index
+    bool covered;    // an errdefer uses it up on the error paths
+    Position where;  // where it was last used up, for messages
+    Scope const* scope;          // where it's declared
+    Scope const* deferred_scope; // OWNER_DEFERRED: the block whose defer frees it
+    Scope const* covered_scope;  // covered: the block whose errdefer frees it
+    unsigned generation;         // counts its values: a view of an earlier one is dead
+};
+typedef struct Owner Owner;
+
+struct Fact
+{
+    char const* key; // the place: "s<symbol>", then ".*" for a dereference and ".name" for a field
+    Symbol* root;
+    bool deep;    // reached through a pointer or a field, or its root's address was taken: a call may change it
+    bool is_null; // known null; otherwise known not to be
+};
+typedef struct Fact Fact;
+
+struct Flow
+{
+    Owner* owners;
+    size_t owner_count;
+    size_t owner_capacity;
+    Fact* facts;
+    size_t fact_count;
+    size_t fact_capacity;
+    bool unreachable; // after a return, a break or a continue
+};
+
+static Flow* flow_new(Arena* const arena)
+{
+    return arena_allocate(arena, sizeof(Flow));
+}
+
+static Flow* flow_clone(Arena* const arena, Flow const* const flow)
+{
+    Flow* const copy = flow_new(arena);
+    *copy = *flow;
+    copy->owners = arena_allocate(arena, (flow->owner_capacity == 0 ? 1 : flow->owner_capacity) * sizeof(Owner));
+    memcpy(copy->owners, flow->owners, flow->owner_count * sizeof(Owner));
+    copy->facts = arena_allocate(arena, (flow->fact_capacity == 0 ? 1 : flow->fact_capacity) * sizeof(Fact));
+    memcpy(copy->facts, flow->facts, flow->fact_count * sizeof(Fact));
+    return copy;
+}
+
+static Owner* owner_of(Flow const* const flow, Symbol const* const symbol)
+{
+    for (size_t index = 0; index < flow->owner_count; index++)
+    {
+        if (flow->owners[index].symbol == symbol)
+        {
+            return &flow->owners[index];
+        }
+    }
+    return NULL;
+}
+
+static void owner_add(Arena* const arena, Flow* const flow, Symbol* const symbol, OwnerState const state, Position const where, Scope const* const scope)
+{
+    if (flow->owner_count == flow->owner_capacity)
+    {
+        size_t const capacity = flow->owner_capacity == 0 ? 8 : flow->owner_capacity * 2;
+        Owner* const owners = arena_allocate(arena, capacity * sizeof(Owner));
+        memcpy(owners, flow->owners, flow->owner_count * sizeof(Owner));
+        flow->owners = owners;
+        flow->owner_capacity = capacity;
+    }
+    flow->owners[flow->owner_count] = (Owner){.symbol = symbol, .state = state, .moved = 0, .emptied = 0, .covered = false, .where = where, .scope = scope, .deferred_scope = NULL, .covered_scope = NULL, .generation = 0};
+    flow->owner_count++;
+}
+
+static bool fact_known(Flow const* const flow, char const* const key, bool const is_null)
+{
+    for (size_t index = 0; key != NULL && index < flow->fact_count; index++)
+    {
+        if (flow->facts[index].is_null == is_null && strcmp(flow->facts[index].key, key) == 0)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool key_within(char const* const key, char const* const prefix)
+{
+    size_t const length = strlen(prefix);
+    return strncmp(key, prefix, length) == 0 && (key[length] == '\0' || key[length] == '.');
+}
+
+// Forgets what's known of a place and of everything reached through it
+static void facts_forget(Flow* const flow, char const* const prefix)
+{
+    size_t kept = 0;
+    for (size_t index = 0; index < flow->fact_count; index++)
+    {
+        if (!key_within(flow->facts[index].key, prefix))
+        {
+            flow->facts[kept] = flow->facts[index];
+            kept++;
+        }
+    }
+    flow->fact_count = kept;
+}
+
+// After a call, or a write through a pointer: what's reached through pointers or fields may have changed
+static void facts_forget_deep(Flow* const flow)
+{
+    size_t kept = 0;
+    for (size_t index = 0; index < flow->fact_count; index++)
+    {
+        Fact const* const fact = &flow->facts[index];
+        if (!fact->deep && !fact->root->is_exposed)
+        {
+            flow->facts[kept] = *fact;
+            kept++;
+        }
+    }
+    flow->fact_count = kept;
+}
+
+static void fact_add(Arena* const arena, Flow* const flow, char const* const key, Symbol* const root, bool const deep, bool const is_null)
+{
+    facts_forget(flow, key);
+    if (flow->fact_count == flow->fact_capacity)
+    {
+        size_t const capacity = flow->fact_capacity == 0 ? 8 : flow->fact_capacity * 2;
+        Fact* const facts = arena_allocate(arena, capacity * sizeof(Fact));
+        memcpy(facts, flow->facts, flow->fact_count * sizeof(Fact));
+        flow->facts = facts;
+        flow->fact_capacity = capacity;
+    }
+    flow->facts[flow->fact_count] = (Fact){.key = key, .root = root, .deep = deep, .is_null = is_null};
+    flow->fact_count++;
+}
+
+static bool is_used_up(Owner const* const owner)
+{
+    if (owner->state == OWNER_SHELL)
+    {
+        // A struct value is used up once every owning field is out; an @T still has to be freed
+        Type const* const type = owner->symbol->type;
+        if (type->kind != TYPE_STRUCT)
+        {
+            return false;
+        }
+        for (size_t index = 0; index < type->field_count; index++)
+        {
+            if (owns(type->fields[index].type) && (owner->moved & ((uint64_t)1 << index)) == 0)
+            {
+                return false;
+            }
+        }
+        return true;
+    }
+    return owner->state != OWNER_LIVE;
+}
+
+static char const* owner_name(Owner const* const owner, char* const buffer)
+{
+    snprintf(buffer, 64, "%.*s", (int)owner->symbol->name->length, owner->symbol->name->text);
+    return buffer;
+}
+
+// Where two paths meet: what's known on both, and owners in the same state on both (or an error)
+static Flow* flow_join(Arena* const arena, Flow const* const first, Flow const* const second, Position const position)
+{
+    if (first->unreachable)
+    {
+        return flow_clone(arena, second);
+    }
+    if (second->unreachable)
+    {
+        return flow_clone(arena, first);
+    }
+    Flow* const joined = flow_clone(arena, first);
+    joined->fact_count = 0;
+    for (size_t index = 0; index < first->fact_count; index++)
+    {
+        Fact const* const fact = &first->facts[index];
+        if (fact_known(second, fact->key, fact->is_null))
+        {
+            joined->facts[joined->fact_count] = *fact;
+            joined->fact_count++;
+        }
+    }
+    for (size_t index = 0; index < joined->owner_count; index++)
+    {
+        Owner* const mine = &joined->owners[index];
+        Owner const* const theirs = owner_of(second, mine->symbol);
+        if (theirs == NULL)
+        {
+            continue;
+        }
+        OwnerState const a = mine->state;
+        OwnerState const b = theirs->state;
+        mine->covered = mine->covered && theirs->covered;
+        mine->emptied &= theirs->emptied;
+        mine->generation = mine->generation > theirs->generation ? mine->generation : theirs->generation;
+        if (a == b && (a != OWNER_SHELL || mine->moved == theirs->moved))
+        {
+            continue;
+        }
+        // Null on one path: like what the other path has, as far as freeing goes
+        if (a == OWNER_EMPTY && (b == OWNER_LIVE || b == OWNER_GONE))
+        {
+            *mine = *theirs;
+            continue;
+        }
+        if (b == OWNER_EMPTY && (a == OWNER_LIVE || a == OWNER_GONE))
+        {
+            continue;
+        }
+        char name[64] = {0};
+        Owner const* const used = is_used_up(mine) ? mine : theirs;
+        report_error(position, "%s is used up on one path (line %zu) but not on another: both must free it, move it, or keep it", owner_name(mine, name), used->where.line);
+    }
+    return joined;
+}
+
+static int field_index(Type const* const type, Token const* const name)
+{
+    for (size_t index = 0; index < type->field_count; index++)
+    {
+        if (same_name(type->fields[index].name, name))
+        {
+            return (int)index;
+        }
+    }
+    return -1;
+}
+
+static Owner* field_owner(Checker const* const checker, Node const* const node, int* const index)
+{
+    Node const* const base = node->as.field_access.value;
+    if (base->kind != NODE_NAME || base->symbol == NULL)
+    {
+        return NULL;
+    }
+    Owner* const owner = owner_of(checker->flow, base->symbol);
+    if (owner == NULL)
+    {
+        return NULL;
+    }
+    Type const* const type = base->type->kind == TYPE_POINTER ? base->type->target : base->type;
+    *index = field_index(type, node->as.field_access.name);
+    return *index < 0 ? NULL : owner;
+}
+
+// Places as keys
+
+static char const* arena_format(Arena* const arena, char const* const pattern, ...)
+{
+    va_list arguments;
+    va_start(arguments, pattern);
+    va_list copy;
+    va_copy(copy, arguments);
+    int const length = vsnprintf(NULL, 0, pattern, copy);
+    va_end(copy);
+    char* const buffer = arena_allocate(arena, (size_t)length + 1);
+    vsnprintf(buffer, (size_t)length + 1, pattern, arguments);
+    va_end(arguments);
+    return buffer;
+}
+
+static char const* symbol_key(Checker const* const checker, Symbol const* const symbol)
+{
+    return arena_format(checker->arena, "s%p", (void const*)symbol);
+}
+
+// A checked place's key (a variable, *p, a.b), its root variable, and whether it's deep; null for the rest
+static char const* place_key(Checker const* const checker, Node const* const node, Symbol** const root, bool* const deep)
+{
+    switch (node->kind)
+    {
+        case NODE_NAME:
+        {
+            // Not checked yet when a loop's body is looked over first: no shadowing, so the name finds it
+            Symbol* const symbol = node->symbol != NULL ? node->symbol : lookup(checker, node->as.leaf.token);
+            if (symbol == NULL || symbol->kind != SYMBOL_VARIABLE)
+            {
+                return NULL;
+            }
+            *root = symbol;
+            *deep = symbol->is_global;
+            return symbol_key(checker, symbol);
+        }
+        case NODE_UNARY:
+        {
+            if (node->as.unary.operation != TOKEN_STAR)
+            {
+                return NULL;
+            }
+            char const* const inner = place_key(checker, node->as.unary.operand, root, deep);
+            *deep = true;
+            return inner == NULL ? NULL : arena_format(checker->arena, "%s.*", inner);
+        }
+        case NODE_FIELD_ACCESS:
+        {
+            char const* const inner = place_key(checker, node->as.field_access.value, root, deep);
+            Token const* const name = node->as.field_access.name;
+            *deep = true;
+            return inner == NULL ? NULL : arena_format(checker->arena, "%s.%.*s", inner, (int)name->length, name->text);
+        }
+        default: return NULL;
+    }
+}
+
+// A checked ? place known not to be null here has the type without the ?
+static void narrow(Checker const* const checker, Node* const node)
+{
+    if (node->type == NULL || node->type->kind != TYPE_NULLABLE || node == checker->target)
+    {
+        return;
+    }
+    Symbol* root = NULL;
+    bool deep = false;
+    char const* const key = place_key(checker, node, &root, &deep);
+    if (key != NULL && fact_known(checker->flow, key, false))
+    {
+        node->type = node->type->target;
+    }
 }
 
 // Types
@@ -219,6 +600,10 @@ static void require_value_type(Checker* const checker, Type const* const type, P
     {
         report_error(position, "%s is opaque: it only goes behind a pointer", type->name);
     }
+    if (type->kind == TYPE_ERROR)
+    {
+        report_error(position, "an error set goes after fails, not as a value's type (for now)");
+    }
     if (type->kind == TYPE_STRUCT)
     {
         complete_struct(checker, type);
@@ -248,6 +633,67 @@ static Type const* resolve_alias(Checker* const checker, Symbol* const symbol)
     return symbol->type;
 }
 
+// An error set's names: its own, then those of the sets it includes (each name once)
+static void complete_error(Checker* const checker, Type* const type, Node const* const node)
+{
+    Symbol* const symbol = type_symbol(type);
+    if (symbol != NULL && symbol->resolution == RESOLUTION_DONE)
+    {
+        return;
+    }
+    if (symbol != NULL && symbol->resolution == RESOLUTION_UNDER_WAY)
+    {
+        report_error(symbol->name->position, "%s includes itself", type->name);
+    }
+    if (symbol != NULL)
+    {
+        symbol->resolution = RESOLUTION_UNDER_WAY;
+    }
+    Nodes const* const names = &node->as.error_type.names;
+    Nodes const* const includes = &node->as.error_type.includes;
+    size_t capacity = names->length;
+    Type const** const included = arena_allocate(checker->arena, (includes->length == 0 ? 1 : includes->length) * sizeof(Type const*));
+    for (size_t index = 0; index < includes->length; index++)
+    {
+        Type const* const other = resolve_type(checker, includes->items[index]);
+        if (other->kind != TYPE_ERROR)
+        {
+            report_error(includes->items[index]->position, "only an error set can be included with ..");
+        }
+        included[index] = other;
+        capacity += other->error_count;
+    }
+    Token const** const all = arena_allocate(checker->arena, (capacity == 0 ? 1 : capacity) * sizeof(Token const*));
+    type->error_names = all;
+    type->error_count = 0;
+    for (size_t index = 0; index < names->length; index++)
+    {
+        Token const* const name = names->items[index]->as.leaf.token;
+        if (error_has(type, name))
+        {
+            report_error(name->position, "%.*s is in this set already", (int)name->length, name->text);
+        }
+        all[type->error_count] = name;
+        type->error_count++;
+    }
+    for (size_t index = 0; index < includes->length; index++)
+    {
+        for (size_t member = 0; member < included[index]->error_count; member++)
+        {
+            Token const* const name = included[index]->error_names[member];
+            if (!error_has(type, name))
+            {
+                all[type->error_count] = name;
+                type->error_count++;
+            }
+        }
+    }
+    if (symbol != NULL)
+    {
+        symbol->resolution = RESOLUTION_DONE;
+    }
+}
+
 static uint64_t constant_length(Checker* const checker, Node* const node)
 {
     Type const* const type = check_expression(checker, node, builtin.usize);
@@ -261,6 +707,14 @@ static uint64_t constant_length(Checker* const checker, Node* const node)
     }
     node->type = builtin.usize;
     return (uint64_t)node->constant.integer;
+}
+
+static void require_no_owner_items(Type const* const item, Position const position)
+{
+    if (owns(item))
+    {
+        report_error(position, "owners can't be items of arrays or slices: one owner of the whole hands out views");
+    }
 }
 
 static Type const* resolve_type(Checker* const checker, Node* const node)
@@ -289,14 +743,21 @@ static Type const* resolve_type(Checker* const checker, Node* const node)
             {
                 return resolve_alias(checker, symbol);
             }
+            if (symbol->type->kind == TYPE_ERROR)
+            {
+                complete_error(checker, (Type*)symbol->type, symbol->declaration->as.type_declaration.type);
+            }
             return symbol->type;
+        }
+        case NODE_ERROR_TYPE:
+        {
+            static Token const anonymous = {.kind = TOKEN_IDENTIFIER, .text = "error { ... }", .length = 13};
+            Type* const type = named_type(TYPE_ERROR, &anonymous, NULL);
+            complete_error(checker, type, node);
+            return type;
         }
         case NODE_POINTER_TYPE:
         {
-            if (node->as.pointer_type.mark == TOKEN_AT)
-            {
-                not_yet(node->position, "owners (@)", 2);
-            }
             Type const* const target = resolve_type(checker, node->as.pointer_type.target);
             return pointer_type(node->as.pointer_type.mark, target);
         }
@@ -311,12 +772,9 @@ static Type const* resolve_type(Checker* const checker, Node* const node)
         }
         case NODE_SLICE_TYPE:
         {
-            if (node->as.slice_type.mark == TOKEN_AT)
-            {
-                not_yet(node->position, "owners ([@])", 2);
-            }
             Type const* const item = resolve_type(checker, node->as.slice_type.item);
             require_value_type(checker, item, node->as.slice_type.item->position);
+            require_no_owner_items(item, node->as.slice_type.item->position);
             return slice_type(node->as.slice_type.mark, item);
         }
         case NODE_ARRAY_TYPE:
@@ -324,6 +782,7 @@ static Type const* resolve_type(Checker* const checker, Node* const node)
             uint64_t const length = constant_length(checker, node->as.array_type.length);
             Type const* const item = resolve_type(checker, node->as.array_type.item);
             require_value_type(checker, item, node->as.array_type.item->position);
+            require_no_owner_items(item, node->as.array_type.item->position);
             return array_type(length, item);
         }
         case NODE_STRUCT_TYPE:
@@ -344,7 +803,7 @@ static Type const* resolve_type(Checker* const checker, Node* const node)
                 result = resolve_type(checker, node->as.function_type.result);
                 require_value_type(checker, result, node->as.function_type.result->position);
             }
-            return function_type(types, parameters->length, result, false);
+            return function_type(types, parameters->length, result, false, NULL);
         }
         default:
             report_error(node->position, "expected a type");
@@ -358,9 +817,10 @@ static bool is_slice_of(Type const* const type, TokenKind const mark, Type const
     return type->kind == TYPE_SLICE && type->mark == mark && type->target == item;
 }
 
+// ^ narrows to *; an owner is lent as either view
 static bool mark_narrows(TokenKind const from, TokenKind const to)
 {
-    return from == to || (from == TOKEN_CARET && to == TOKEN_STAR);
+    return from == to || (from == TOKEN_CARET && to == TOKEN_STAR) || (from == TOKEN_AT && to != TOKEN_AT);
 }
 
 // Inside a pointer or a slice: a mark may narrow only if every mark outside it is * after the conversion
@@ -416,6 +876,10 @@ static bool converts(Type const* const from, Type const* const to)
     if (from->kind == TYPE_SLICE && to->kind == TYPE_SLICE)
     {
         return mark_narrows(from->mark, to->mark) && narrows_inside(from->target, to->target, to->mark == TOKEN_STAR);
+    }
+    if (from->kind == TYPE_ERROR && to->kind == TYPE_ERROR)
+    {
+        return error_includes(to, from);
     }
     return false;
 }
@@ -528,13 +992,53 @@ static Type const* check_operand(Checker* const checker, Node* const node, Type 
     return node->type;
 }
 
+static void use_up(Checker* const checker, Node const* const node, bool const is_free);
+static void lend(Checker* const checker, Node const* const node);
+
+// An owner lent as a ^ may have its fields filled through it
+static void lend_writable(Checker* const checker, Node const* const node, Type const* const view)
+{
+    Type const* const pointer = view->kind == TYPE_NULLABLE ? view->target : view;
+    Owner* const owner = node->kind == NODE_NAME && node->symbol != NULL ? owner_of(checker->flow, node->symbol) : NULL;
+    if (owner != NULL && (pointer->kind == TYPE_POINTER || pointer->kind == TYPE_SLICE) && pointer->mark == TOKEN_CARET)
+    {
+        owner->emptied = 0;
+    }
+}
+
+// A value used where target is expected: converted, and if it owns, moved (to an owner) or lent (to a view)
 static void check_value(Checker* const checker, Node* const node, Type const* const target)
 {
     check_operand(checker, node, target);
     convert(node, target);
+    Type const* const original = node->converted_from != NULL ? node->converted_from : node->type;
+    if (owns(original))
+    {
+        if (owns(target))
+        {
+            use_up(checker, node, false);
+        }
+        else
+        {
+            lend(checker, node);
+            lend_writable(checker, node, target);
+        }
+    }
 }
 
 // Places
+
+// What a mark lets you do: ^ writes, and so does @ (you own it)
+static bool writes(TokenKind const mark)
+{
+    return mark == TOKEN_CARET || mark == TOKEN_AT;
+}
+
+// The view a mark gives of what it points to: an owner lends a ^
+static TokenKind view_mark(TokenKind const mark)
+{
+    return mark == TOKEN_AT ? TOKEN_CARET : mark;
+}
 
 static Place place_of(Node const* const node)
 {
@@ -556,13 +1060,13 @@ static Place place_of(Node const* const node)
             {
                 return none;
             }
-            return (Place){.is_place = true, .is_writable = node->as.unary.operand->type->mark == TOKEN_CARET, .root = NULL, .why_read_only = "writing through a pointer needs a ^"};
+            return (Place){.is_place = true, .is_writable = writes(node->as.unary.operand->type->mark), .root = NULL, .why_read_only = "writing through a pointer needs a ^"};
         case NODE_FIELD_ACCESS:
         {
             Type const* const base = node->as.field_access.value->type;
             if (base->kind == TYPE_POINTER)
             {
-                return (Place){.is_place = base->target->kind == TYPE_STRUCT, .is_writable = base->mark == TOKEN_CARET, .root = NULL, .why_read_only = "writing through a pointer needs a ^"};
+                return (Place){.is_place = base->target->kind == TYPE_STRUCT, .is_writable = writes(base->mark), .root = NULL, .why_read_only = "writing through a pointer needs a ^"};
             }
             if (base->kind == TYPE_STRUCT)
             {
@@ -575,11 +1079,11 @@ static Place place_of(Node const* const node)
             Type const* const base = node->as.index.value->type;
             if (base->kind == TYPE_SLICE)
             {
-                return (Place){.is_place = true, .is_writable = base->mark == TOKEN_CARET, .root = NULL, .why_read_only = "writing an item needs a [^] slice"};
+                return (Place){.is_place = true, .is_writable = writes(base->mark), .root = NULL, .why_read_only = "writing an item needs a [^] slice"};
             }
             if (base->kind == TYPE_POINTER)
             {
-                return (Place){.is_place = true, .is_writable = base->mark == TOKEN_CARET, .root = NULL, .why_read_only = "writing through a pointer needs a ^"};
+                return (Place){.is_place = true, .is_writable = writes(base->mark), .root = NULL, .why_read_only = "writing through a pointer needs a ^"};
             }
             return place_of(node->as.index.value);
         }
@@ -753,7 +1257,9 @@ static bool is_integer_only(TokenKind const operation)
 
 // Expressions
 
-static Type const* check_name(Checker* const checker, Node* const node);
+static Type const* check_name(Checker* const checker, Node* const node, Type const* const expected);
+
+static void check_branches(Checker* const checker, Node* const node, Flow** const when_true, Flow** const when_false);
 
 static Type const* check_binary(Checker* const checker, Node* const node, Type const* const expected)
 {
@@ -764,19 +1270,21 @@ static Type const* check_binary(Checker* const checker, Node* const node, Type c
     char second[TEXT_SIZE] = {0};
     if (operation == TOKEN_AND || operation == TOKEN_OR)
     {
-        check_value(checker, left, builtin.bool_type);
-        check_value(checker, right, builtin.bool_type);
-        node->type = builtin.bool_type;
-        if (left->constant.is_known && right->constant.is_known)
-        {
-            bool const value = operation == TOKEN_AND ? left->constant.integer && right->constant.integer : left->constant.integer || right->constant.integer;
-            node->constant = (Constant){.is_known = true, .integer = value};
-        }
+        // As a value: what each side knows holds only inside it, so the paths meet again after
+        Flow* when_true = NULL;
+        Flow* when_false = NULL;
+        check_branches(checker, node, &when_true, &when_false);
+        checker->flow = flow_join(checker->arena, when_true, when_false, node->position);
         return node->type;
     }
     Type const* const hint = expected != NULL && is_numeric(expected) && !is_comparison(operation) ? expected : NULL;
     Type const* left_type = check_operand(checker, left, hint);
-    Type const* right_type = check_operand(checker, right, operation == TOKEN_SHIFT_LEFT || operation == TOKEN_SHIFT_RIGHT ? NULL : hint);
+    Type const* right_hint = operation == TOKEN_SHIFT_LEFT || operation == TOKEN_SHIFT_RIGHT ? NULL : hint;
+    if (left_type->kind == TYPE_ERROR)
+    {
+        right_hint = left_type; // an error's name on the right is one of the left's set
+    }
+    Type const* right_type = check_operand(checker, right, right_hint);
 
     if (operation == TOKEN_SHIFT_LEFT || operation == TOKEN_SHIFT_RIGHT)
     {
@@ -864,7 +1372,7 @@ static Type const* check_binary(Checker* const checker, Node* const node, Type c
     if (operation == TOKEN_EQUAL || operation == TOKEN_NOT_EQUAL)
     {
         TypeKind const kind = operand->kind;
-        fits = is_numeric(operand) || kind == TYPE_BOOL || kind == TYPE_POINTER || kind == TYPE_NULLABLE || kind == TYPE_FUNCTION;
+        fits = is_numeric(operand) || kind == TYPE_BOOL || kind == TYPE_POINTER || kind == TYPE_NULLABLE || kind == TYPE_FUNCTION || kind == TYPE_ERROR;
         if (kind == TYPE_SLICE)
         {
             report_error(node->position, "slices have no ==: compare their contents with equal, their places with .items");
@@ -892,6 +1400,51 @@ static Type const* check_binary(Checker* const checker, Node* const node, Type c
     }
     node->type = is_comparison(operation) ? builtin.bool_type : operand;
     return node->type;
+}
+
+_Noreturn static void may_be_null(Node const* const node)
+{
+    report_error(node->position, "this may be null: check it first (if ... != null)");
+}
+
+// After &place: what was known of it may change through the pointer; an owner lent to be written may now own
+static void address_taken(Checker* const checker, Node const* const place, bool const writable)
+{
+    Symbol* root = NULL;
+    bool deep = false;
+    char const* const key = place_key(checker, place, &root, &deep);
+    if (key == NULL)
+    {
+        return;
+    }
+    facts_forget(checker->flow, key);
+    if (place->kind == NODE_NAME && root->is_mutable)
+    {
+        root->is_exposed = true;
+    }
+    Owner* const owner = owner_of(checker->flow, root);
+    char name[64] = {0};
+    if (owner != NULL && place->kind == NODE_NAME && owner->state == OWNER_GONE)
+    {
+        report_error(place->position, "%s was moved or freed (line %zu)", owner_name(owner, name), owner->where.line);
+    }
+    if (writable && owner != NULL && place->kind == NODE_NAME)
+    {
+        owner->emptied = 0;
+        if (owner->state == OWNER_EMPTY)
+        {
+            owner->state = OWNER_LIVE;
+        }
+    }
+    if (writable && owner != NULL && place->kind == NODE_FIELD_ACCESS && place->as.field_access.value->kind == NODE_NAME)
+    {
+        Type const* const base = place->as.field_access.value->type;
+        int const index = field_index(base->kind == TYPE_POINTER ? base->target : base, place->as.field_access.name);
+        if (index >= 0 && index < 64)
+        {
+            owner->emptied &= ~((uint64_t)1 << index);
+        }
+    }
 }
 
 static Type const* check_unary(Checker* const checker, Node* const node, Type const* const expected)
@@ -953,7 +1506,7 @@ static Type const* check_unary(Checker* const checker, Node* const node, Type co
             Type const* const type = check_operand(checker, operand, NULL);
             if (type->kind == TYPE_NULLABLE)
             {
-                not_yet(node->position, "null checks (using a ? pointer)", 2);
+                may_be_null(operand);
             }
             if (type->kind != TYPE_POINTER)
             {
@@ -964,11 +1517,16 @@ static Type const* check_unary(Checker* const checker, Node* const node, Type co
                 report_error(node->position, "a pointer to %s can't be read through", type->target->name);
             }
             node->type = type->target;
+            narrow(checker, node);
             return node->type;
         }
         case TOKEN_AMPERSAND:
         {
+            // The place as declared, not narrowed: what's written through the pointer has that type
+            Node const* const saved = checker->target;
+            checker->target = operand;
             Type const* const type = check_operand(checker, operand, NULL);
+            checker->target = saved;
             if (operand->kind == NODE_NAME && operand->symbol->kind == SYMBOL_CONSTANT)
             {
                 report_error(node->position, "a constant has no address: give it a type (let x: T = ...)");
@@ -979,6 +1537,7 @@ static Type const* check_unary(Checker* const checker, Node* const node, Type co
                 report_error(node->position, "& takes a variable, a field or an item: this has no address");
             }
             node->type = pointer_type(place.is_writable ? TOKEN_CARET : TOKEN_STAR, type);
+            address_taken(checker, operand, place.is_writable);
             return node->type;
         }
         default:
@@ -986,14 +1545,24 @@ static Type const* check_unary(Checker* const checker, Node* const node, Type co
     }
 }
 
+static Type const* check_builtin(Checker* const checker, Node* const node, bool const handled);
+
 static Type const* check_call(Checker* const checker, Node* const node)
 {
     Node* const callee = node->as.call.callee;
+    bool const handled = checker->handled == node;
+    checker->handled = NULL;
+    if (callee->kind == NODE_NAME && is_builtin_function(callee->as.leaf.token))
+    {
+        return check_builtin(checker, node, handled);
+    }
+    checker->callee = callee;
     Type const* const type = check_operand(checker, callee, NULL);
+    checker->callee = NULL;
     char text[TEXT_SIZE] = {0};
     if (type->kind == TYPE_NULLABLE)
     {
-        not_yet(node->position, "null checks (calling a ? function)", 2);
+        may_be_null(callee);
     }
     if (type->kind != TYPE_FUNCTION)
     {
@@ -1029,23 +1598,227 @@ static Type const* check_call(Checker* const checker, Node* const node)
             case TYPE_BOOL:
             case TYPE_POINTER:
             case TYPE_NULLABLE:
+                if (owns(passed))
+                {
+                    lend(checker, argument);
+                }
                 break;
             default:
                 report_error(argument->position, "only numbers and pointers go through ..., not %s", describe(passed, text));
         }
     }
+    if (type->fails != NULL)
+    {
+        if (!handled)
+        {
+            report_error(node->position, "this can fail (%s): try it, or catch it", describe(type->fails, text));
+        }
+        node->failure = type->fails;
+    }
+    facts_forget_deep(checker->flow);
     node->type = type->result;
+    return node->type;
+}
+
+// x.f known to hold null, or not any more
+static void set_emptied(Checker* const checker, Node const* const place, bool const empty)
+{
+    int index = -1;
+    Owner* const owner = field_owner(checker, place, &index);
+    if (owner == NULL || index >= 64)
+    {
+        return;
+    }
+    uint64_t const bit = (uint64_t)1 << index;
+    owner->emptied = empty ? owner->emptied | bit : owner->emptied & ~bit;
+}
+
+// free(x) frees x alone: what its fields own must be gone already
+static void require_fields_empty(Checker const* const checker, Node const* const node, Type const* const pointer)
+{
+    Type const* const type = pointer->target;
+    if (pointer->kind != TYPE_POINTER || type->kind != TYPE_STRUCT || !owns(type))
+    {
+        return;
+    }
+    Owner const* const owner = node->kind == NODE_NAME && node->symbol != NULL ? owner_of(checker->flow, node->symbol) : NULL;
+    if (owner == NULL)
+    {
+        report_error(node->position, "%s owns through its fields: free a variable holding it, so they're checked", type->name);
+    }
+    for (size_t index = 0; index < type->field_count; index++)
+    {
+        TypeField const* const field = &type->fields[index];
+        uint64_t const bit = index < 64 ? (uint64_t)1 << index : 0;
+        bool const gone = owner->state == OWNER_SHELL && (owner->moved & bit) != 0;
+        char const* const key = arena_format(checker->arena, "%s.%.*s", symbol_key(checker, owner->symbol), (int)field->name->length, field->name->text);
+        if (owns(field->type) && !gone && (owner->emptied & bit) == 0 && !fact_known(checker->flow, key, true))
+        {
+            report_error(node->position, "%.*s.%.*s still owns: free it, move it or take it before freeing %.*s", (int)owner->symbol->name->length, owner->symbol->name->text, (int)field->name->length, field->name->text, (int)owner->symbol->name->length, owner->symbol->name->text);
+        }
+    }
+}
+
+// What a try or a catch is around (or the value itself)
+static Node const* handled_value(Node const* const value)
+{
+    if (value->kind == NODE_TRY)
+    {
+        return value->as.try_value.value;
+    }
+    if (value->kind == NODE_CATCH)
+    {
+        return value->as.catch_value.value;
+    }
+    return value;
+}
+
+// The owning fields a new value starts with null in: new T { f = null }, or left out after ..
+static uint64_t literal_emptied(Node const* value)
+{
+    value = handled_value(value);
+    if (value->kind == NODE_NEW)
+    {
+        value = value->as.new_value.value;
+    }
+    if (value == NULL)
+    {
+        return 0;
+    }
+    if (value->kind != NODE_STRUCT_LITERAL || value->type == NULL || value->type->kind != TYPE_STRUCT)
+    {
+        return 0;
+    }
+    Type const* const type = value->type;
+    uint64_t emptied = 0;
+    for (size_t index = 0; index < type->field_count && index < 64; index++)
+    {
+        Node const* given = NULL;
+        for (size_t field = 0; field < value->as.struct_literal.fields.length; field++)
+        {
+            Node const* const field_value = value->as.struct_literal.fields.items[field];
+            if (same_name(field_value->as.field_value.name, type->fields[index].name))
+            {
+                given = field_value->as.field_value.value;
+            }
+        }
+        if (owns(type->fields[index].type) && (given == NULL ? value->as.struct_literal.zero_rest : given->kind == NODE_NULL))
+        {
+            emptied |= (uint64_t)1 << index;
+        }
+    }
+    return emptied;
+}
+
+// free, resize, take, replace and copy
+static Type const* check_builtin(Checker* const checker, Node* const node, bool const handled)
+{
+    Token const* const name = node->as.call.callee->as.leaf.token;
+    Nodes const* const arguments = &node->as.call.arguments;
+    char text[TEXT_SIZE] = {0};
+    size_t const count = is_named(name, "resize") || is_named(name, "replace") ? 2 : 1;
+    if (arguments->length != count)
+    {
+        report_error(node->position, "%.*s takes %zu argument%s", (int)name->length, name->text, count, count == 1 ? "" : "s");
+    }
+    Node* const first = arguments->items[0];
+    node->as.call.callee->type = builtin.void_type;
+    bool const allocates = is_named(name, "resize") || is_named(name, "copy");
+    if (allocates && handled)
+    {
+        node->failure = builtin.out_of_memory;
+    }
+    if (!allocates && handled)
+    {
+        report_error(node->position, "%.*s can't fail: no try or catch", (int)name->length, name->text);
+    }
+    if (is_named(name, "free"))
+    {
+        Type const* const type = check_operand(checker, first, NULL);
+        Type const* const pointer = type->kind == TYPE_NULLABLE ? type->target : type;
+        if ((pointer->kind != TYPE_POINTER && pointer->kind != TYPE_SLICE) || pointer->mark != TOKEN_AT)
+        {
+            report_error(first->position, "free takes an owner (@T, [@]T or ?@T), not %s", describe(type, text));
+        }
+        require_fields_empty(checker, first, pointer);
+        use_up(checker, first, true);
+        node->type = builtin.void_type;
+        return node->type;
+    }
+    if (is_named(name, "resize"))
+    {
+        Type const* const type = check_operand(checker, first, NULL);
+        if (type->kind != TYPE_SLICE || type->mark != TOKEN_AT)
+        {
+            report_error(first->position, "resize takes a [@]T, not %s", describe(type, text));
+        }
+        use_up(checker, first, false);
+        check_value(checker, arguments->items[1], builtin.usize);
+        node->type = type;
+        return node->type;
+    }
+    if (is_named(name, "copy"))
+    {
+        Type const* const type = check_operand(checker, first, NULL);
+        Type const* const value = type->kind == TYPE_NULLABLE ? NULL : type;
+        if (value == NULL || (value->kind != TYPE_POINTER && value->kind != TYPE_SLICE) || value->target->kind == TYPE_VOID || value->target->kind == TYPE_OPAQUE)
+        {
+            report_error(first->position, "copy takes a pointer or a slice, not %s", describe(type, text));
+        }
+        if (owns(value->target))
+        {
+            report_error(first->position, "copy makes a shallow copy: what it copies can't own (that would free it twice)");
+        }
+        if (owns(type))
+        {
+            lend(checker, first);
+        }
+        node->type = value->kind == TYPE_POINTER ? pointer_type(TOKEN_AT, value->target) : slice_type(TOKEN_AT, value->target);
+        return node->type;
+    }
+    // take(&place) and replace(&place, value): through a view, the place keeps a value
+    Type const* const type = check_operand(checker, first, NULL);
+    bool const view = type->kind == TYPE_POINTER && type->mark == TOKEN_CARET && owns(type->target);
+    bool const nullable = view && type->target->kind == TYPE_NULLABLE;
+    if (is_named(name, "take") && !nullable)
+    {
+        report_error(first->position, "take takes a ^ to a ? owner (take(&node.next)), not %s: it leaves null", describe(type, text));
+    }
+    if (is_named(name, "replace"))
+    {
+        if (!view)
+        {
+            report_error(first->position, "replace takes a ^ to an owner (replace(&node.next, other)), not %s", describe(type, text));
+        }
+        check_value(checker, arguments->items[1], type->target);
+    }
+    facts_forget_deep(checker->flow);
+    Node const* const place = first->kind == NODE_UNARY && first->as.unary.operation == TOKEN_AMPERSAND ? first->as.unary.operand : NULL;
+    if (is_named(name, "take") && place != NULL && place->kind == NODE_FIELD_ACCESS)
+    {
+        set_emptied(checker, place, true);
+    }
+    Owner* const owner = place != NULL && place->kind == NODE_NAME ? owner_of(checker->flow, place->symbol) : NULL;
+    if (owner != NULL)
+    {
+        // What it held is out: take leaves null, replace another value
+        owner->state = is_named(name, "take") ? OWNER_EMPTY : OWNER_LIVE;
+        owner->emptied = is_named(name, "take") ? 0 : literal_emptied(arguments->items[1]);
+        owner->generation++;
+    }
+    node->type = type->target;
     return node->type;
 }
 
 static Type const* check_field_access(Checker* const checker, Node* const node)
 {
-    Type const* const base = check_operand(checker, node->as.field_access.value, NULL);
+    Node* const value = node->as.field_access.value;
+    Type const* const base = check_operand(checker, value, NULL);
     Token const* const name = node->as.field_access.name;
     char text[TEXT_SIZE] = {0};
     if (base->kind == TYPE_NULLABLE)
     {
-        not_yet(node->position, "null checks (reaching through a ? pointer)", 2);
+        may_be_null(value);
     }
     Type const* const type = base->kind == TYPE_POINTER ? base->target : base;
     if (type->kind == TYPE_STRUCT)
@@ -1055,7 +1828,14 @@ static Type const* check_field_access(Checker* const checker, Node* const node)
         {
             if (same_name(type->fields[index].name, name))
             {
+                Owner const* const owner = value->kind == NODE_NAME ? owner_of(checker->flow, value->symbol) : NULL;
+                bool const moved = owner != NULL && owner->state == OWNER_SHELL && (owner->moved & ((uint64_t)1 << index)) != 0;
+                if (moved && node != checker->target)
+                {
+                    report_error(node->position, "%.*s.%.*s was moved out (line %zu)", (int)value->as.leaf.token->length, value->as.leaf.token->text, (int)name->length, name->text, owner->where.line);
+                }
                 node->type = type->fields[index].type;
+                narrow(checker, node);
                 return node->type;
             }
         }
@@ -1072,7 +1852,7 @@ static Type const* check_field_access(Checker* const checker, Node* const node)
     }
     if (type->kind == TYPE_SLICE && is_named(name, "items"))
     {
-        node->type = pointer_type(type->mark, type->target);
+        node->type = pointer_type(view_mark(type->mark), type->target);
         return node->type;
     }
     report_error(name->position, "%s has no field %.*s", describe(type, text), (int)name->length, name->text);
@@ -1084,7 +1864,7 @@ static Type const* indexed(Node const* const node, Type const* const base)
     char text[TEXT_SIZE] = {0};
     if (base->kind == TYPE_NULLABLE)
     {
-        not_yet(node->position, "null checks (indexing through a ? pointer)", 2);
+        report_error(node->position, "this may be null: check it first (if ... != null)");
     }
     Type const* const type = base->kind == TYPE_POINTER ? base->target : base;
     if (type->kind != TYPE_ARRAY && type->kind != TYPE_SLICE)
@@ -1127,13 +1907,13 @@ static Type const* check_slice(Checker* const checker, Node* const node)
     Type const* const base = check_operand(checker, value, NULL);
     Type const* const type = indexed(node, base);
     TokenKind mark = TOKEN_STAR;
-    if (base->kind == TYPE_SLICE)
+    if (base->kind == TYPE_SLICE || base->kind == TYPE_POINTER)
     {
-        mark = base->mark;
-    }
-    else if (base->kind == TYPE_POINTER)
-    {
-        mark = base->mark;
+        mark = view_mark(base->mark);
+        if (owns(base))
+        {
+            lend(checker, value);
+        }
     }
     else
     {
@@ -1340,11 +2120,17 @@ static Type const* check_array_literal(Checker* const checker, Node* const node,
 }
 
 static void resolve_global(Checker* const checker, Symbol* const symbol);
+static void check_block(Checker* const checker, Node* const block);
 
-static Type const* check_name(Checker* const checker, Node* const node)
+static Type const* check_name(Checker* const checker, Node* const node, Type const* const expected)
 {
     Token const* const name = node->as.leaf.token;
     Symbol* const symbol = lookup(checker, name);
+    if (symbol == NULL && expected != NULL && expected->kind == TYPE_ERROR && error_has(expected, name))
+    {
+        node->type = expected; // an error's name: a value of the set it's expected in
+        return node->type;
+    }
     if (symbol == NULL)
     {
         report_error(node->position, "unknown name %.*s", (int)name->length, name->text);
@@ -1355,6 +2141,10 @@ static Type const* check_name(Checker* const checker, Node* const node)
         case SYMBOL_TYPE:
             report_error(node->position, "%.*s is a type, not a value", (int)name->length, name->text);
         case SYMBOL_FUNCTION:
+            if (symbol->type != NULL && symbol->type->fails != NULL && checker->callee != node)
+            {
+                not_yet(node->position, "a function that can fail as a value (fails in function types)", 3);
+            }
             node->type = symbol->type;
             return node->type;
         case SYMBOL_VARIABLE:
@@ -1368,16 +2158,134 @@ static Type const* check_name(Checker* const checker, Node* const node)
             {
                 node->constant = symbol->constant;
             }
+            Owner const* const owner = owner_of(checker->flow, symbol);
+            if (owner != NULL && owner->state == OWNER_GONE && node != checker->target)
+            {
+                report_error(node->position, "%.*s was moved or freed (line %zu)", (int)name->length, name->text, owner->where.line);
+            }
+            Owner const* const viewed = symbol->lent_from == NULL ? NULL : owner_of(checker->flow, symbol->lent_from);
+            if (symbol->lent_from != NULL && viewed == NULL)
+            {
+                Token const* const other = symbol->lent_from->name;
+                report_error(node->position, "%.*s views %.*s, which has gone out of scope", (int)name->length, name->text, (int)other->length, other->text);
+            }
+            if (viewed != NULL && (viewed->state == OWNER_GONE || viewed->generation != symbol->lent_generation))
+            {
+                Token const* const other = symbol->lent_from->name;
+                report_error(node->position, "%.*s views %.*s, which was moved or freed (line %zu)", (int)name->length, name->text, (int)other->length, other->text, viewed->where.line);
+            }
+            narrow(checker, node);
             return node->type;
     }
     return NULL;
+}
+
+// new T { ... }: an @T; new [n]T: a [@]T of zeros. Out of memory stops the program, unless under try or catch.
+static Type const* check_new(Checker* const checker, Node* const node)
+{
+    bool const handled = checker->handled == node;
+    checker->handled = NULL;
+    if (node->as.new_value.value != NULL)
+    {
+        Type const* const type = check_expression(checker, node->as.new_value.value, NULL);
+        node->type = pointer_type(TOKEN_AT, type);
+    }
+    else
+    {
+        check_value(checker, node->as.new_value.length, builtin.usize);
+        Type const* const item = resolve_type(checker, node->as.new_value.item);
+        require_value_type(checker, item, node->as.new_value.item->position);
+        require_no_owner_items(item, node->as.new_value.item->position);
+        node->type = slice_type(TOKEN_AT, item);
+    }
+    if (handled)
+    {
+        node->failure = builtin.out_of_memory;
+    }
+    return node->type;
+}
+
+static void check_exit(Checker* const checker, Scope const* const until, Position const position, bool const on_error, char const* const what);
+
+// What try and catch go around: a call that can fail, or an allocation
+static void check_failing(Checker* const checker, Node* const value, Type const* const expected, char const* const word)
+{
+    bool const fits = value->kind == NODE_CALL || value->kind == NODE_NEW;
+    if (!fits)
+    {
+        report_error(value->position, "%s goes on a call that can fail, or on new", word);
+    }
+    checker->handled = value;
+    check_expression(checker, value, expected);
+    checker->handled = NULL;
+    if (value->failure == NULL)
+    {
+        report_error(value->position, "this can't fail: no %s", word);
+    }
+}
+
+// try value: on an error, the defers and errdefers run and the error goes up
+static Type const* check_try(Checker* const checker, Node* const node, Type const* const expected)
+{
+    Node* const value = node->as.try_value.value;
+    char text[TEXT_SIZE] = {0};
+    char other[TEXT_SIZE] = {0};
+    if (checker->defer_mode != DEFER_NONE)
+    {
+        report_error(node->position, "a defer can't leave its block: no try in it");
+    }
+    check_failing(checker, value, expected, "try");
+    if (checker->fails == NULL)
+    {
+        report_error(node->position, "try passes %s up, but this function can't fail: say fails, or catch it", describe(value->failure, text));
+    }
+    if (!error_includes(checker->fails, value->failure))
+    {
+        report_error(node->position, "try passes %s up, but this function fails with %s", describe(value->failure, text), describe(checker->fails, other));
+    }
+    check_exit(checker, NULL, node->position, true, "try (on its error path)");
+    node->type = value->type;
+    return node->type;
+}
+
+// value catch fallback; value catch name { ... }, whose block leaves
+static Type const* check_catch(Checker* const checker, Node* const node, Type const* const expected)
+{
+    Node* const value = node->as.catch_value.value;
+    Node* const fallback = node->as.catch_value.fallback;
+    check_failing(checker, value, expected, "catch");
+    node->type = value->type;
+    Flow* const success = checker->flow;
+    checker->flow = flow_clone(checker->arena, success);
+    if (node->as.catch_value.name != NULL)
+    {
+        push_scope(checker);
+        Symbol* const error = declare(checker, SYMBOL_VARIABLE, node->as.catch_value.name, NULL);
+        error->type = value->failure;
+        error->resolution = RESOLUTION_DONE;
+        check_block(checker, fallback);
+        pop_scope(checker);
+        if (!checker->flow->unreachable)
+        {
+            report_error(node->position, "catch's block must leave (return, break or continue): blocks don't give values yet");
+        }
+        checker->flow = success;
+        return node->type;
+    }
+    if (value->type->kind == TYPE_VOID)
+    {
+        report_error(node->position, "this gives no value to replace: catch e { ... }");
+    }
+    check_value(checker, fallback, value->type);
+    checker->flow = flow_join(checker->arena, success, checker->flow, node->position);
+    return node->type;
 }
 
 static Type const* check_expression(Checker* const checker, Node* const node, Type const* const expected)
 {
     switch (node->kind)
     {
-        case NODE_NAME: return check_name(checker, node);
+        case NODE_NAME: return check_name(checker, node, expected);
         case NODE_INTEGER:
         {
             unsigned __int128 const value = node->as.leaf.token->integer;
@@ -1416,6 +2324,9 @@ static Type const* check_expression(Checker* const checker, Node* const node, Ty
         case NODE_FIELD_ACCESS: return check_field_access(checker, node);
         case NODE_STRUCT_LITERAL: return check_struct_literal(checker, node);
         case NODE_ARRAY_LITERAL: return check_array_literal(checker, node, expected);
+        case NODE_NEW: return check_new(checker, node);
+        case NODE_TRY: return check_try(checker, node, expected);
+        case NODE_CATCH: return check_catch(checker, node, expected);
         default:
             report_error(node->position, "expected an expression");
     }
@@ -1486,6 +2397,10 @@ static void check_variable(Checker* const checker, Node* const node, Symbol* con
         symbol->type = type;
     }
     symbol->is_mutable = is_mutable;
+    if (symbol->is_global && owns(symbol->type))
+    {
+        report_error(node->position, "a global can't own (for now): an owner lives in a function, and is lent from there");
+    }
     if (symbol->is_global && !is_constant_value(value))
     {
         report_error(value->position, "a global starts with a constant value (what's computed goes at the start of main)");
@@ -1516,9 +2431,14 @@ static void resolve_global(Checker* const checker, Symbol* const symbol)
 
 static Type const* function_signature(Checker* const checker, Node const* const node)
 {
+    Type const* fails = NULL;
     if (node->as.function.fails != NULL)
     {
-        not_yet(node->as.function.fails->position, "errors (fails)", 2);
+        fails = resolve_type(checker, node->as.function.fails);
+        if (fails->kind != TYPE_ERROR)
+        {
+            report_error(node->as.function.fails->position, "fails takes an error set (error { ... }), not %s", fails->name);
+        }
     }
     Nodes const* const parameters = &node->as.function.parameters;
     Type const** const types = arena_allocate(checker->arena, (parameters->length == 0 ? 1 : parameters->length) * sizeof(Type const*));
@@ -1541,7 +2461,384 @@ static Type const* function_signature(Checker* const checker, Node const* const 
         result = resolve_type(checker, node->as.function.result);
         require_value_type(checker, result, node->as.function.result->position);
     }
-    return function_type(types, parameters->length, result, node->as.function.is_variadic);
+    return function_type(types, parameters->length, result, node->as.function.is_variadic, fails);
+}
+
+// Owners on the path
+
+// Whether a scope is the current one, or between it and until (until itself excluded; null: every scope)
+static bool scope_inside(Checker const* const checker, Scope const* const scope, Scope const* const until)
+{
+    for (Scope const* walk = checker->scope; walk != NULL && walk != until; walk = walk->parent)
+    {
+        if (walk == scope)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// An owner's value moved somewhere (or freed): the place it was in no longer has it
+static void use_up(Checker* const checker, Node const* const node, bool const is_free)
+{
+    char name[64] = {0};
+    switch (node->kind)
+    {
+        case NODE_NAME:
+        {
+            Symbol* const symbol = node->symbol;
+            Owner* const owner = symbol == NULL ? NULL : owner_of(checker->flow, symbol);
+            if (owner == NULL)
+            {
+                return;
+            }
+            if (owner->state == OWNER_DEFERRED)
+            {
+                report_error(node->position, "%s is freed by a defer (line %zu): it can be viewed, not moved or freed", owner_name(owner, name), owner->where.line);
+            }
+            if (owner->state == OWNER_SHELL && !is_free)
+            {
+                report_error(node->position, "%s has fields moved out (line %zu): put them back, or free it", owner_name(owner, name), owner->where.line);
+            }
+            switch (checker->defer_mode)
+            {
+                case DEFER_ALWAYS:
+                    owner->state = OWNER_DEFERRED;
+                    owner->deferred_scope = checker->scope;
+                    break;
+                case DEFER_ON_ERROR:
+                    owner->covered = true;
+                    owner->covered_scope = checker->scope;
+                    break;
+                case DEFER_NONE:
+                    owner->state = OWNER_GONE;
+                    owner->generation++;
+                    break;
+            }
+            owner->where = node->position;
+            return;
+        }
+        case NODE_FIELD_ACCESS:
+        {
+            Node const* const base = node->as.field_access.value;
+            if (base->type->kind == TYPE_POINTER && base->type->mark != TOKEN_AT)
+            {
+                report_error(node->position, "an owner can't be moved out through a view: take(&...) or replace(&..., ...)");
+            }
+            int index = -1;
+            Owner* const owner = field_owner(checker, node, &index);
+            if (owner == NULL)
+            {
+                report_error(node->position, "a field is moved out of a variable: take(&...) or replace(&..., ...) for the rest");
+            }
+            if (checker->defer_mode != DEFER_NONE)
+            {
+                report_error(node->position, "a defer uses up whole variables, not fields");
+            }
+            if (owner->state == OWNER_DEFERRED)
+            {
+                report_error(node->position, "%s is freed by a defer (line %zu): it can be viewed, not moved or freed", owner_name(owner, name), owner->where.line);
+            }
+            if (index >= 64)
+            {
+                report_error(node->position, "only the first 64 fields can be moved out (for now)");
+            }
+            owner->state = OWNER_SHELL;
+            owner->moved |= (uint64_t)1 << index;
+            owner->where = node->position;
+            return;
+        }
+        case NODE_UNARY:
+            if (node->as.unary.operation == TOKEN_STAR)
+            {
+                report_error(node->position, "an owner can't be moved out through a pointer: take(...) or replace(..., ...)");
+            }
+            return;
+        default:
+            return; // a new value: a call, a new, a literal
+    }
+}
+
+// An owner used as a view: it keeps what it owns
+static void lend(Checker* const checker, Node const* const node)
+{
+    char name[64] = {0};
+    if (node->kind != NODE_NAME || node->symbol == NULL)
+    {
+        return;
+    }
+    Owner const* const owner = owner_of(checker->flow, node->symbol);
+    if (owner != NULL && owner->state == OWNER_SHELL)
+    {
+        report_error(node->position, "%s has fields moved out (line %zu): it can't be viewed whole", owner_name(owner, name), owner->where.line);
+    }
+}
+
+// The local owner whose memory a view points into, if the view's value says so
+static Symbol* lent_root(Checker const* const checker, Node const* const node)
+{
+    switch (node->kind)
+    {
+        case NODE_NAME:
+            if (node->symbol == NULL || node->symbol->kind != SYMBOL_VARIABLE)
+            {
+                return NULL;
+            }
+            if (owner_of(checker->flow, node->symbol) != NULL)
+            {
+                return node->symbol;
+            }
+            return node->symbol->lent_from;
+        case NODE_UNARY:
+            return node->as.unary.operation == TOKEN_AMPERSAND || node->as.unary.operation == TOKEN_STAR ? lent_root(checker, node->as.unary.operand) : NULL;
+        case NODE_FIELD_ACCESS: return lent_root(checker, node->as.field_access.value);
+        case NODE_SLICE: return lent_root(checker, node->as.slice.value);
+        default: return NULL;
+    }
+}
+
+static bool is_viewing(Type const* const type)
+{
+    return !owns(type) && (type->kind == TYPE_POINTER || type->kind == TYPE_SLICE || type->kind == TYPE_NULLABLE);
+}
+
+static void record_view(Checker const* const checker, Symbol* const symbol, Node const* const value)
+{
+    symbol->lent_from = NULL;
+    if (!is_viewing(symbol->type))
+    {
+        return;
+    }
+    Symbol* const root = lent_root(checker, value);
+    Owner const* const owner = root == NULL ? NULL : owner_of(checker->flow, root);
+    if (owner != NULL)
+    {
+        symbol->lent_from = root;
+        symbol->lent_generation = owner->generation;
+    }
+}
+
+static bool known_null(Checker const* const checker, Symbol const* const symbol)
+{
+    return symbol->type->kind == TYPE_NULLABLE && fact_known(checker->flow, symbol_key(checker, symbol), true);
+}
+
+// Every owner declared between here and until must be used up, on the way out (an error exit: errdefers count)
+static void check_exit(Checker* const checker, Scope const* const until, Position const position, bool const on_error, char const* const what)
+{
+    Flow const* const flow = checker->flow;
+    char name[64] = {0};
+    if (flow->unreachable)
+    {
+        return;
+    }
+    for (size_t index = 0; index < flow->owner_count; index++)
+    {
+        Owner const* const owner = &flow->owners[index];
+        if (!scope_inside(checker, owner->scope, until) || is_used_up(owner) || (on_error && owner->covered) || known_null(checker, owner->symbol))
+        {
+            continue;
+        }
+        if (what == NULL)
+        {
+            report_error(owner->symbol->name->position, "%s still owns memory when its block ends: free it, move it, or defer free(%s)", owner_name(owner, name), name);
+        }
+        if (owner->state == OWNER_SHELL)
+        {
+            report_error(position, "%s has fields moved out (line %zu) and still owns at this %s: free it, or put them back", owner_name(owner, name), owner->where.line, what);
+        }
+        report_error(position, "%s still owns memory at this %s: free it, move it, or %sdefer free(%s)", owner_name(owner, name), what, on_error ? "err" : "", name);
+    }
+}
+
+// The path out of every scope between here and until: their owners leave, their defers run
+static Flow* flow_leave(Checker const* const checker, Scope const* const until)
+{
+    Flow* const out = flow_clone(checker->arena, checker->flow);
+    size_t kept = 0;
+    for (size_t index = 0; index < out->owner_count; index++)
+    {
+        Owner owner = out->owners[index];
+        if (scope_inside(checker, owner.scope, until))
+        {
+            continue;
+        }
+        if (owner.state == OWNER_DEFERRED && scope_inside(checker, owner.deferred_scope, until))
+        {
+            owner.state = OWNER_GONE;
+            owner.generation++;
+        }
+        if (owner.covered && scope_inside(checker, owner.covered_scope, until))
+        {
+            owner.covered = false;
+        }
+        out->owners[kept] = owner;
+        kept++;
+    }
+    out->owner_count = kept;
+    return out;
+}
+
+static void end_scope(Checker* const checker)
+{
+    Scope const* const scope = checker->scope;
+    check_exit(checker, scope->parent, (Position){0}, false, NULL);
+    checker->flow = flow_leave(checker, scope->parent);
+    pop_scope(checker);
+}
+
+// Owners from outside a loop are as they were when it started, on every way round
+static bool same_owner_state(Owner const* const first, Owner const* const second)
+{
+    return is_used_up(first) == is_used_up(second) && (first->state == OWNER_SHELL) == (second->state == OWNER_SHELL) && first->moved == second->moved && (first->state == OWNER_DEFERRED) == (second->state == OWNER_DEFERRED);
+}
+
+static void check_round(Checker const* const checker, Loop const* const loop, Flow const* const flow, Position const position)
+{
+    char name[64] = {0};
+    if (flow->unreachable)
+    {
+        return;
+    }
+    for (size_t index = 0; index < loop->entry->owner_count; index++)
+    {
+        Owner const* const before = &loop->entry->owners[index];
+        Owner const* const after = owner_of(flow, before->symbol);
+        if (after == NULL || same_owner_state(before, after) || (known_null(checker, before->symbol) && is_used_up(after)))
+        {
+            continue;
+        }
+        if (is_used_up(after))
+        {
+            report_error(position, "%s is used up in this loop (line %zu), and the loop can come round again: an owner from outside is used up only on a way out", owner_name(after, name), after->where.line);
+        }
+        report_error(position, "%s owns again when the loop comes round (line %zu): it was used up before the loop", owner_name(after, name), after->where.line);
+    }
+}
+
+// What a loop's body may change: the facts about those places don't hold at its start
+static void forget_changed(Checker* const checker, Node const* const node, bool* const calls)
+{
+    if (node == NULL)
+    {
+        return;
+    }
+    Symbol* root = NULL;
+    bool deep = false;
+    switch (node->kind)
+    {
+        case NODE_BLOCK:
+            for (size_t index = 0; index < node->as.block.statements.length; index++)
+            {
+                forget_changed(checker, node->as.block.statements.items[index], calls);
+            }
+            return;
+        case NODE_IF:
+            forget_changed(checker, node->as.if_statement.condition, calls);
+            forget_changed(checker, node->as.if_statement.then, calls);
+            forget_changed(checker, node->as.if_statement.otherwise, calls);
+            return;
+        case NODE_WHILE:
+            forget_changed(checker, node->as.while_statement.condition, calls);
+            forget_changed(checker, node->as.while_statement.step, calls);
+            forget_changed(checker, node->as.while_statement.body, calls);
+            return;
+        case NODE_FOR:
+            forget_changed(checker, node->as.for_statement.iterable, calls);
+            forget_changed(checker, node->as.for_statement.end, calls);
+            forget_changed(checker, node->as.for_statement.body, calls);
+            return;
+        case NODE_LOOP: forget_changed(checker, node->as.loop_statement.body, calls); return;
+        case NODE_RETURN: forget_changed(checker, node->as.return_statement.value, calls); return;
+        case NODE_DEFER: forget_changed(checker, node->as.defer_statement.body, calls); return;
+        case NODE_VARIABLE: forget_changed(checker, node->as.variable.value, calls); return;
+        case NODE_EXPRESSION_STATEMENT: forget_changed(checker, node->as.expression_statement.expression, calls); return;
+        case NODE_ASSIGNMENT:
+        {
+            forget_changed(checker, node->as.assignment.target, calls);
+            forget_changed(checker, node->as.assignment.value, calls);
+            char const* const key = place_key(checker, node->as.assignment.target, &root, &deep);
+            if (key == NULL || deep)
+            {
+                *calls = true; // a write through a pointer: like a call, it may change any place reached through one
+            }
+            if (key != NULL)
+            {
+                facts_forget(checker->flow, key);
+            }
+            Owner* const owner = node->as.assignment.target->kind == NODE_NAME && root != NULL ? owner_of(checker->flow, root) : NULL;
+            if (owner != NULL && owner->state == OWNER_EMPTY)
+            {
+                owner->state = OWNER_LIVE; // the loop may fill it
+            }
+            return;
+        }
+        case NODE_UNARY:
+            forget_changed(checker, node->as.unary.operand, calls);
+            if (node->as.unary.operation == TOKEN_AMPERSAND)
+            {
+                char const* const key = place_key(checker, node->as.unary.operand, &root, &deep);
+                if (key != NULL)
+                {
+                    facts_forget(checker->flow, key);
+                    if (node->as.unary.operand->kind == NODE_NAME)
+                    {
+                        Owner* const owner = owner_of(checker->flow, root);
+                        if (owner != NULL && owner->state == OWNER_EMPTY)
+                        {
+                            owner->state = OWNER_LIVE; // the loop may fill it through the pointer
+                        }
+                    }
+                }
+            }
+            return;
+        case NODE_BINARY:
+            forget_changed(checker, node->as.binary.left, calls);
+            forget_changed(checker, node->as.binary.right, calls);
+            return;
+        case NODE_CAST: forget_changed(checker, node->as.cast.value, calls); return;
+        case NODE_CALL:
+            *calls = true;
+            forget_changed(checker, node->as.call.callee, calls);
+            for (size_t index = 0; index < node->as.call.arguments.length; index++)
+            {
+                forget_changed(checker, node->as.call.arguments.items[index], calls);
+            }
+            return;
+        case NODE_INDEX:
+            forget_changed(checker, node->as.index.value, calls);
+            forget_changed(checker, node->as.index.index, calls);
+            return;
+        case NODE_SLICE:
+            forget_changed(checker, node->as.slice.value, calls);
+            forget_changed(checker, node->as.slice.start, calls);
+            forget_changed(checker, node->as.slice.end, calls);
+            return;
+        case NODE_FIELD_ACCESS: forget_changed(checker, node->as.field_access.value, calls); return;
+        case NODE_STRUCT_LITERAL:
+            for (size_t index = 0; index < node->as.struct_literal.fields.length; index++)
+            {
+                forget_changed(checker, node->as.struct_literal.fields.items[index]->as.field_value.value, calls);
+            }
+            return;
+        case NODE_ARRAY_LITERAL:
+            for (size_t index = 0; index < node->as.array_literal.items.length; index++)
+            {
+                forget_changed(checker, node->as.array_literal.items.items[index], calls);
+            }
+            return;
+        case NODE_NEW:
+            forget_changed(checker, node->as.new_value.value, calls);
+            forget_changed(checker, node->as.new_value.length, calls);
+            return;
+        case NODE_TRY: forget_changed(checker, node->as.try_value.value, calls); return;
+        case NODE_CATCH:
+            forget_changed(checker, node->as.catch_value.value, calls);
+            forget_changed(checker, node->as.catch_value.fallback, calls);
+            return;
+        default: return;
+    }
 }
 
 // Statements
@@ -1553,7 +2850,7 @@ static void check_block(Checker* const checker, Node* const block)
     {
         check_statement(checker, block->as.block.statements.items[index]);
     }
-    pop_scope(checker);
+    end_scope(checker);
 }
 
 static TokenKind assignment_operation(TokenKind const kind)
@@ -1574,11 +2871,81 @@ static TokenKind assignment_operation(TokenKind const kind)
     }
 }
 
+// What a ? place holds after it's given a value: null, not null, or unknown
+static void learn_value(Checker* const checker, char const* const key, Symbol* const root, bool const deep, Type const* const declared, Node const* const value)
+{
+    if (key == NULL || declared->kind != TYPE_NULLABLE)
+    {
+        return;
+    }
+    if (value->kind == NODE_NULL)
+    {
+        fact_add(checker->arena, checker->flow, key, root, deep, true);
+        return;
+    }
+    Type const* const before = value->converted_from != NULL ? value->converted_from : value->type;
+    if (before->kind != TYPE_NULLABLE && before->kind != TYPE_NULL)
+    {
+        fact_add(checker->arena, checker->flow, key, root, deep, false);
+    }
+}
+
+// An owning place given a new value: what it had must be gone
+static void assign_owner(Checker* const checker, Node const* const target, Node const* const value)
+{
+    char name[64] = {0};
+    Symbol* root = NULL;
+    bool deep = false;
+    char const* const key = place_key(checker, target, &root, &deep);
+    bool const is_null = key != NULL && fact_known(checker->flow, key, true);
+    if (target->kind == NODE_NAME)
+    {
+        Owner* const owner = owner_of(checker->flow, target->symbol);
+        if (owner == NULL)
+        {
+            return;
+        }
+        if (owner->state == OWNER_DEFERRED || owner->state == OWNER_SHELL || (owner->state == OWNER_LIVE && !is_null))
+        {
+            report_error(target->position, "%s still owns memory: free it or move it before giving it a new value", owner_name(owner, name));
+        }
+        owner->state = value->kind == NODE_NULL ? OWNER_EMPTY : OWNER_LIVE;
+        owner->emptied = literal_emptied(value);
+        owner->generation++;
+        owner->where = target->position;
+        return;
+    }
+    if (target->kind == NODE_FIELD_ACCESS)
+    {
+        int index = -1;
+        Owner* const owner = field_owner(checker, target, &index);
+        uint64_t const bit = owner == NULL || index >= 64 ? 0 : (uint64_t)1 << index;
+        bool const empty = owner != NULL && ((owner->state == OWNER_SHELL && (owner->moved & bit) != 0) || (owner->emptied & bit) != 0);
+        if (empty || (owner != NULL && is_null))
+        {
+            owner->moved &= ~bit;
+            if (owner->state == OWNER_SHELL && owner->moved == 0)
+            {
+                owner->state = OWNER_LIVE;
+            }
+            set_emptied(checker, target, value->kind == NODE_NULL);
+            return;
+        }
+    }
+    if (!is_null)
+    {
+        report_error(target->position, "this place still owns memory: replace(&place, value) gives back what it had");
+    }
+}
+
 static void check_assignment(Checker* const checker, Node* const node)
 {
     Node* const target = node->as.assignment.target;
     Node* const value = node->as.assignment.value;
+    // The place as declared, not narrowed: it takes any value of its type
+    checker->target = target;
     Type const* const type = check_operand(checker, target, NULL);
+    checker->target = NULL;
     char text[TEXT_SIZE] = {0};
     Place const place = place_of(target);
     if (!place.is_place)
@@ -1597,6 +2964,31 @@ static void check_assignment(Checker* const checker, Node* const node)
         if (view != NULL && place.root == NULL)
         {
             report_error(value->position, "a view of the local %.*s can't be stored where it outlives it", (int)view->name->length, view->name->text);
+        }
+        Symbol* const lent = is_viewing(type) ? lent_root(checker, value) : NULL;
+        if (lent != NULL && target->kind != NODE_NAME)
+        {
+            report_error(value->position, "a view of the owner %.*s is kept in a local, not stored", (int)lent->name->length, lent->name->text);
+        }
+        if (owns(type))
+        {
+            assign_owner(checker, target, value);
+        }
+        Symbol* root = NULL;
+        bool deep = false;
+        char const* const key = place_key(checker, target, &root, &deep);
+        if (key == NULL || deep)
+        {
+            facts_forget_deep(checker->flow); // a write through a pointer may reach any place reached through one
+        }
+        if (key != NULL)
+        {
+            facts_forget(checker->flow, key);
+            learn_value(checker, key, root, deep, type, value);
+        }
+        if (target->kind == NODE_NAME)
+        {
+            record_view(checker, target->symbol, value);
         }
         return;
     }
@@ -1629,17 +3021,103 @@ static void check_assignment(Checker* const checker, Node* const node)
     }
 }
 
-static void check_condition(Checker* const checker, Node* const condition)
+static void require_bool(Node const* const node)
 {
-    Type const* const type = check_operand(checker, condition, builtin.bool_type);
-    if (type != builtin.bool_type)
+    if (node->type != builtin.bool_type)
     {
         char text[TEXT_SIZE] = {0};
-        report_error(condition->position, "a condition is a bool, not %s: compare it (x != 0)", describe(type, text));
+        report_error(node->position, "a condition is a bool, not %s: compare it (x != 0)", describe(node->type, text));
     }
 }
 
-static void enter_loop(Checker* const checker, Loop* const loop, Token const* const label)
+// A condition: the paths where it's true and where it's false, with what each knows
+static void check_branches(Checker* const checker, Node* const node, Flow** const when_true, Flow** const when_false)
+{
+    if (node->kind == NODE_BINARY && (node->as.binary.operation == TOKEN_AND || node->as.binary.operation == TOKEN_OR))
+    {
+        bool const is_and = node->as.binary.operation == TOKEN_AND;
+        Node* const left = node->as.binary.left;
+        Node* const right = node->as.binary.right;
+        Flow* left_true = NULL;
+        Flow* left_false = NULL;
+        check_branches(checker, left, &left_true, &left_false);
+        require_bool(left);
+        checker->flow = is_and ? left_true : left_false;
+        Flow* right_true = NULL;
+        Flow* right_false = NULL;
+        check_branches(checker, right, &right_true, &right_false);
+        require_bool(right);
+        *when_true = is_and ? right_true : flow_join(checker->arena, left_true, right_true, node->position);
+        *when_false = is_and ? flow_join(checker->arena, left_false, right_false, node->position) : right_false;
+        node->type = builtin.bool_type;
+        if (left->constant.is_known && right->constant.is_known)
+        {
+            bool const value = is_and ? left->constant.integer && right->constant.integer : left->constant.integer || right->constant.integer;
+            node->constant = (Constant){.is_known = true, .integer = value};
+        }
+        return;
+    }
+    if (node->kind == NODE_UNARY && node->as.unary.operation == TOKEN_BANG)
+    {
+        Node* const operand = node->as.unary.operand;
+        check_branches(checker, operand, when_false, when_true);
+        require_bool(operand);
+        node->type = builtin.bool_type;
+        if (operand->constant.is_known)
+        {
+            node->constant = (Constant){.is_known = true, .integer = !operand->constant.integer};
+        }
+        return;
+    }
+    check_operand(checker, node, builtin.bool_type);
+    *when_true = flow_clone(checker->arena, checker->flow);
+    *when_false = flow_clone(checker->arena, checker->flow);
+    bool const comparison = node->kind == NODE_BINARY && (node->as.binary.operation == TOKEN_EQUAL || node->as.binary.operation == TOKEN_NOT_EQUAL);
+    if (!comparison)
+    {
+        return;
+    }
+    Node const* const left = node->as.binary.left;
+    Node const* const right = node->as.binary.right;
+    Node const* place = NULL;
+    if (right->kind == NODE_NULL)
+    {
+        place = left;
+    }
+    else if (left->kind == NODE_NULL)
+    {
+        place = right;
+    }
+    if (place == NULL || place->type->kind != TYPE_NULLABLE)
+    {
+        return;
+    }
+    Symbol* root = NULL;
+    bool deep = false;
+    char const* const key = place_key(checker, place, &root, &deep);
+    if (key == NULL)
+    {
+        return;
+    }
+    bool const equal = node->as.binary.operation == TOKEN_EQUAL;
+    fact_add(checker->arena, *when_true, key, root, deep, equal);
+    fact_add(checker->arena, *when_false, key, root, deep, !equal);
+    // A ? owner known to be null holds nothing on that path
+    Owner* const owner = place->kind == NODE_NAME ? owner_of(equal ? *when_true : *when_false, root) : NULL;
+    if (owner != NULL && owner->state == OWNER_LIVE)
+    {
+        owner->state = OWNER_EMPTY;
+    }
+}
+
+static void check_condition(Checker* const checker, Node* const condition, Flow** const when_true, Flow** const when_false)
+{
+    check_branches(checker, condition, when_true, when_false);
+    require_bool(condition);
+}
+
+// A loop starts from what holds on every way round: what its body changes is forgotten
+static void enter_loop(Checker* const checker, Loop* const loop, Token const* const label, Node const* const parts)
 {
     for (Loop const* outer = checker->loops; outer != NULL && label != NULL; outer = outer->outer)
     {
@@ -1648,14 +3126,41 @@ static void enter_loop(Checker* const checker, Loop* const loop, Token const* co
             report_error(label->position, "a loop around this one is already labelled %.*s", (int)label->length, label->text);
         }
     }
+    bool calls = false;
+    forget_changed(checker, parts, &calls);
+    if (calls)
+    {
+        facts_forget_deep(checker->flow);
+    }
     loop->label = label;
     loop->outer = checker->loops;
+    loop->scope = checker->scope;
+    loop->entry = flow_clone(checker->arena, checker->flow);
+    loop->exit = NULL;
     checker->loops = loop;
 }
 
-static void leave_loop(Checker* const checker)
+static void add_exit(Checker const* const checker, Loop* const loop, Flow* const flow, Position const position)
 {
-    checker->loops = checker->loops->outer;
+    loop->exit = loop->exit == NULL ? flow : flow_join(checker->arena, loop->exit, flow, position);
+}
+
+// The end of a pass: owners as at the start; after the loop, its ways out meet
+static void leave_loop(Checker* const checker, Loop* const loop, Flow* const ends, Position const position)
+{
+    check_round(checker, loop, checker->flow, position);
+    checker->loops = loop->outer;
+    if (ends != NULL)
+    {
+        add_exit(checker, loop, ends, position);
+    }
+    if (loop->exit == NULL)
+    {
+        checker->flow = flow_clone(checker->arena, loop->entry);
+        checker->flow->unreachable = true;
+        return;
+    }
+    checker->flow = loop->exit;
 }
 
 static void check_for(Checker* const checker, Node* const node)
@@ -1706,10 +3211,14 @@ static void check_for(Checker* const checker, Node* const node)
         {
             report_error(iterable->position, "for walks a range (a..b) or a slice, not %s", describe(type, text));
         }
+        if (owns(type))
+        {
+            lend(checker, iterable);
+        }
         item_type = type->target;
         if (node->as.for_statement.writes)
         {
-            bool const writable = type->kind == TYPE_SLICE ? type->mark == TOKEN_CARET : place_of(iterable).is_writable;
+            bool const writable = type->kind == TYPE_SLICE ? writes(type->mark) : place_of(iterable).is_writable;
             if (!writable)
             {
                 report_error(node->position, "for ^item writes the items: it needs a [^] slice, or a var array");
@@ -1718,7 +3227,8 @@ static void check_for(Checker* const checker, Node* const node)
         }
     }
     Loop loop = {0};
-    enter_loop(checker, &loop, node->as.for_statement.label);
+    enter_loop(checker, &loop, node->as.for_statement.label, node->as.for_statement.body);
+    Flow* const ends = flow_clone(checker->arena, checker->flow); // walked to the end, or not at all
     push_scope(checker);
     if (index_name != NULL)
     {
@@ -1728,31 +3238,152 @@ static void check_for(Checker* const checker, Node* const node)
     Symbol* const item = declare(checker, SYMBOL_VARIABLE, item_name, NULL);
     item->type = item_type;
     node->symbol = item;
+    record_view(checker, item, iterable);
     check_block(checker, node->as.for_statement.body);
-    pop_scope(checker);
-    leave_loop(checker);
+    end_scope(checker);
+    leave_loop(checker, &loop, ends, node->position);
 }
 
-static void check_jump(Checker const* const checker, Node const* const node)
+static Loop* check_jump(Checker const* const checker, Node const* const node)
 {
     char const* const word = node->kind == NODE_BREAK ? "break" : "continue";
     if (checker->loops == NULL)
     {
         report_error(node->position, "%s is only inside a loop", word);
     }
+    if (checker->defer_mode != DEFER_NONE)
+    {
+        report_error(node->position, "a defer can't leave its block: no %s in it", word);
+    }
     Token const* const label = node->as.jump.label;
     if (label == NULL)
     {
-        return;
+        return checker->loops;
     }
-    for (Loop const* loop = checker->loops; loop != NULL; loop = loop->outer)
+    for (Loop* loop = checker->loops; loop != NULL; loop = loop->outer)
     {
         if (loop->label != NULL && same_name(loop->label, label))
         {
-            return;
+            return loop;
         }
     }
     report_error(label->position, "no loop around this %s is labelled %.*s", word, (int)label->length, label->text);
+}
+
+// return e in a function that fails: an error's name, or a caught error
+static bool is_error_return(Checker const* const checker, Node const* const value)
+{
+    if (checker->fails == NULL || value == NULL || value->kind != NODE_NAME)
+    {
+        return false;
+    }
+    Symbol const* const symbol = lookup(checker, value->as.leaf.token);
+    if (symbol == NULL)
+    {
+        return true; // an error's name, or an unknown one (which check_name reports)
+    }
+    return symbol->kind == SYMBOL_VARIABLE && symbol->type != NULL && symbol->type->kind == TYPE_ERROR;
+}
+
+static void check_return(Checker* const checker, Node* const node)
+{
+    Node* const value = node->as.return_statement.value;
+    if (checker->defer_mode != DEFER_NONE)
+    {
+        report_error(node->position, "a defer can't leave its block: no return in it");
+    }
+    if (is_error_return(checker, value))
+    {
+        check_value(checker, value, checker->fails);
+        check_exit(checker, NULL, node->position, true, "return of an error");
+        checker->flow->unreachable = true;
+        return;
+    }
+    if (checker->result->kind == TYPE_VOID && value != NULL)
+    {
+        report_error(value->position, "this function returns nothing (it has no ->)");
+    }
+    if (checker->result->kind != TYPE_VOID && value == NULL)
+    {
+        char text[TEXT_SIZE] = {0};
+        report_error(node->position, "this function returns %s: return a value", describe(checker->result, text));
+    }
+    if (value != NULL)
+    {
+        check_value(checker, value, checker->result);
+        Symbol const* const view = local_view(value);
+        if (view != NULL)
+        {
+            report_error(value->position, "a pointer or a slice into the local %.*s can't leave its function", (int)view->name->length, view->name->text);
+        }
+        Symbol const* const lent = is_viewing(checker->result) ? lent_root(checker, value) : NULL;
+        if (lent != NULL)
+        {
+            report_error(value->position, "a view of the owner %.*s can't leave its function: %.*s is used up in it", (int)lent->name->length, lent->name->text, (int)lent->name->length, lent->name->text);
+        }
+    }
+    check_exit(checker, NULL, node->position, false, "return");
+    checker->flow->unreachable = true;
+}
+
+static void check_local(Checker* const checker, Node* const node)
+{
+    // The value first: the name isn't visible in its own value
+    Symbol scratch = {.kind = SYMBOL_VARIABLE, .name = node->as.variable.name, .declaration = node};
+    check_variable(checker, node, &scratch);
+    Node* const value = node->as.variable.value;
+    if (node->as.variable.type == NULL && owns(scratch.type))
+    {
+        use_up(checker, value, false); // inferred: check_variable only looked at it
+    }
+    Symbol* const symbol = declare(checker, scratch.kind, node->as.variable.name, node);
+    symbol->type = scratch.type;
+    symbol->constant = scratch.constant;
+    symbol->is_mutable = scratch.is_mutable;
+    symbol->resolution = RESOLUTION_DONE;
+    if (symbol->kind != SYMBOL_VARIABLE)
+    {
+        return;
+    }
+    if (owns(symbol->type))
+    {
+        owner_add(checker->arena, checker->flow, symbol, value->kind == NODE_NULL ? OWNER_EMPTY : OWNER_LIVE, node->position, checker->scope);
+        owner_of(checker->flow, symbol)->emptied = literal_emptied(value);
+    }
+    learn_value(checker, symbol_key(checker, symbol), symbol, false, symbol->type, value);
+    record_view(checker, symbol, value);
+}
+
+static void check_defer(Checker* const checker, Node* const node)
+{
+    if (checker->defer_mode != DEFER_NONE)
+    {
+        report_error(node->position, "a defer goes in a block, not in another defer");
+    }
+    // It runs when the block exits: nothing known now about ? places holds then
+    Flow* const saved = checker->flow;
+    Flow* const inner = flow_clone(checker->arena, saved);
+    inner->fact_count = 0;
+    checker->flow = inner;
+    checker->defer_mode = node->as.defer_statement.on_error ? DEFER_ON_ERROR : DEFER_ALWAYS;
+    Node* const body = node->as.defer_statement.body;
+    if (body->kind == NODE_BLOCK)
+    {
+        // Its own block: what it declares stays in it, but what it uses up is used up by the block it's in
+        for (size_t index = 0; index < body->as.block.statements.length; index++)
+        {
+            check_statement(checker, body->as.block.statements.items[index]);
+        }
+    }
+    else
+    {
+        check_statement(checker, body);
+    }
+    checker->defer_mode = DEFER_NONE;
+    saved->owners = inner->owners;
+    saved->owner_count = inner->owner_count;
+    saved->owner_capacity = inner->owner_capacity;
+    checker->flow = saved;
 }
 
 static void check_statement(Checker* const checker, Node* const node)
@@ -1760,52 +3391,58 @@ static void check_statement(Checker* const checker, Node* const node)
     switch (node->kind)
     {
         case NODE_VARIABLE:
-        {
-            // The value first: the name isn't visible in its own value
-            Symbol scratch = {.kind = SYMBOL_VARIABLE, .name = node->as.variable.name, .declaration = node};
-            check_variable(checker, node, &scratch);
-            Symbol* const symbol = declare(checker, scratch.kind, node->as.variable.name, node);
-            symbol->type = scratch.type;
-            symbol->constant = scratch.constant;
-            symbol->is_mutable = scratch.is_mutable;
-            symbol->resolution = RESOLUTION_DONE;
+            check_local(checker, node);
             return;
-        }
         case NODE_ASSIGNMENT:
             check_assignment(checker, node);
             return;
         case NODE_EXPRESSION_STATEMENT:
         {
             Node* const expression = node->as.expression_statement.expression;
-            if (expression->kind != NODE_CALL)
+            if (handled_value(expression)->kind != NODE_CALL)
             {
                 report_error(expression->position, "this does nothing: only a call stands as a statement");
             }
             check_expression(checker, expression, NULL);
+            if (owns(expression->type))
+            {
+                report_error(expression->position, "this gives an owner, which would be lost: keep it, or free it");
+            }
             return;
         }
         case NODE_BLOCK:
             check_block(checker, node);
             return;
         case NODE_IF:
-            check_condition(checker, node->as.if_statement.condition);
+        {
+            Flow* when_true = NULL;
+            Flow* when_false = NULL;
+            check_condition(checker, node->as.if_statement.condition, &when_true, &when_false);
+            checker->flow = when_true;
             check_block(checker, node->as.if_statement.then);
+            Flow* const after_then = checker->flow;
+            checker->flow = when_false;
             if (node->as.if_statement.otherwise != NULL)
             {
                 check_statement(checker, node->as.if_statement.otherwise);
             }
+            checker->flow = flow_join(checker->arena, after_then, checker->flow, node->position);
             return;
+        }
         case NODE_WHILE:
         {
-            check_condition(checker, node->as.while_statement.condition);
             Loop loop = {0};
-            enter_loop(checker, &loop, node->as.while_statement.label);
+            enter_loop(checker, &loop, node->as.while_statement.label, node);
+            Flow* when_true = NULL;
+            Flow* when_false = NULL;
+            check_condition(checker, node->as.while_statement.condition, &when_true, &when_false);
+            checker->flow = when_true;
             check_block(checker, node->as.while_statement.body);
             if (node->as.while_statement.step != NULL)
             {
                 check_statement(checker, node->as.while_statement.step);
             }
-            leave_loop(checker);
+            leave_loop(checker, &loop, when_false, node->position);
             return;
         }
         case NODE_FOR:
@@ -1814,41 +3451,35 @@ static void check_statement(Checker* const checker, Node* const node)
         case NODE_LOOP:
         {
             Loop loop = {0};
-            enter_loop(checker, &loop, node->as.loop_statement.label);
+            enter_loop(checker, &loop, node->as.loop_statement.label, node->as.loop_statement.body);
             check_block(checker, node->as.loop_statement.body);
-            leave_loop(checker);
+            leave_loop(checker, &loop, NULL, node->position);
             return;
         }
         case NODE_BREAK:
         case NODE_CONTINUE:
-            check_jump(checker, node);
-            return;
-        case NODE_RETURN:
         {
-            Node* const value = node->as.return_statement.value;
-            if (checker->result->kind == TYPE_VOID)
+            Loop* const loop = check_jump(checker, node);
+            char const* const word = node->kind == NODE_BREAK ? "break" : "continue";
+            check_exit(checker, loop->scope, node->position, false, word);
+            Flow* const out = flow_leave(checker, loop->scope);
+            if (node->kind == NODE_BREAK)
             {
-                if (value != NULL)
-                {
-                    report_error(value->position, "this function returns nothing (it has no ->)");
-                }
-                return;
+                add_exit(checker, loop, out, node->position);
             }
-            if (value == NULL)
+            else
             {
-                char text[TEXT_SIZE] = {0};
-                report_error(node->position, "this function returns %s: return a value", describe(checker->result, text));
+                check_round(checker, loop, out, node->position);
             }
-            check_value(checker, value, checker->result);
-            Symbol const* const view = local_view(value);
-            if (view != NULL)
-            {
-                report_error(value->position, "a pointer or a slice into the local %.*s can't leave its function", (int)view->name->length, view->name->text);
-            }
+            checker->flow->unreachable = true;
             return;
         }
+        case NODE_RETURN:
+            check_return(checker, node);
+            return;
         case NODE_DEFER:
-            not_yet(node->position, "defer", 2);
+            check_defer(checker, node);
+            return;
         default:
             report_error(node->position, "expected a statement");
     }
@@ -1913,7 +3544,7 @@ static void check_main(Node const* const node, Type const* const type)
     bool const result = type->result == builtin.void_type || type->result == builtin.u8;
     if (!(no_arguments || arguments) || !result)
     {
-        report_error(node->position, "main is fn main(), or fn main(arguments: [*][*]u8), with no result or -> u8");
+        report_error(node->position, "main is fn main(), or fn main(arguments: [*][*]u8), with no result or -> u8, and maybe fails E");
     }
 }
 
@@ -1926,7 +3557,9 @@ static void check_function(Checker* const checker, Node* const node)
         check_main(node, type);
     }
     checker->result = type->result;
+    checker->fails = type->fails;
     checker->loops = NULL;
+    checker->flow = flow_new(checker->arena);
     push_scope(checker);
     Nodes const* const parameters = &node->as.function.parameters;
     for (size_t index = 0; index < parameters->length; index++)
@@ -1937,14 +3570,20 @@ static void check_function(Checker* const checker, Node* const node)
         declared->is_mutable = parameter->as.parameter.is_mutable;
         declared->is_parameter = true;
         declared->resolution = RESOLUTION_DONE;
+        if (owns(declared->type))
+        {
+            owner_add(checker->arena, checker->flow, declared, OWNER_LIVE, parameter->position, checker->scope);
+        }
     }
     check_block(checker, node->as.function.body);
-    pop_scope(checker);
+    end_scope(checker);
     if (type->result->kind != TYPE_VOID && !always_returns(node->as.function.body))
     {
         report_error(node->as.function.name->position, "%.*s can reach its end without returning a value", (int)node->as.function.name->length, node->as.function.name->text);
     }
     checker->result = NULL;
+    checker->fails = NULL;
+    checker->flow = flow_new(checker->arena);
 }
 
 // The passes
@@ -1962,6 +3601,10 @@ static void collect(Checker* const checker, Node* const declaration, bool const 
             {
                 symbol->type = named_type(TYPE_OPAQUE, declaration->as.type_declaration.name, declaration);
                 symbol->resolution = RESOLUTION_DONE;
+            }
+            else if (type->kind == NODE_ERROR_TYPE)
+            {
+                symbol->type = named_type(TYPE_ERROR, declaration->as.type_declaration.name, declaration);
             }
             else if (type->kind == NODE_STRUCT_TYPE)
             {
@@ -2016,6 +3659,10 @@ static void resolve(Checker* const checker, Node* const declaration)
             {
                 complete_struct(checker, symbol->type);
             }
+            else if (symbol->type->kind == TYPE_ERROR)
+            {
+                complete_error(checker, (Type*)symbol->type, declaration->as.type_declaration.type);
+            }
             return;
         }
         case NODE_FUNCTION:
@@ -2044,7 +3691,7 @@ static void resolve(Checker* const checker, Node* const declaration)
 void check(Node* const file, Arena* const arena, char const* const strings)
 {
     Scope* const globals = arena_allocate(arena, sizeof(Scope));
-    Checker checker = {.arena = arena, .strings = strings, .globals = globals, .scope = globals, .result = NULL, .loops = NULL};
+    Checker checker = {.arena = arena, .strings = strings, .globals = globals, .scope = globals, .result = NULL, .loops = NULL, .flow = flow_new(arena)};
     Nodes const* const declarations = &file->as.file.declarations;
     for (size_t index = 0; index < declarations->length; index++)
     {

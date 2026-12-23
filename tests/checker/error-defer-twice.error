@@ -1,0 +1,1 @@
+tests/checker/error-defer-twice.cx:2:58: error: b is freed by a defer (line 2): it can be viewed, not moved or freed

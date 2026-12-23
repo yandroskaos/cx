@@ -1,0 +1,1 @@
+tests/checker/error-loop-fact.cx:2:126: error: this may be null: check it first (if ... != null)

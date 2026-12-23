@@ -1,0 +1,1 @@
+tests/checker/error-owner-item.cx:2:32: error: owners can't be items of arrays or slices: one owner of the whole hands out views

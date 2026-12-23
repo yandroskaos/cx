@@ -1,0 +1,2 @@
+type Box = struct { value: i32; };
+fn f() -> *Box { b := new Box { value = 1 }; defer free(b); return b; }

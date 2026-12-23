@@ -29,6 +29,7 @@ enum TypeKind
     TYPE_STRUCT,
     TYPE_OPAQUE, // a C type known only by name: only behind pointers
     TYPE_FUNCTION,
+    TYPE_ERROR, // an error set: error { ... }
 };
 typedef enum TypeKind TypeKind;
 
@@ -66,6 +67,10 @@ struct Type
     size_t parameter_count;
     Type const* result; // TYPE_VOID: returns nothing
     bool is_variadic;
+    Type const* fails; // the error set it can fail with, or null
+    // TYPE_ERROR: its names, those of the sets it includes too (filled once its declaration is checked)
+    Token const** error_names;
+    size_t error_count;
 };
 
 // The built-in types, made by types_initialize
@@ -83,6 +88,7 @@ struct BuiltinTypes
     Type const* untyped_float;
     Type const* untyped_string;
     Type const* null_type;
+    Type const* out_of_memory; // the error set of try new and try resize: error { out_of_memory }
 };
 typedef struct BuiltinTypes BuiltinTypes;
 
@@ -97,12 +103,19 @@ Type const* pointer_type(TokenKind const mark, Type const* const target);
 Type const* nullable_type(Type const* const target);
 Type const* slice_type(TokenKind const mark, Type const* const item);
 Type const* array_type(uint64_t const length, Type const* const item);
-Type const* function_type(Type const** const parameters, size_t const count, Type const* const result, bool const is_variadic);
+Type const* function_type(Type const** const parameters, size_t const count, Type const* const result, bool const is_variadic, Type const* const fails);
 Type* named_type(TypeKind const kind, Token const* const name, struct Node const* const declaration);
 
 bool is_untyped(Type const* const type);
 bool is_numeric(Type const* const type); // integers and floats, typed or not
 bool is_integer(Type const* const type); // typed or not
+
+// Whether a value of the type owns memory, and so is linear: @T, [@]T, ?@T, and structs with such a field
+bool owns(Type const* const type);
+
+// Whether every name of the error set part is in whole
+bool error_includes(Type const* const whole, Type const* const part);
+bool error_has(Type const* const set, Token const* const name);
 
 // The smallest and largest values of an integer type
 __int128 integer_minimum(Type const* const type);

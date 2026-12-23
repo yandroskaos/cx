@@ -1,0 +1,1 @@
+tests/checker/error-copy-owning.cx:2:27: error: copy makes a shallow copy: what it copies can't own (that would free it twice)

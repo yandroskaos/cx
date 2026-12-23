@@ -1,0 +1,2 @@
+type Box = struct { value: i32; };
+fn f(c: bool) { b := new Box { value = 1 }; if c { free(b); } }

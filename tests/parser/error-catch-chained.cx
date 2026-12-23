@@ -1,0 +1,1 @@
+x := a() catch b() catch c();

@@ -1,0 +1,92 @@
+file
+  type ReadError
+    error
+      name end_of_file
+      name too_long
+  type LoadError
+    error
+      name bad_magic
+      type name ReadError
+  fn load
+    parameter path
+      slice [*]
+        type name u8
+    result: pointer @
+      type name Image
+    fails: type name LoadError
+    body: block
+      let image
+        value: new
+          struct literal Image ..
+            value width
+              integer 0
+      errdefer
+        expression
+          call
+            callee: name free
+            name image
+      let bytes
+        value: new
+          length: binary *
+            name size
+            integer 2
+          item: type name u8
+      defer
+        block
+          expression
+            call
+              callee: name free
+              name bytes
+      let header
+        value: try
+          call
+            callee: name read_header
+            name file
+      let spare
+        value: try
+          new
+            struct literal Node
+              value value
+                integer 1
+              value next
+                null
+      let size
+        value: catch
+          call
+            callee: name parse
+            name text
+          fallback: integer 0
+      let data
+        value: catch failure
+          call
+            callee: name read_body
+            name file
+          block: block
+            if
+              condition: binary ==
+                name failure
+                name end_of_file
+              then: block
+                return
+                  name bad_magic
+            return
+              name failure
+      let value
+        value: binary +
+          try
+            call
+              callee: name first
+          try
+            call
+              callee: name second
+      let point
+        value: catch
+          call
+            callee: name make
+          fallback: struct literal Point ()
+            value x
+              integer 0
+            value y
+              integer 0
+      return
+        name image

@@ -1,0 +1,1 @@
+tests/parser/error-catch-chained.cx:1:20: error: one catch per value: put the first in parentheses

@@ -1,1 +1,1 @@
-tests/checker/error-nullable-use.cx:1:32: error: null checks (using a ? pointer): not until milestone 2
+tests/checker/error-nullable-use.cx:1:33: error: this may be null: check it first (if ... != null)

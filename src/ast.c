@@ -246,6 +246,11 @@ static void print_node(Node const* const node, size_t const depth, char const* c
             puts("struct");
             print_children(&node->as.struct_type.fields, inner, strings);
             return;
+        case NODE_ERROR_TYPE:
+            puts("error");
+            print_children(&node->as.error_type.names, inner, strings);
+            print_children(&node->as.error_type.includes, inner, strings);
+            return;
         case NODE_FUNCTION_TYPE:
             puts("fn type");
             print_children(&node->as.function_type.parameters, inner, strings);
@@ -318,7 +323,7 @@ static void print_node(Node const* const node, size_t const depth, char const* c
             print_child(node->as.return_statement.value, inner, NULL, strings);
             return;
         case NODE_DEFER:
-            puts("defer");
+            puts(node->as.defer_statement.on_error ? "errdefer" : "defer");
             print_child(node->as.defer_statement.body, inner, NULL, strings);
             return;
         case NODE_ASSIGNMENT:
@@ -416,6 +421,27 @@ static void print_node(Node const* const node, size_t const depth, char const* c
         case NODE_ARRAY_LITERAL:
             printf("array literal%s%s\n", node->as.array_literal.zero_rest ? " .." : "", parentheses);
             print_children(&node->as.array_literal.items, inner, strings);
+            return;
+        case NODE_NEW:
+            printf("new%s\n", parentheses);
+            print_child(node->as.new_value.value, inner, NULL, strings);
+            print_child(node->as.new_value.length, inner, "length", strings);
+            print_child(node->as.new_value.item, inner, "item", strings);
+            return;
+        case NODE_TRY:
+            printf("try%s\n", parentheses);
+            print_child(node->as.try_value.value, inner, NULL, strings);
+            return;
+        case NODE_CATCH:
+            fputs("catch", stdout);
+            if (node->as.catch_value.name != NULL)
+            {
+                putchar(' ');
+                print_name(node->as.catch_value.name);
+            }
+            printf("%s\n", parentheses);
+            print_child(node->as.catch_value.value, inner, NULL, strings);
+            print_child(node->as.catch_value.fallback, inner, node->as.catch_value.name != NULL ? "block" : "fallback", strings);
             return;
         default:
             printf("(unknown node %d)\n", (int)node->kind);

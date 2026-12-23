@@ -1,0 +1,2 @@
+type Box = struct { value: i32; next: ?@Box; };
+fn f(start: ?*Box) -> i32 { var p: ?*Box = start; if p == null { return 0; } while true { p = null; return p.value; } }

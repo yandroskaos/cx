@@ -1,0 +1,1 @@
+tests/checker/error-try-leak.cx:4:46: error: b still owns memory at this try (on its error path): free it, move it, or errdefer free(b)

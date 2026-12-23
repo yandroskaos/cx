@@ -1,0 +1,2 @@
+type Box = struct { value: i32; next: ?@Box; };
+fn f(b: *Box) { c := copy(b); free(c); }

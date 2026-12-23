@@ -1,0 +1,1 @@
+tests/checker/error-errdefer-success.cx:3:64: error: b still owns memory at this return: free it, move it, or defer free(b)

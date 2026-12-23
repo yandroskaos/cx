@@ -124,6 +124,13 @@ void types_initialize(Arena* const arena)
     Type* const null_type = new_type(TYPE_NULL);
     null_type->name = "null";
     builtin.null_type = null_type;
+    static Token const out_of_memory_name = {.kind = TOKEN_IDENTIFIER, .text = "out_of_memory", .length = 13};
+    static Token const* out_of_memory_names[] = {&out_of_memory_name};
+    Type* const out_of_memory = new_type(TYPE_ERROR);
+    out_of_memory->name = "error { out_of_memory }";
+    out_of_memory->error_names = out_of_memory_names;
+    out_of_memory->error_count = 1;
+    builtin.out_of_memory = out_of_memory;
 }
 
 Type const* builtin_type(char const* const name, size_t const length)
@@ -201,12 +208,12 @@ Type const* array_type(uint64_t const length, Type const* const item)
     return remember(type);
 }
 
-Type const* function_type(Type const** const parameters, size_t const count, Type const* const result, bool const is_variadic)
+Type const* function_type(Type const** const parameters, size_t const count, Type const* const result, bool const is_variadic, Type const* const fails)
 {
     for (size_t index = 0; index < made.length; index++)
     {
         Type const* const type = made.items[index];
-        if (type->kind != TYPE_FUNCTION || type->parameter_count != count || type->result != result || type->is_variadic != is_variadic)
+        if (type->kind != TYPE_FUNCTION || type->parameter_count != count || type->result != result || type->is_variadic != is_variadic || type->fails != fails)
         {
             continue;
         }
@@ -230,6 +237,7 @@ Type const* function_type(Type const** const parameters, size_t const count, Typ
     type->parameter_count = count;
     type->result = result;
     type->is_variadic = is_variadic;
+    type->fails = fails;
     return remember(type);
 }
 
@@ -242,6 +250,52 @@ Type* named_type(TypeKind const kind, Token const* const name, struct Node const
     type->c_name = text;
     type->declaration = declaration;
     return type;
+}
+
+bool owns(Type const* const type)
+{
+    switch (type->kind)
+    {
+        case TYPE_POINTER:
+        case TYPE_SLICE: return type->mark == TOKEN_AT;
+        case TYPE_NULLABLE: return owns(type->target);
+        case TYPE_ARRAY: return owns(type->target);
+        case TYPE_STRUCT:
+            for (size_t index = 0; index < type->field_count; index++)
+            {
+                if (owns(type->fields[index].type))
+                {
+                    return true;
+                }
+            }
+            return false;
+        default: return false;
+    }
+}
+
+bool error_has(Type const* const set, Token const* const name)
+{
+    for (size_t index = 0; index < set->error_count; index++)
+    {
+        Token const* const member = set->error_names[index];
+        if (member->length == name->length && memcmp(member->text, name->text, name->length) == 0)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool error_includes(Type const* const whole, Type const* const part)
+{
+    for (size_t index = 0; index < part->error_count; index++)
+    {
+        if (!error_has(whole, part->error_names[index]))
+        {
+            return false;
+        }
+    }
+    return true;
 }
 
 bool is_untyped(Type const* const type)
@@ -341,6 +395,11 @@ static void describe_into(Type const* const type, Writer* const writer)
             {
                 write_text(writer, " -> ");
                 describe_into(type->result, writer);
+            }
+            if (type->fails != NULL)
+            {
+                write_text(writer, " fails ");
+                describe_into(type->fails, writer);
             }
             return;
         default:

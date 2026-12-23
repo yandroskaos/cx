@@ -1,0 +1,1 @@
+tests/checker/error-place-owns.cx:2:22: error: this place still owns memory: replace(&place, value) gives back what it had

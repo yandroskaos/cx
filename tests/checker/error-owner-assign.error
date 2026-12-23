@@ -1,0 +1,1 @@
+tests/checker/error-owner-assign.cx:2:42: error: b still owns memory: free it or move it before giving it a new value

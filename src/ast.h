@@ -51,6 +51,7 @@ enum NodeKind
     NODE_ARRAY_TYPE,
     NODE_STRUCT_TYPE,
     NODE_FUNCTION_TYPE,
+    NODE_ERROR_TYPE, // error { a, b, ..Other }
 
     // Statements
     NODE_BLOCK,
@@ -83,6 +84,9 @@ enum NodeKind
     NODE_STRUCT_LITERAL,
     NODE_FIELD_VALUE,
     NODE_ARRAY_LITERAL,
+    NODE_NEW,   // new T { ... }, new [n]T
+    NODE_TRY,   // try value
+    NODE_CATCH, // value catch fallback, value catch name { ... }
 };
 typedef enum NodeKind NodeKind;
 
@@ -96,6 +100,7 @@ struct Node
     struct Type const* converted_from; // its type before that conversion, if one changed it
     struct Symbol* symbol;   // what a name refers to; a declaration's own symbol
     Constant constant;       // a constant expression's value
+    struct Type const* failure; // the error set a call or a new can fail with, under try or catch
     union
     {
         struct
@@ -226,6 +231,7 @@ struct Node
         struct
         {
             Node* body;
+            bool on_error; // errdefer
         } defer_statement;
         struct
         {
@@ -295,6 +301,27 @@ struct Node
             Nodes items;
             bool zero_rest;
         } array_literal;
+        struct
+        {
+            Nodes names;    // NODE_NAME leaves
+            Nodes includes; // NODE_TYPE_NAME: ..Other
+        } error_type;
+        struct
+        {
+            Node* value;  // a struct literal, or null for new [n]T
+            Node* length; // new [n]T
+            Node* item;
+        } new_value;
+        struct
+        {
+            Node* value;
+        } try_value;
+        struct
+        {
+            Node* value;
+            Token const* name; // null for catch fallback
+            Node* fallback;    // a value, or the block when there's a name
+        } catch_value;
     } as;
 };
 

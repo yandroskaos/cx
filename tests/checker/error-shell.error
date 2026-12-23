@@ -1,0 +1,1 @@
+tests/checker/error-shell.cx:3:66: error: b has fields moved out (line 3): put them back, or free it

@@ -1,1 +1,1 @@
-tests/checker/error-main.cx:1:1: error: main is fn main(), or fn main(arguments: [*][*]u8), with no result or -> u8
+tests/checker/error-main.cx:1:1: error: main is fn main(), or fn main(arguments: [*][*]u8), with no result or -> u8, and maybe fails E

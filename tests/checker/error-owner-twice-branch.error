@@ -1,0 +1,1 @@
+tests/checker/error-owner-twice-branch.cx:2:49: error: b was moved or freed (line 2)

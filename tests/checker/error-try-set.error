@@ -1,0 +1,1 @@
+tests/checker/error-try-set.cx:4:18: error: try passes E up, but this function fails with F

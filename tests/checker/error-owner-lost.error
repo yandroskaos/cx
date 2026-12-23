@@ -1,0 +1,1 @@
+tests/checker/error-owner-lost.cx:3:14: error: this gives an owner, which would be lost: keep it, or free it

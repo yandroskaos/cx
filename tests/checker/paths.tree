@@ -1,0 +1,372 @@
+file
+  type Box
+    struct
+      field value
+        type name i32
+      field next
+        nullable
+          pointer @
+            type name Box
+  type Error
+    error
+      name out_of_memory
+      name empty
+  fn sum
+    parameter start
+      nullable
+        pointer *
+          type name Box
+    result: type name i32
+    body: block
+      var total
+        type: type name i32
+        value: integer 0 : i32
+      var p
+        type: nullable
+          pointer *
+            type name Box
+        value: name start : ?*Box
+      while
+        condition: binary != : bool
+          name p : ?*Box
+          null : ?*Box
+        body: block
+          assign +=
+            name total : i32
+            field access .value : i32
+              name p : *Box
+          assign =
+            name p : ?*Box
+            field access .next : ?*Box
+              name p : *Box
+      return
+        name total : i32
+  fn first
+    parameter p
+      nullable
+        pointer *
+          type name Box
+    result: type name i32
+    body: block
+      if
+        condition: binary || : bool
+          binary == : bool
+            name p : ?*Box
+            null : ?*Box
+          binary == : bool
+            field access .value : i32
+              name p : *Box
+            integer 0 : i32
+        then: block
+          return
+            integer 0 : i32
+      return
+        field access .value : i32
+          name p : *Box
+  fn both
+    parameter p
+      nullable
+        pointer *
+          type name Box
+    parameter q
+      nullable
+        pointer *
+          type name Box
+    result: type name i32
+    body: block
+      if
+        condition: binary && : bool
+          binary != : bool
+            name p : ?*Box
+            null : ?*Box
+          binary != : bool
+            name q : ?*Box
+            null : ?*Box
+        then: block
+          return
+            binary + : i32
+              field access .value : i32
+                name p : *Box
+              field access .value : i32
+                name q : *Box
+      if
+        condition: unary ! : bool
+          binary != () : bool
+            name p : ?*Box
+            null : ?*Box
+        then: block
+          return
+            integer 0 : i32
+      return
+        field access .value : i32
+          name p : *Box
+  fn release
+    parameter b
+      nullable
+        pointer @
+          type name Box
+    body: block
+      if
+        condition: binary != : bool
+          name b : ?@Box
+          null : ?@Box
+        then: block
+          expression
+            call : void
+              callee: name release : fn(?@Box)
+              call : ?@Box
+                callee: name take : void
+                unary & : ^?@Box
+                  field access .next : ?@Box
+                    name b : @Box
+          expression
+            call : void
+              callee: name free : void
+              name b : @Box
+  fn consume
+    parameter b
+      pointer @
+        type name Box
+    body: block
+      expression
+        call : void
+          callee: name release : fn(?@Box)
+          name b : ?@Box
+  fn make
+    parameter value
+      type name i32
+    result: pointer @
+      type name Box
+    fails: type name Error
+    body: block
+      let b
+        value: try : @Box
+          new : @Box
+            struct literal Box : Box
+              value value
+                name value : i32
+              value next
+                null : ?@Box
+      errdefer
+        expression
+          call : void
+            callee: name free : void
+            name b : @Box
+      if
+        condition: binary == : bool
+          name value : i32
+          integer 0 : i32
+        then: block
+          return
+            name empty : Error
+      assign =
+        field access .next : ?@Box
+          name b : @Box
+        try : ?@Box
+          new : @Box
+            struct literal Box : Box
+              value value
+                binary - : i32
+                  name value : i32
+                  integer 1 : i32
+              value next
+                null : ?@Box
+      return
+        name b : @Box
+  fn swap
+    parameter b
+      pointer ^
+        type name Box
+    result: nullable
+      pointer @
+        type name Box
+    body: block
+      return
+        call : ?@Box
+          callee: name replace : void
+          unary & : ^?@Box
+            field access .next : ?@Box
+              name b : ^Box
+          null : ?@Box
+  fn shells
+    body: block
+      let b
+        value: new : @Box
+          struct literal Box : Box
+            value value
+              integer 1 : i32
+            value next
+              new : ?@Box
+                struct literal Box : Box
+                  value value
+                    integer 2 : i32
+                  value next
+                    null : ?@Box
+      let n
+        value: field access .next : ?@Box
+          name b : @Box
+      assign =
+        field access .next : ?@Box
+          name b : @Box
+        null : ?@Box
+      expression
+        call : void
+          callee: name release : fn(?@Box)
+          name n : ?@Box
+      var c
+        value: new : @Box
+          struct literal Box : Box
+            value value
+              integer 3 : i32
+            value next
+              null : ?@Box
+      let m
+        value: field access .next : ?@Box
+          name c : @Box
+      expression
+        call : void
+          callee: name release : fn(?@Box)
+          name m : ?@Box
+      expression
+        call : void
+          callee: name free : void
+          name c : @Box
+      assign =
+        name c : @Box
+        new : @Box
+          struct literal Box .. : Box
+            value value
+              integer 4 : i32
+      expression
+        call : void
+          callee: name consume : fn(@Box)
+          name c : @Box
+      expression
+        call : void
+          callee: name consume : fn(@Box)
+          name b : @Box
+  fn loops
+    parameter count
+      type name i32
+    body: block
+      let b
+        value: new : @Box
+          struct literal Box : Box
+            value value
+              integer 1 : i32
+            value next
+              null : ?@Box
+      loop
+        body: block
+          if
+            condition: binary > : bool
+              name count : i32
+              integer 3 : i32
+            then: block
+              expression
+                call : void
+                  callee: name consume : fn(@Box)
+                  name b : @Box
+              break
+          let inner
+            value: new : @Box
+              struct literal Box : Box
+                value value
+                  integer 2 : i32
+                value next
+                  null : ?@Box
+          defer
+            expression
+              call : void
+                callee: name release : fn(?@Box)
+                name inner : ?@Box
+          if
+            condition: binary > : bool
+              name count : i32
+              integer 2 : i32
+            then: block
+              continue
+      var held
+        type: nullable
+          pointer @
+            type name Box
+        value: null : ?@Box
+      for i
+        from: integer 0 : i32
+        to: name count : i32
+        body: block
+          if
+            condition: binary != : bool
+              name held : ?@Box
+              null : ?@Box
+            then: block
+              expression
+                call : void
+                  callee: name release : fn(?@Box)
+                  call : ?@Box
+                    callee: name take : void
+                    unary & : ^?@Box
+                      name held : ?@Box
+          assign =
+            name held : ?@Box
+            new : ?@Box
+              struct literal Box : Box
+                value value
+                  integer 0 : i32
+                value next
+                  null : ?@Box
+      expression
+        call : void
+          callee: name release : fn(?@Box)
+          name held : ?@Box
+      for i as rows
+        from: integer 0 : i32
+        to: name count : i32
+        body: block
+          for j
+            from: integer 0 : i32
+            to: name count : i32
+            body: block
+              if
+                condition: binary == : bool
+                  name j : i32
+                  integer 2 : i32
+                then: block
+                  break rows
+  fn buffers
+    fails: type name Error
+    body: block
+      var bytes
+        value: new : [@]u8
+          length: integer 16 : usize
+          item: type name u8
+      assign =
+        name bytes : [@]u8
+        try : [@]u8
+          call : [@]u8
+            callee: name resize : void
+            name bytes : [@]u8
+            integer 32 : usize
+      let view
+        type: slice [*]
+          type name u8
+        value: slice : [*]u8
+          name bytes : [@]u8
+          from: integer 0 : usize
+          to: integer 4 : usize
+      let total
+        value: field access .length : usize
+          name view : [*]u8
+      let copied
+        value: call : [@]u8
+          callee: name copy : void
+          name view : [*]u8
+      defer
+        expression
+          call : void
+            callee: name free : void
+            name copied : [@]u8
+      expression
+        call : void
+          callee: name free : void
+          name bytes : [@]u8

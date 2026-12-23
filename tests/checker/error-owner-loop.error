@@ -1,0 +1,1 @@
+tests/checker/error-owner-loop.cx:2:44: error: b is used up in this loop (line 2), and the loop can come round again: an owner from outside is used up only on a way out

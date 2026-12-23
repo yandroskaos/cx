@@ -1,0 +1,1 @@
+tests/checker/error-owner-through-view.cx:2:34: error: an owner can't be moved out through a view: take(&...) or replace(&..., ...)

@@ -1,0 +1,1 @@
+tests/checker/error-owner-leak.cx:2:10: error: b still owns memory when its block ends: free it, move it, or defer free(b)

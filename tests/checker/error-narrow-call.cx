@@ -1,0 +1,3 @@
+type Box = struct { value: i32; next: ?@Box; };
+fn g() { }
+fn f(b: *Box) -> i32 { if b.next != null { g(); return b.next.value; } return 0; }

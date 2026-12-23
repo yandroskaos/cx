@@ -1,0 +1,1 @@
+tests/checker/error-unhandled.cx:3:11: error: this can fail (E): try it, or catch it

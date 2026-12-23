@@ -1,0 +1,4 @@
+type Box = struct { value: i32; };
+type E = error { bad };
+fn g() fails E { }
+fn f() fails E { b := new Box { value = 1 }; try g(); free(b); }

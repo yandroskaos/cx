@@ -1,0 +1,20 @@
+type ReadError = error { end_of_file, too_long };
+type LoadError = error { ..ReadError, bad_magic, };
+fn load(path: [*]u8) -> @Image fails LoadError
+{
+    image := new Image { width = 0, .. };
+    errdefer free(image);
+    bytes := new [size * 2]u8;
+    defer { free(bytes); }
+    header := try read_header(file);
+    spare := try new Node { value = 1, next = null };
+    size := parse(text) catch 0;
+    data := read_body(file) catch failure
+    {
+        if failure == end_of_file { return bad_magic; }
+        return failure;
+    };
+    value := try first() + try second();
+    point := make() catch (Point { x = 0, y = 0 });
+    return image;
+}

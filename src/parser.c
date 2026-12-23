@@ -6,6 +6,7 @@
 #include "report.h"
 
 #include <stdio.h>
+#include <string.h>
 
 struct Parser
 {
@@ -184,6 +185,34 @@ static Node* parse_struct_type(Parser* const parser)
     return node;
 }
 
+// error { a, b, ..Other }: names, and the sets it includes
+static Node* parse_error_type(Parser* const parser)
+{
+    Node* const node = new_node(parser, NODE_ERROR_TYPE, advance(parser)->position);
+    advance(parser);
+    while (!check(parser, TOKEN_RIGHT_BRACE))
+    {
+        if (accept(parser, TOKEN_RANGE))
+        {
+            Node* const include = new_node(parser, NODE_TYPE_NAME, current(parser)->position);
+            include->as.type_name.name = expect_name(parser, "after .. in an error set");
+            nodes_push(parser->arena, &node->as.error_type.includes, include);
+        }
+        else
+        {
+            Node* const name = new_node(parser, NODE_NAME, current(parser)->position);
+            name->as.leaf.token = expect_name(parser, "in an error set");
+            nodes_push(parser->arena, &node->as.error_type.names, name);
+        }
+        if (!accept(parser, TOKEN_COMMA))
+        {
+            break;
+        }
+    }
+    expect(parser, TOKEN_RIGHT_BRACE, "after the error set");
+    return node;
+}
+
 static bool is_mark(TokenKind const kind)
 {
     return kind == TOKEN_STAR || kind == TOKEN_CARET || kind == TOKEN_AT;
@@ -238,6 +267,10 @@ static Node* parse_type(Parser* const parser)
             return parse_function_type(parser);
         case TOKEN_IDENTIFIER:
         {
+            if (token->length == 5 && memcmp(token->text, "error", 5) == 0 && peek_kind(parser, 1) == TOKEN_LEFT_BRACE)
+            {
+                return parse_error_type(parser);
+            }
             Node* const node = new_node(parser, NODE_TYPE_NAME, token->position);
             node->as.type_name.name = advance(parser);
             return node;
@@ -488,9 +521,42 @@ static Node* parse_postfix(Parser* const parser)
     }
 }
 
+static Node* parse_unary(Parser* const parser);
+
+// new T { ... } (a struct literal), new [n]T (zeros)
+static Node* parse_new(Parser* const parser)
+{
+    Node* const node = new_node(parser, NODE_NEW, advance(parser)->position);
+    if (accept(parser, TOKEN_LEFT_BRACKET))
+    {
+        Context const saved = enter_brackets(parser);
+        node->as.new_value.length = parse_expression(parser);
+        leave_brackets(parser, saved);
+        expect(parser, TOKEN_RIGHT_BRACKET, "after the length in new [n]T");
+        node->as.new_value.item = parse_type(parser);
+        return node;
+    }
+    if (!check(parser, TOKEN_IDENTIFIER) || peek_kind(parser, 1) != TOKEN_LEFT_BRACE || parser->in_head)
+    {
+        fail_expected(parser, "a struct literal (new T { ... }) or [n]T", "after new");
+    }
+    node->as.new_value.value = parse_struct_literal(parser);
+    return node;
+}
+
 static Node* parse_unary(Parser* const parser)
 {
     TokenKind const kind = current_kind(parser);
+    if (kind == TOKEN_NEW)
+    {
+        return parse_new(parser);
+    }
+    if (kind == TOKEN_TRY)
+    {
+        Node* const node = new_node(parser, NODE_TRY, advance(parser)->position);
+        node->as.try_value.value = parse_unary(parser);
+        return node;
+    }
     if (kind == TOKEN_MINUS || kind == TOKEN_BANG || kind == TOKEN_TILDE || kind == TOKEN_STAR || kind == TOKEN_AMPERSAND)
     {
         Token const* const token = advance(parser);
@@ -546,9 +612,29 @@ static Node* parse_binary(Parser* const parser, int const minimum)
     }
 }
 
+// value catch fallback, or value catch name { ... }: looser than every operator (a struct literal as the
+// fallback takes parentheses: name { would start the block)
 static Node* parse_expression(Parser* const parser)
 {
-    return parse_binary(parser, 1);
+    Node* const value = parse_binary(parser, 1);
+    if (!check(parser, TOKEN_CATCH))
+    {
+        return value;
+    }
+    Node* const node = new_node(parser, NODE_CATCH, advance(parser)->position);
+    node->as.catch_value.value = value;
+    if (check(parser, TOKEN_IDENTIFIER) && peek_kind(parser, 1) == TOKEN_LEFT_BRACE)
+    {
+        node->as.catch_value.name = advance(parser);
+        node->as.catch_value.fallback = parse_block(parser, "after catch's name");
+        return node;
+    }
+    node->as.catch_value.fallback = parse_binary(parser, 1);
+    if (check(parser, TOKEN_CATCH))
+    {
+        report_error(current(parser)->position, "one catch per value: put the first in parentheses");
+    }
+    return node;
 }
 
 // An expression in the head of an if, while or for (loop: also as for the label)
@@ -952,8 +1038,10 @@ static Node* parse_statement(Parser* const parser)
             return node;
         }
         case TOKEN_DEFER:
+        case TOKEN_ERRDEFER:
         {
             Node* const node = new_node(parser, NODE_DEFER, advance(parser)->position);
+            node->as.defer_statement.on_error = token->kind == TOKEN_ERRDEFER;
             if (check(parser, TOKEN_LEFT_BRACE))
             {
                 node->as.defer_statement.body = parse_block(parser, "");

@@ -1,0 +1,1 @@
+tests/checker/error-owner-moved.cx:3:49: error: b was moved or freed (line 3)

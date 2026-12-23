@@ -806,6 +806,62 @@ every check of what it covers in place.
 9. **Loops evaluate a range's ends, or the slice, once**; an array is walked in place, not copied.
 10. **No `#line` directives**: the C stays easy to read (debuggers show the C).
 
+### The second milestone (2026-12-23)
+
+`wordfreq`: the words of stdin counted in a binary tree owned all the way down (`left: ?@Node`), printed in
+order, the tree freed; a word too long for the buffer is an error that reaches `main ... fails`. Transpiled to
+readable C, built with `-Werror`, run, and shown to free everything.
+
+| Area | In milestone 2 |
+|---|---|
+| `?` pointers | `?*T`, `?^T`, `?@T`, `?fn`, `null`; narrowing as decided (`!= null`, `== null` with an early exit, `&&`, the `else` side) |
+| Owners | `@T`, `[@]T`; moves (assignment, arguments, `return`, struct literals); linear on every path; shells; owning fields |
+| Built-ins | `new T {...}`, `new [n]T`, `free`, `resize`, `take`, `replace`, `copy` |
+| Cleanup | `defer`, `errdefer` |
+| Errors | `error { ... }` with `..`, `fails E`, `try`, `catch value`, `catch e { ... }`, `out_of_memory` with `try new`, `main ... fails` |
+| Checks | a missing free, a use after a move, a double free and an ignored error are compile errors |
+
+1. **An owner is lent where a view is expected**: `@T` to `*T` or `^T`, `[@]T` to `[*]T` or `[^]T`, `?@T` to
+   `?*T`; it isn't moved and stays usable. A view from an owner can't leave the function (rule 10 of slices), and
+   one kept in a local can't be used after its owner is used up.
+2. **An owner writes like a `^`**: you own it, you change it. `let` or `var` only says whether the name can be
+   bound to a new owner (after a move, or to fill a shell).
+3. **Loops and linearity**: an owner from outside a loop can be used up inside only on a path that leaves the
+   loop; at the end of the body and at each `continue`, every owner is as it was when the loop started.
+4. **`catch e { ... }` leaves** (`return`, `break`, `continue`) until blocks can give a value (milestone 3); errors
+   compare with `==` (`if e == too_long`).
+5. **`copy(x)` takes a view or an owner** and gives a new owner of the same items (`copy(word)` keeps a word).
+6. **Errors in C**: one `enum` for the program (`cx_error_too_long`, 0 for success); each error set a `typedef` of
+   it (`static ReadError read_word(SliceMut_u8 const buffer, size_t* const cx_result)`); a function that fails and
+   returns nothing returns only the error.
+7. **`try` in C**: the call, then `if (error != 0) { defers; errdefers; return error; }`; inside an expression the
+   call goes first into a temporary, keeping left to right.
+8. **Narrowing and linearity are one pass of the checker that follows paths**, with a state per local: narrowed
+   or not; an owner live, moved, a shell, or used up by a `defer`.
+9. **The tests prove everything is freed**: built with `-DCX_COUNT_ALLOCATIONS`, `cx.h` counts live allocations
+   and reports what's left at exit; normal builds don't pay for it.
+
+### Checker details for the second milestone (2026-12-23)
+
+Taken while writing the path-following pass, then agreed:
+
+1. **`free(x)` of a struct with owning fields needs each of them known empty**: moved out, `null` in its literal
+   (or left out after `..`), `take`n, set `= null`, or checked `== null`. Lending `x` as `^` forgets what was
+   known. Freeing such a struct that isn't in a variable (`free(take(&n.next))`) is an error.
+2. **No owning globals for now**: an owner lives in a function and is lent from there.
+3. **A call that gives an owner can't be dropped as a statement**: it would be lost.
+4. **`try f();` and `f() catch e { ... };` stand as statements.**
+5. **A defer body**: no `return`, `break`, `continue`, `try` or nested defer; what's known about `?` places doesn't
+   carry into it; it uses up whole variables, not fields.
+6. **A function that can fail isn't a value yet** (that's `fails` in function types, milestone 3), and an error set
+   is a type only after `fails` and for the name `catch` binds.
+7. **An outer `?@` owner that a loop's body assigns or takes `&` of counts as owning from the loop's start.**
+8. **A view of an owner is kept in a local only**: stored in a field or returned, it's an error.
+9. **`take(&local)` leaves the local empty; `replace(&local, v)` leaves it owning `v`.**
+
+Known gaps: an owner written into a field through a `^` view kept in a local, after the checker knew the field
+empty; a view a call gives back (`fn first(n: *Node) -> *Node`) isn't tied to its owner.
+
 ## Open
 
 - Implementation: a fallback for overflow checks where there are no gcc/clang builtins (C23's `ckd_add`, or emitted

@@ -1,0 +1,1 @@
+tests/checker/error-builtin-function.cx:1:4: error: free is built in

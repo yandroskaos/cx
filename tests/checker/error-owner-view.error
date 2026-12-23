@@ -1,0 +1,1 @@
+tests/checker/error-owner-view.cx:2:74: error: v views b, which was moved or freed (line 2)

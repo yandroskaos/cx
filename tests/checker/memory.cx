@@ -1,0 +1,99 @@
+type ReadError = error { too_long, };
+type Error = error { ..ReadError, out_of_memory };
+
+type Node = struct
+{
+    word: [@]u8;
+    count: usize;
+    left: ?@Node;
+    right: ?@Node;
+};
+
+fn compare(a: [*]u8, b: [*]u8) -> i32
+{
+    return 0;
+}
+
+fn insert(slot: ^?@Node, word: [*]u8) fails Error
+{
+    if *slot == null
+    {
+        *slot = try new Node { word = try copy(word), count = 1, left = null, right = null };
+        return;
+    }
+    node: ^Node = *slot;
+    order := compare(word, node.word);
+    if order < 0
+    {
+        try insert(&node.left, word);
+    }
+    else if order > 0
+    {
+        try insert(&node.right, word);
+    }
+    else
+    {
+        node.count += 1;
+    }
+}
+
+fn walk(node: ?*Node)
+{
+    if node == null
+    {
+        return;
+    }
+    walk(node.left);
+    walk(node.right);
+}
+
+fn release(node: ?@Node)
+{
+    if node != null
+    {
+        release(take(&node.left));
+        release(take(&node.right));
+        free(node.word);
+        free(node);
+    }
+}
+
+fn read_word(buffer: [^]u8) -> usize fails ReadError
+{
+    if buffer.length < 4
+    {
+        return too_long;
+    }
+    return 0;
+}
+
+fn main() fails Error
+{
+    var buffer: [64]u8 = [..];
+    var root: ?@Node = null;
+    defer release(root);
+    loop
+    {
+        length := try read_word(buffer[..]);
+        if length == 0
+        {
+            break;
+        }
+        try insert(&root, buffer[0..length]);
+    }
+    walk(root);
+    scratch := new [16]u8;
+    errdefer free(scratch);
+    n := read_word(scratch[..]) catch 0;
+    size := read_word(scratch[..]) catch failure
+    {
+        if failure == too_long
+        {
+            free(scratch);
+            return failure;
+        }
+        free(scratch);
+        return;
+    };
+    free(scratch);
+}

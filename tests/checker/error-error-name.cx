@@ -1,0 +1,2 @@
+type E = error { bad };
+fn f() fails E { return worse; }

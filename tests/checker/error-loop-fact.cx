@@ -1,0 +1,2 @@
+type Box = struct { value: i32; };
+fn f(start: ?*Box) -> i32 { var p: ?*Box = start; if p == null { return 0; } var total: i32 = 0; while total < 10 { total += p.value; p = null; } return total; }

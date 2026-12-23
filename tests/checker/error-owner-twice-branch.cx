@@ -1,0 +1,2 @@
+type Box = struct { value: i32; };
+fn f(b: ?@Box) { if b != null { free(b); } free(b); }
