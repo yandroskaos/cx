@@ -1,0 +1,2 @@
+# Test files are kept byte for byte: some test line ends (CRLF) and bytes (invalid UTF-8)
+tests/** -text
