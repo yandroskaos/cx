@@ -889,6 +889,43 @@ And three checker rules the emitter showed were missing:
 12. **What's reached through a `*` is read only**: an owner there is seen as a `*` view (`@T` as `*T`, `[@]T` as
     `[*]T`, `?@T` as `?*T`).
 
+### The third milestone (2026-12-23)
+
+A calculator, `calc`: each line of stdin is an arithmetic expression (`1 + 2 * (3 - -4)`), printed with its value
+or its error's name. It changes the plan of the first milestone: **modules become milestone 4** (several files,
+a `.c` and a `.h` each, their own tests), and **porting fun-lang's lexer becomes milestone 5**, so it can be more
+than one file, as it is in fun-lang.
+
+| Area | In milestone 3 |
+|---|---|
+| Sum types | `enum` plain and with data, owners in cases; `match` (statement and expression), `is`, narrowing the name |
+| Expressions | `if` and `match` as expressions, blocks that give a value |
+| Errors | `match` on errors, `catch e { ... }` giving a value, `fails` in function and closure types |
+| Functions | lambdas and `closure(...) -> T`, `-> never` |
+| Unsafe | `unsafe { }` and `unsafe fn`, the closed list (`from_c_string` for `fgets`'s buffer) |
+
+1. **A block gives a value with its last expression, written without `;`**: `if c { a } else { b }`. A block can
+   leave instead (`return`, `break`, `continue`, a call that returns `never`). So a `catch e { ... }` block may
+   give a value now. (Rust.)
+2. **`match` works on errors**: the cases are the set's names, every one handled or an `else`.
+3. **`fails` is part of function and closure types**: `fn(i32) -> i32 fails E`, `closure([*]u8) fails E`.
+4. **An arm that never ends** (it leaves, or calls a `-> never` function) **has the type `never`**, which fits any type
+   expected.
+5. **Later**: nested patterns, errors with data, C `union`s; the two known gaps of the second milestone.
+
+### Parser details for the third milestone (2026-12-23)
+
+1. **`unsafe { ... }` is also an expression**, giving its block's value: `text := unsafe { from_c_string(p) };`.
+2. **A bare `{ ... }` isn't an expression**: only the blocks of `if`, `match`, `catch` and `unsafe` give values.
+3. **`is` binds like `==`**, with a case's name on the right.
+4. **`fails` after a function type that is a result binds to that type**: in `fn f() -> fn(i32) -> i32 fails E` the
+   returned type fails; to make the outer function fail, name the inner type with `type`.
+5. **A block's last expression without `;` is its value**, also where no value is wanted: there only a call that
+   gives nothing is accepted (`if c { g() }`).
+6. **A function's body needs `return`**: its last expression isn't returned implicitly.
+7. **A range in a match pattern includes its end** (`'0'..'9'` takes `'9'`), while a `for` range stops before it.
+   Why: a pattern names the values it takes, a loop counts up to a length.
+
 ## Open
 
 - Implementation: a fallback for overflow checks where there are no gcc/clang builtins (C23's `ckd_add`, or emitted

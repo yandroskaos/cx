@@ -148,6 +148,8 @@ static void print_node(Node const* const node, size_t const depth, char const* c
         printf("%s: ", label);
     }
     size_t const inner = depth + 1;
+    char checked[256] = {0}; // a value's type once checked: if, match, blocks and lambdas can be values
+    describe_checked(node, checked, sizeof checked);
     switch (node->kind)
     {
         case NODE_FILE:
@@ -184,6 +186,7 @@ static void print_node(Node const* const node, size_t const depth, char const* c
             print_name(node->as.function.name);
             fputs(node->as.function.is_public ? " pub" : "", stdout);
             fputs(node->as.function.is_export ? " export" : "", stdout);
+            fputs(node->as.function.is_unsafe ? " unsafe" : "", stdout);
             puts(node->as.function.is_variadic ? " ..." : "");
             print_children(&node->as.function.parameters, inner, strings);
             print_child(node->as.function.result, inner, "result", strings);
@@ -252,16 +255,56 @@ static void print_node(Node const* const node, size_t const depth, char const* c
             print_children(&node->as.error_type.includes, inner, strings);
             return;
         case NODE_FUNCTION_TYPE:
-            puts("fn type");
+            puts(node->as.function_type.is_closure ? "closure type" : "fn type");
             print_children(&node->as.function_type.parameters, inner, strings);
             print_child(node->as.function_type.result, inner, "result", strings);
+            print_child(node->as.function_type.fails, inner, "fails", strings);
+            return;
+        case NODE_ENUM_TYPE:
+            puts("enum");
+            print_children(&node->as.enum_type.cases, inner, strings);
+            return;
+        case NODE_ENUM_CASE:
+            fputs("case ", stdout);
+            print_name(node->as.enum_case.name);
+            putchar('\n');
+            print_child(node->as.enum_case.type, inner, "type", strings);
+            print_child(node->as.enum_case.value, inner, "value", strings);
             return;
         case NODE_BLOCK:
-            puts("block");
+            printf("block%s\n", checked);
             print_children(&node->as.block.statements, inner, strings);
+            print_child(node->as.block.value, inner, "value", strings);
+            return;
+        case NODE_UNSAFE:
+            printf("unsafe%s\n", checked);
+            print_child(node->as.unsafe_block.body, inner, NULL, strings);
+            return;
+        case NODE_MATCH:
+            fputs("match", stdout);
+            if (node->as.match.name != NULL)
+            {
+                putchar(' ');
+                print_name(node->as.match.name);
+            }
+            printf("%s\n", checked);
+            print_child(node->as.match.value, inner, "value", strings);
+            print_children(&node->as.match.arms, inner, strings);
+            return;
+        case NODE_MATCH_ARM:
+            puts(node->as.arm.is_else ? "else" : "arm");
+            print_children(&node->as.arm.patterns, inner, strings);
+            print_child(node->as.arm.body, inner, NULL, strings);
+            return;
+        case NODE_LAMBDA:
+            printf("lambda%s\n", checked);
+            print_children(&node->as.function.parameters, inner, strings);
+            print_child(node->as.function.result, inner, "result", strings);
+            print_child(node->as.function.fails, inner, "fails", strings);
+            print_child(node->as.function.body, inner, "body", strings);
             return;
         case NODE_IF:
-            puts("if");
+            printf("if%s\n", checked);
             print_child(node->as.if_statement.condition, inner, "condition", strings);
             print_child(node->as.if_statement.then, inner, "then", strings);
             print_child(node->as.if_statement.otherwise, inner, "else", strings);
@@ -431,6 +474,17 @@ static void print_node(Node const* const node, size_t const depth, char const* c
         case NODE_TRY:
             printf("try%s\n", parentheses);
             print_child(node->as.try_value.value, inner, NULL, strings);
+            return;
+        case NODE_IS:
+            fputs("is ", stdout);
+            print_name(node->as.is_case.name);
+            puts(parentheses);
+            print_child(node->as.is_case.value, inner, NULL, strings);
+            return;
+        case NODE_PATTERN_RANGE:
+            printf("range%s\n", parentheses);
+            print_child(node->as.pattern_range.start, inner, NULL, strings);
+            print_child(node->as.pattern_range.end, inner, NULL, strings);
             return;
         case NODE_CATCH:
             fputs("catch", stdout);

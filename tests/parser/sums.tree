@@ -1,0 +1,182 @@
+file
+  type Color
+    enum
+      case red
+      case green
+        value: integer 2
+      case blue
+  type Expr
+    enum
+      case number
+        type: type name i64
+      case negate
+        type: pointer @
+          type name Expr
+      case binary
+        type: struct
+          field operation
+            type name u8
+          field left
+            pointer @
+              type name Expr
+          field right
+            pointer @
+              type name Expr
+      case nothing
+  type Each
+    closure type
+      parameter
+        slice [*]
+          type name u8
+      fails: type name Error
+  type Compare
+    fn type
+      parameter
+        pointer *
+          type name Node
+      parameter
+        pointer *
+          type name Node
+      result: type name i32
+      fails: type name Error
+  fn raw unsafe
+    parameter p
+      pointer *
+        type name u8
+    parameter n
+      type name usize
+    result: slice [*]
+      type name u8
+    body: block
+      return
+        call
+          callee: name slice
+          name p
+          name n
+  fn f
+    parameter value
+      type name Expr
+    parameter c
+      type name u8
+    result: type name i64
+    body: block
+      let sign
+        value: if
+          condition: binary ==
+            name c
+            character 45
+          then: block
+            value: unary -
+              integer 1
+          else: block
+            value: integer 1
+      let name
+        value: match
+          value: name color
+          arm
+            name red
+            block
+              value: string "red"
+          arm
+            name green
+            name blue
+            block
+              value: string "other"
+      match
+        value: name value
+        arm
+          name number
+          block
+            assign +=
+              name total
+              field access .number
+                name value
+        arm
+          name negate
+          name binary
+          block
+            assign +=
+              name count
+              integer 1
+        else
+          block
+      match token
+        value: call
+          callee: name next
+        arm
+          name end
+          block
+            return
+              integer 0
+        else
+          block
+      match
+        value: name c
+        arm
+          range
+            character 48
+            character 57
+          block
+            expression
+              call
+                callee: name digit
+                name c
+        arm
+          character 97
+          character 98
+          block
+        else
+          block
+      if
+        condition: binary &&
+          is number
+            name value
+          binary >
+            name sign
+            integer 0
+        then: block
+          expression
+            call
+              callee: name show
+              field access .number
+                name value
+      expression
+        call
+          callee: name each
+          lambda
+            parameter line
+              slice [*]
+                type name u8
+            fails: type name Error
+            body: block
+              assign +=
+                name count
+                integer 1
+      let text
+        value: unsafe
+          block
+            value: call
+              callee: name from_c_string
+              unary &
+                index
+                  name buffer
+                  at: integer 0
+      unsafe
+        block
+          expression
+            call
+              callee: name leak
+              name x
+      let total
+        value: if
+          condition: true
+          then: block
+            let a
+              value: integer 1
+            value: binary +
+              name a
+              integer 2
+          else: block
+            value: integer 0
+      return
+        name total

@@ -1,0 +1,1 @@
+tests/parser/error-is-name.cx:1:20: error: expected a name after is (a case of the enum), found a number

@@ -1,0 +1,1 @@
+tests/parser/error-enum-case.cx:1:21: error: expected ';' after the case, found 'green'

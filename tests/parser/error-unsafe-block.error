@@ -1,0 +1,1 @@
+tests/parser/error-unsafe-block.cx:1:17: error: expected '{' after unsafe, found 'x'

@@ -15,6 +15,7 @@ struct Parser
     Arena* arena;
     bool in_head;      // the head of an if, while or for: no struct literal
     bool in_loop_head; // the head of a loop: as is the label, not a cast
+    Node* value;       // a block's last expression, written without ;: its value
 };
 typedef struct Parser Parser;
 
@@ -138,13 +139,20 @@ static Node* parse_type(Parser* const parser);
 static Node* parse_expression(Parser* const parser);
 static Node* parse_block(Parser* const parser, char const* const where);
 static Node* parse_statement(Parser* const parser);
+static Node* parse_if(Parser* const parser);
+static Node* parse_match(Parser* const parser);
+static Node* parse_lambda(Parser* const parser);
+static Node* parse_unsafe(Parser* const parser);
 
 // Types
 
+// fn(...) -> T fails E, closure(...) -> T fails E
 static Node* parse_function_type(Parser* const parser)
 {
+    bool const is_closure = check(parser, TOKEN_CLOSURE);
     Node* const node = new_node(parser, NODE_FUNCTION_TYPE, advance(parser)->position);
-    expect(parser, TOKEN_LEFT_PARENTHESIS, "after fn in a function type");
+    node->as.function_type.is_closure = is_closure;
+    expect(parser, TOKEN_LEFT_PARENTHESIS, is_closure ? "after closure" : "after fn in a function type");
     while (!check(parser, TOKEN_RIGHT_PARENTHESIS))
     {
         Node* const parameter = new_node(parser, NODE_PARAMETER, current(parser)->position);
@@ -165,6 +173,36 @@ static Node* parse_function_type(Parser* const parser)
     {
         node->as.function_type.result = parse_type(parser);
     }
+    if (accept(parser, TOKEN_FAILS))
+    {
+        node->as.function_type.fails = parse_type(parser);
+    }
+    return node;
+}
+
+// enum { red; green; } or enum { number: f64; nothing; }, a plain one's cases maybe numbered (red = 1;)
+static Node* parse_enum_type(Parser* const parser)
+{
+    Node* const node = new_node(parser, NODE_ENUM_TYPE, advance(parser)->position);
+    expect(parser, TOKEN_LEFT_BRACE, "after enum");
+    while (!check(parser, TOKEN_RIGHT_BRACE))
+    {
+        Node* const item = new_node(parser, NODE_ENUM_CASE, current(parser)->position);
+        item->as.enum_case.name = expect_name(parser, "for a case of the enum");
+        if (accept(parser, TOKEN_COLON))
+        {
+            item->as.enum_case.type = parse_type(parser);
+        }
+        else if (accept(parser, TOKEN_ASSIGN))
+        {
+            Context const saved = enter_brackets(parser);
+            item->as.enum_case.value = parse_expression(parser);
+            leave_brackets(parser, saved);
+        }
+        expect(parser, TOKEN_SEMICOLON, "after the case");
+        nodes_push(parser->arena, &node->as.enum_type.cases, item);
+    }
+    advance(parser);
     return node;
 }
 
@@ -264,7 +302,10 @@ static Node* parse_type(Parser* const parser)
         case TOKEN_STRUCT:
             return parse_struct_type(parser);
         case TOKEN_FN:
+        case TOKEN_CLOSURE:
             return parse_function_type(parser);
+        case TOKEN_ENUM:
+            return parse_enum_type(parser);
         case TOKEN_IDENTIFIER:
         {
             if (token->length == 5 && memcmp(token->text, "error", 5) == 0 && peek_kind(parser, 1) == TOKEN_LEFT_BRACE)
@@ -293,7 +334,8 @@ static int precedence(TokenKind const kind)
         case TOKEN_CARET: return 4;
         case TOKEN_AMPERSAND: return 5;
         case TOKEN_EQUAL:
-        case TOKEN_NOT_EQUAL: return 6;
+        case TOKEN_NOT_EQUAL:
+        case TOKEN_IS: return 6;
         case TOKEN_LESS:
         case TOKEN_LESS_EQUAL:
         case TOKEN_GREATER:
@@ -447,6 +489,10 @@ static Node* parse_primary(Parser* const parser)
         }
         case TOKEN_LEFT_BRACKET:
             return parse_array_literal(parser);
+        case TOKEN_IF: return parse_if(parser);
+        case TOKEN_MATCH: return parse_match(parser);
+        case TOKEN_FN: return parse_lambda(parser);
+        case TOKEN_UNSAFE: return parse_unsafe(parser);
         default:
             fail_expected(parser, "an expression", "");
     }
@@ -600,6 +646,16 @@ static Node* parse_binary(Parser* const parser, int const minimum)
             return left;
         }
         Token const* const token = advance(parser);
+        if (token->kind == TOKEN_IS)
+        {
+            // value is case: a case's name on the right
+            Node* const node = new_node(parser, NODE_IS, token->position);
+            node->as.is_case.value = left;
+            node->as.is_case.name = expect_name(parser, "after is (a case of the enum)");
+            check_mixing(token, left);
+            left = node;
+            continue;
+        }
         check_no_increment(parser, token);
         Node* const right = parse_binary(parser, level + 1);
         check_mixing(token, left);
@@ -736,9 +792,11 @@ static Node* parse_parameter(Parser* const parser)
 
 static Node* parse_function(Parser* const parser, bool const is_public, bool const is_export, bool const in_extern)
 {
-    Node* const node = new_node(parser, NODE_FUNCTION, advance(parser)->position);
+    bool const is_unsafe = accept(parser, TOKEN_UNSAFE);
+    Node* const node = new_node(parser, NODE_FUNCTION, expect(parser, TOKEN_FN, "after unsafe")->position);
     node->as.function.is_public = is_public;
     node->as.function.is_export = is_export;
+    node->as.function.is_unsafe = is_unsafe;
     node->as.function.name = expect_name(parser, "after fn");
     expect(parser, TOKEN_LEFT_PARENTHESIS, "after the function's name");
     while (!check(parser, TOKEN_RIGHT_PARENTHESIS))
@@ -809,7 +867,8 @@ static Node* parse_extern(Parser* const parser)
         switch (current_kind(parser))
         {
             case TOKEN_TYPE: declaration = parse_type_declaration(parser, false, true); break;
-            case TOKEN_FN: declaration = parse_function(parser, false, false, true); break;
+            case TOKEN_FN:
+            case TOKEN_UNSAFE: declaration = parse_function(parser, false, false, true); break;
             case TOKEN_LET:
             case TOKEN_VAR: declaration = parse_variable(parser, false, true); break;
             default: fail_expected(parser, "a declaration (type, fn, let or var)", "in the extern block");
@@ -845,7 +904,7 @@ static Node* parse_declaration(Parser* const parser)
 {
     bool const is_public = accept(parser, TOKEN_PUB);
     bool const is_export = accept(parser, TOKEN_EXPORT);
-    if (is_export && !check(parser, TOKEN_FN))
+    if (is_export && !check(parser, TOKEN_FN) && !check(parser, TOKEN_UNSAFE))
     {
         fail_expected(parser, "fn", "after export (only functions are exported to C)");
     }
@@ -858,7 +917,8 @@ static Node* parse_declaration(Parser* const parser)
             }
             return parse_use(parser);
         case TOKEN_TYPE: return parse_type_declaration(parser, is_public, false);
-        case TOKEN_FN: return parse_function(parser, is_public, is_export, false);
+        case TOKEN_FN:
+        case TOKEN_UNSAFE: return parse_function(parser, is_public, is_export, false);
         case TOKEN_EXTERN:
             if (is_public)
             {
@@ -888,7 +948,101 @@ static Node* parse_block(Parser* const parser, char const* const where)
         {
             report_error(node->position, "this block has no closing }");
         }
-        nodes_push(parser->arena, &node->as.block.statements, parse_statement(parser));
+        Node* const statement = parse_statement(parser);
+        if (statement == NULL)
+        {
+            node->as.block.value = parser->value; // the last expression, with no ;
+            parser->value = NULL;
+            continue;
+        }
+        nodes_push(parser->arena, &node->as.block.statements, statement);
+    }
+    advance(parser);
+    leave_brackets(parser, saved);
+    return node;
+}
+
+// fn(parameters) -> T fails E { ... }: a function written in place
+static Node* parse_lambda(Parser* const parser)
+{
+    Node* const node = new_node(parser, NODE_LAMBDA, advance(parser)->position);
+    expect(parser, TOKEN_LEFT_PARENTHESIS, "after fn in a lambda");
+    Context const saved = enter_brackets(parser);
+    while (!check(parser, TOKEN_RIGHT_PARENTHESIS))
+    {
+        nodes_push(parser->arena, &node->as.function.parameters, parse_parameter(parser));
+        if (!accept(parser, TOKEN_COMMA))
+        {
+            break;
+        }
+    }
+    expect(parser, TOKEN_RIGHT_PARENTHESIS, "after the parameters");
+    if (accept(parser, TOKEN_ARROW))
+    {
+        node->as.function.result = parse_type(parser);
+    }
+    if (accept(parser, TOKEN_FAILS))
+    {
+        node->as.function.fails = parse_type(parser);
+    }
+    node->as.function.body = parse_block(parser, "for the lambda's body");
+    leave_brackets(parser, saved);
+    return node;
+}
+
+static Node* parse_unsafe(Parser* const parser)
+{
+    Node* const node = new_node(parser, NODE_UNSAFE, advance(parser)->position);
+    node->as.unsafe_block.body = parse_block(parser, "after unsafe");
+    return node;
+}
+
+// One pattern of an arm: a case's name, a constant, or a range of constants (a..b)
+static Node* parse_pattern(Parser* const parser)
+{
+    Node* const start = parse_head_expression(parser, false);
+    if (!check(parser, TOKEN_RANGE))
+    {
+        return start;
+    }
+    Node* const node = new_node(parser, NODE_PATTERN_RANGE, advance(parser)->position);
+    node->as.pattern_range.start = start;
+    node->as.pattern_range.end = parse_head_expression(parser, false);
+    return node;
+}
+
+// match value { pattern, pattern { ... } else { ... } }, or match name := value { ... }
+static Node* parse_match(Parser* const parser)
+{
+    Node* const node = new_node(parser, NODE_MATCH, advance(parser)->position);
+    if (check(parser, TOKEN_IDENTIFIER) && peek_kind(parser, 1) == TOKEN_DECLARE)
+    {
+        node->as.match.name = advance(parser);
+        advance(parser);
+    }
+    node->as.match.value = parse_head_expression(parser, false);
+    expect(parser, TOKEN_LEFT_BRACE, "after match's value");
+    Context const saved = enter_brackets(parser);
+    while (!check(parser, TOKEN_RIGHT_BRACE))
+    {
+        Node* const arm = new_node(parser, NODE_MATCH_ARM, current(parser)->position);
+        if (accept(parser, TOKEN_ELSE))
+        {
+            arm->as.arm.is_else = true;
+        }
+        else
+        {
+            while (true)
+            {
+                nodes_push(parser->arena, &arm->as.arm.patterns, parse_pattern(parser));
+                if (!accept(parser, TOKEN_COMMA))
+                {
+                    break;
+                }
+            }
+        }
+        arm->as.arm.body = parse_block(parser, "for the arm (pattern { ... })");
+        nodes_push(parser->arena, &node->as.match.arms, arm);
     }
     advance(parser);
     leave_brackets(parser, saved);
@@ -1007,6 +1161,8 @@ static Node* parse_statement(Parser* const parser)
             }
             break;
         case TOKEN_IF: return parse_if(parser);
+        case TOKEN_MATCH: return parse_match(parser);
+        case TOKEN_UNSAFE: return parse_unsafe(parser);
         case TOKEN_WHILE: return parse_while(parser);
         case TOKEN_FOR: return parse_for(parser);
         case TOKEN_LOOP:
@@ -1057,13 +1213,18 @@ static Node* parse_statement(Parser* const parser)
             break;
     }
     Node* const node = parse_simple_statement(parser);
+    if (node->kind == NODE_EXPRESSION_STATEMENT && check(parser, TOKEN_RIGHT_BRACE))
+    {
+        parser->value = node->as.expression_statement.expression; // the block's value: parse_block takes it
+        return NULL;
+    }
     expect(parser, TOKEN_SEMICOLON, "after the statement");
     return node;
 }
 
 Node* parse(Tokens const* const tokens, Arena* const arena)
 {
-    Parser parser = {.tokens = tokens, .position = 0, .arena = arena, .in_head = false, .in_loop_head = false};
+    Parser parser = {.tokens = tokens, .position = 0, .arena = arena, .in_head = false, .in_loop_head = false, .value = NULL};
     Node* const file = node_new(arena, NODE_FILE, tokens->items[0].position);
     while (!check(&parser, TOKEN_END))
     {

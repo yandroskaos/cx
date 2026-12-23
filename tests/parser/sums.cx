@@ -1,0 +1,32 @@
+type Color = enum { red; green = 2; blue; };
+type Expr = enum
+{
+    number: i64;
+    negate: @Expr;
+    binary: struct { operation: u8; left: @Expr; right: @Expr; };
+    nothing;
+};
+type Each = closure([*]u8) fails Error;
+type Compare = fn(*Node, *Node) -> i32 fails Error;
+
+unsafe fn raw(p: *u8, n: usize) -> [*]u8 { return slice(p, n); }
+
+fn f(value: Expr, c: u8) -> i64
+{
+    sign := if c == '-' { -1 } else { 1 };
+    name := match color { red { "red" } green, blue { "other" } };
+    match value
+    {
+        number { total += value.number; }
+        negate, binary { count += 1; }
+        else { }
+    }
+    match token := next() { end { return 0; } else { } }
+    match c { '0'..'9' { digit(c); } 'a', 'b' { } else { } }
+    if value is number && sign > 0 { show(value.number); }
+    each(fn(line: [*]u8) fails Error { count += 1; });
+    text := unsafe { from_c_string(&buffer[0]) };
+    unsafe { leak(x); }
+    total := if true { a := 1; a + 2 } else { 0 };
+    return total;
+}

@@ -45,4 +45,5 @@ in `tests/programs/`): milestone 1 is done, `wc.cx` runs. Milestone 2 is agreed 
 owners, `defer`, errors) and done: the path-following pass for narrowing and linearity is in `src/checker.c`
 (tests `tests/checker/memory.cx`, `paths.cx` and an `error-` test per rule), the emitter has errors, owners and
 defers (`cx.h` allocates, and counts with `-DCX_COUNT_ALLOCATIONS`, as every program test builds), and
-`tests/programs/wordfreq.cx` runs and frees everything, on success and on error. Next: milestone 3, to agree. The rest of `design/SKETCH.md` is still a proposal.
+`tests/programs/wordfreq.cx` runs and frees everything, on success and on error. Milestone 3 is agreed (`calc`: sum types and
+`match`, blocks giving values, lambdas, `-> never`, `unsafe`; modules are milestone 4); its parser is written (`tests/parser/sums.cx`); next: its checker. The rest of `design/SKETCH.md` is still a proposal.

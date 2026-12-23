@@ -52,6 +52,8 @@ enum NodeKind
     NODE_STRUCT_TYPE,
     NODE_FUNCTION_TYPE,
     NODE_ERROR_TYPE, // error { a, b, ..Other }
+    NODE_ENUM_TYPE,  // enum { a; b: T; c = 1; }
+    NODE_ENUM_CASE,
 
     // Statements
     NODE_BLOCK,
@@ -63,6 +65,9 @@ enum NodeKind
     NODE_CONTINUE,
     NODE_RETURN,
     NODE_DEFER,
+    NODE_UNSAFE,    // unsafe { ... }: a statement, or an expression giving its block's value
+    NODE_MATCH,     // a statement, or an expression
+    NODE_MATCH_ARM, // patterns (or else) and a block
     NODE_ASSIGNMENT,
     NODE_EXPRESSION_STATEMENT,
 
@@ -87,6 +92,9 @@ enum NodeKind
     NODE_NEW,   // new T { ... }, new [n]T
     NODE_TRY,   // try value
     NODE_CATCH, // value catch fallback, value catch name { ... }
+    NODE_IS,    // value is case
+    NODE_LAMBDA, // fn(...) -> T { ... } written in place
+    NODE_PATTERN_RANGE, // a..b in a match arm
 };
 typedef enum NodeKind NodeKind;
 
@@ -128,7 +136,8 @@ struct Node
             bool is_public;
             bool is_export;
             bool is_variadic; // ... after the parameters (extern only)
-        } function;
+            bool is_unsafe;   // unsafe fn: called only inside unsafe
+        } function;            // also a lambda's (no name)
         struct
         {
             Token const* name;
@@ -185,12 +194,51 @@ struct Node
         {
             Nodes parameters;
             Node* result;
+            Node* fails;
+            bool is_closure; // closure(...): with a context
         } function_type;
+        struct
+        {
+            Nodes cases;
+        } enum_type;
+        struct
+        {
+            Token const* name;
+            Node* type;  // null: no data
+            Node* value; // null: the next number (a plain enum's = 1)
+        } enum_case;
 
         struct
         {
             Nodes statements;
+            Node* value; // the last expression, without its ;: the block's value
         } block;
+        struct
+        {
+            Node* body;
+        } unsafe_block;
+        struct
+        {
+            Node* value;
+            Token const* name; // match name := value
+            Nodes arms;
+        } match;
+        struct
+        {
+            Nodes patterns; // empty for else
+            bool is_else;
+            Node* body;
+        } arm;
+        struct
+        {
+            Node* value;
+            Token const* name;
+        } is_case;
+        struct
+        {
+            Node* start;
+            Node* end;
+        } pattern_range;
         struct
         {
             Node* condition;
