@@ -627,6 +627,65 @@ first := values[limit];                       // fine: limit takes usize here
    or an `if` or `match` expression with statements in its arms, is lowered to temporaries in that order; other
    expressions stay C expressions (an `if` with single values in its arms is a `?:`).
 
+### Unsafe (2026-12-23)
+
+```
+unsafe
+{
+    bytes := slice(pointer, length);          // [*]u8 from C's pointer and length
+    node := data as *Node;                    // a *void from a callback, reinterpreted
+    total += unchecked(values[i]);            // no bounds check, here only
+}
+leak(table);                                  // an owner used up on purpose, never freed: safe
+```
+
+1. **`unsafe { ... }` blocks, and `unsafe fn` for functions callable only inside one.** What they allow is a closed
+   list: `slice(pointer, length)`; reinterpreting a pointer (`p as *u8`, `*void` to `*T`); integers to and from
+   pointers; `adopt(p)`, making a view an owner (memory C allocated); reading a member of a C `union`;
+   `unchecked(s[i])`, an index with no bounds check.
+2. **Every other check stays on inside `unsafe`**: overflow, null narrowing, linearity, views not escaping. **No
+   compiler flag turns checks off.** Why: unsafe widens what you can do, it doesn't switch the language off; a hot
+   loop marks the exact place with `unchecked`.
+3. **`leak(x)` uses an owner up without freeing it, and is safe**: a leak can't corrupt memory, but linearity wants
+   it written.
+
+### Interop (2026-12-23)
+
+```
+extern "stdio.h"
+{
+    type FILE;                                // opaque: only behind pointers
+    let stdin: ^FILE;                         // a macro works too: the name is emitted as it is
+    let EOF: c_int;
+    fn puts(text: *c_char) -> c_int;
+    fn printf(format: *c_char, ...) -> c_int;
+    fn fgets(buffer: ^c_char, size: c_int, stream: ^FILE) -> ?^c_char;
+}
+extern "stdlib.h"
+{
+    fn strdup(text: *c_char) -> ?@c_char;     // the declaration says: the caller owns the result
+}
+extern "time.h"
+{
+    type tm = struct { tm_year: c_int; tm_mon: c_int; };   // the header's struct: only the fields used
+}
+export fn checksum(data: [*]u8) -> u32 { ... }             // in the generated header, for C callers
+```
+
+1. **C is declared by hand in `extern "header" { ... }` blocks.** The transpiler emits `#include <header>` and no
+   prototypes of its own, **so the C compiler checks every call against the real prototype** (a declaration that
+   lies about a type fails the C build). Types, constants (macros too) and structs (only the fields used, the
+   header's definition kept) are declared the same way.
+2. **The declaration is the contract, and calling a declared C function is safe**: the declaration says what C
+   can't (`*` or `^`, nullable or not, view or owner), and the trust lies there, in one visible block, not at every
+   call. (Rust makes every C call unsafe instead.)
+3. **Strings across the boundary**: a literal goes to `*c_char` as it is; `from_c_string(p)` makes a `[*]u8` with
+   `strlen` and is unsafe (nothing promises the zero); `to_c_string(s)` makes an `@c_char` copy with the zero, safe.
+4. **`export fn` puts a function in a generated header** for C callers, with the types it uses (`Slice_u8`, error
+   enums).
+5. **Reading C headers automatically comes later**, as a tool (like Zig's `translate-c`); hand declarations first,
+   since they also say what C doesn't.
+
 ## Open
 
 - `main` and how a program starts (with modules).
@@ -634,8 +693,6 @@ first := values[limit];                       // fine: limit takes usize here
   file (numbers from a hash of the name, collisions checked).
 - Implementation: overflow checks through C23's `ckd_add` and friends, gcc/clang builtins, or emitted fallbacks;
   include guards for generated types (`Slice_T`, closures) across C files.
-- `unsafe`: making a slice from a pointer and a length, and the rest of what it allows.
 - The rest of the expressions: operators and their precedence, calls, `as` casts.
 - The rest of SKETCH.md: generics, modules, conversions, uniform calls.
 - The first milestone.
-- Interop details: declaring C functions in Cx by hand, or reading C headers.
