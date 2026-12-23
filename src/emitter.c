@@ -144,6 +144,15 @@ struct EmitLoop
     EmitLoop* outer;
 };
 
+// A fn used where a closure is expected runs through an adapter that takes the context: one for each named
+// function (key: its symbol), one for each fn type of the values (key: the type)
+struct Adapter
+{
+    void const* key;
+    char const* name;
+};
+typedef struct Adapter Adapter;
+
 struct Emitter
 {
     Arena* arena;
@@ -176,6 +185,9 @@ struct Emitter
     size_t lambda_count;
     Node const* lambda; // the lambda being emitted: its captures are reached through its context
     Text lifted;        // the lambdas, as functions of their own (and their contexts)
+    Adapter* adapters;  // the fns used as closures in this file, and their adapters
+    size_t adapter_count;
+    size_t adapter_capacity;
     bool in_static;     // a global's initializer: braces, no compound literals
     size_t literal_depth; // inside a struct or array literal: zeros written in full, as gcc asks
 };
@@ -1403,6 +1415,67 @@ static char const* conversion_name(Emitter* const emitter, Type const* const fro
 }
 
 // The value, converted to the type its use asked for (the checker allowed it)
+// The adapter of a fn used as a closure, written into the lambdas' part once: it takes the context, and calls
+// the function (callee: a named one), or the fn its context points to
+static char const* adapter(Emitter* const emitter, void const* const key, Type const* const type, char const* const callee)
+{
+    for (size_t index = 0; index < emitter->adapter_count; index++)
+    {
+        if (emitter->adapters[index].key == key)
+        {
+            return emitter->adapters[index].name;
+        }
+    }
+    char const* const name = unique(emitter, format(emitter, "%s_as_closure", callee != NULL ? callee : c_type(emitter, type)));
+    grow((void**)&emitter->adapters, &emitter->adapter_capacity, emitter->adapter_count, sizeof(Adapter));
+    emitter->adapters[emitter->adapter_count] = (Adapter){.key = key, .name = name};
+    emitter->adapter_count++;
+    Type const* const returned = type->fails != NULL ? type->fails : type->result;
+    bool const out = type->fails != NULL && type->result->kind != TYPE_VOID;
+    Text parameters = {0};
+    Text arguments = {0};
+    for (size_t index = 0; index < type->parameter_count; index++)
+    {
+        char const* const argument = format(emitter, "cx_argument_%zu", index + 1);
+        text_printf(&parameters, ", %s", c_declaration(emitter, type->parameters[index], true, argument));
+        text_printf(&arguments, "%s%s", index == 0 ? "" : ", ", argument);
+    }
+    if (out)
+    {
+        text_printf(&parameters, ", %s* const cx_result", c_type(emitter, type->result));
+        text_printf(&arguments, "%scx_result", type->parameter_count == 0 ? "" : ", ");
+    }
+    char const* const function = callee != NULL ? callee : format(emitter, "(*(%s const*)cx_context)", c_type(emitter, type));
+    char const* const call = format(emitter, "%s(%s)", function, arguments.data == NULL ? "" : arguments.data);
+    bool const gives = returned->kind != TYPE_VOID && returned->kind != TYPE_NEVER;
+    text_printf(&emitter->lifted, "// %s, run as a closure\n", callee != NULL ? callee : "a fn");
+    text_printf(&emitter->lifted, "static %s %s(void const* const cx_context%s)\n{\n", c_type(emitter, returned), name, parameters.data == NULL ? "" : parameters.data);
+    if (callee != NULL)
+    {
+        text_put(&emitter->lifted, "    (void)cx_context;\n");
+    }
+    text_printf(&emitter->lifted, "    %s%s;\n}\n\n", gives ? "return " : "", call);
+    text_free(&parameters);
+    text_free(&arguments);
+    return name;
+}
+
+// A fn where a closure is expected: a named function needs no context; a fn value's context is where it's held
+static Emitted fn_as_closure(Emitter* const emitter, Node const* const node, Emitted const value, Type const* const from, Type const* const to)
+{
+    char const* const closure = c_type(emitter, to);
+    Symbol const* const symbol = node->kind == NODE_NAME ? node->symbol : NULL;
+    if (symbol != NULL && symbol->kind == SYMBOL_FUNCTION)
+    {
+        char const* const name = adapter(emitter, symbol, from, value.text);
+        return emitted(compound(emitter, closure, format(emitter, "{.run = %s, .context = NULL}", name)), LEVEL_POSTFIX);
+    }
+    // A variable has its place; any other value is held in a temporary, which lasts as long as the call
+    Emitted const held = symbol != NULL && symbol->kind == SYMBOL_VARIABLE ? value : hoist(emitter, from, value);
+    char const* const name = adapter(emitter, from, from, NULL);
+    return emitted(compound(emitter, closure, format(emitter, "{.run = %s, .context = &%s}", name, wrap(emitter, held, LEVEL_UNARY))), LEVEL_POSTFIX);
+}
+
 static Emitted emit_value(Emitter* const emitter, Node const* const node)
 {
     Emitted const value = emit_raw(emitter, node);
@@ -1411,6 +1484,10 @@ static Emitted emit_value(Emitter* const emitter, Node const* const node)
     if (from == NULL || is_untyped(from) || from->kind == TYPE_NULL || from->kind == TYPE_ERROR || from == to)
     {
         return value;
+    }
+    if (from->kind == TYPE_FUNCTION)
+    {
+        return fn_as_closure(emitter, node, value, from, to);
     }
     if (from->kind == TYPE_SLICE && node->kind == NODE_SLICE && from->target == to->target)
     {
@@ -3404,6 +3481,7 @@ static void finish(Emitter* const emitter)
     free((void*)emitter->taken);
     free((void*)emitter->labels);
     free((void*)emitter->errors);
+    free(emitter->adapters);
 }
 
 static char* copied(char const* const text)
@@ -3533,6 +3611,7 @@ Outputs emit_program(Program const* const program, Arena* const arena)
         text_free(&header);
         text_free(&emitter.lifted);
         text_free(&emitter.out);
+        emitter.adapter_count = 0; // each module has its own (they're static)
     }
     // cx.h: the runtime, then every type of the program (they need every module's functions emitted first)
     Text empty = {0};

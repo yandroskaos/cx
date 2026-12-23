@@ -1,0 +1,79 @@
+// A fn where a closure is expected: named functions, fn values (a parameter, a call's result, a stored lambda
+// that captures nothing), with a result, and failing
+extern "stdio.h"
+{
+    fn printf(format: *c_char, ...) -> c_int;
+}
+
+type Problem = error { negative };
+
+fn each(visit: closure(i32))
+{
+    visit(1);
+    visit(2);
+}
+
+fn total(change: closure(i32) -> i32) -> i32
+{
+    return change(10) + change(20);
+}
+
+fn checked_all(check: closure(i32) -> i32 fails Problem) -> i32 fails Problem
+{
+    let first = try check(5);
+    let second = try check(-5);
+    return first + second;
+}
+
+fn show(value: i32)
+{
+    printf("show %d\n", value as c_int);
+}
+
+fn shout(value: i32)
+{
+    printf("SHOUT %d\n", value as c_int);
+}
+
+fn double(value: i32) -> i32
+{
+    return value * 2;
+}
+
+fn positive(value: i32) -> i32 fails Problem
+{
+    if value < 0
+    {
+        return negative;
+    }
+    return value;
+}
+
+fn pick(loud: bool) -> fn(i32)
+{
+    return if loud { shout } else { show };
+}
+
+// A fn parameter passed on as a closure
+fn twice(visit: fn(i32))
+{
+    each(visit);
+    each(visit);
+}
+
+fn main()
+{
+    each(show);
+    twice(shout);
+    each(pick(true));
+    let quiet = fn(value: i32) { printf("quiet %d\n", value as c_int); };
+    each(quiet);
+    printf("total %d\n", total(double) as c_int);
+    let result = checked_all(positive) catch problem
+    {
+        let name: *c_char = if problem == negative { "negative" } else { "other" };
+        printf("failed: %s\n", name);
+        0
+    };
+    printf("result %d\n", result as c_int);
+}

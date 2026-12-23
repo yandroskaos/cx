@@ -1054,6 +1054,20 @@ tests/programs/calc/parser.cx           // pub fn calculate; pub type Problem = 
 6. **Programs of several files are tested in `tests/programs/NAME/`** (`main.cx`, `main.in`, `main.out`), built into
    `build/programs/NAME/`.
 
+### A fn where a closure is expected (2026-12-23)
+
+**A `fn` fits where a `closure` of the same parameters, result and `fails` is expected**, without a cast:
+`each_line(show)` for a named `fn show(text: [*]u8)`, and a `fn` value (a parameter, a variable) too. Why: a closure
+parameter is the more general one, and a function outlives any call. Not the other way: a closure may hold
+captures, which a function pointer can't carry. In C, a named function gets an adapter that takes the context
+(and ignores it), `show_as_closure`; a `fn` value, one adapter per `fn` type, whose context points to the variable
+holding the pointer (C doesn't turn function pointers into `void*`).
+
+1. **Adapters are named `<function>_as_closure` and `<FnType>_as_closure`** (`positive_as_closure`, `Fn_i32_as_closure`),
+   each after a comment line; `static`, written in each module that needs one, and `_2` when the name is taken.
+2. **A fn value's context is its variable's address**, or a temporary's for any other value (`each(pick(true))`),
+   which lasts as long as the call.
+
 ## Open
 
 - Implementation: a fallback for overflow checks where there are no gcc/clang builtins (C23's `ckd_add`, or emitted

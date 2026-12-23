@@ -1,0 +1,13 @@
+show 1
+show 2
+SHOUT 1
+SHOUT 2
+SHOUT 1
+SHOUT 2
+SHOUT 1
+SHOUT 2
+quiet 1
+quiet 2
+total 60
+failed: negative
+result 0

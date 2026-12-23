@@ -51,4 +51,5 @@ emitter (tests `sums.cx` and `lambdas.cx` in each), and `tests/programs/calc.cx`
 cases, `adopt`, `leak` and `never`). Milestone 4 is agreed (modules: `calc` split into files)
 and done: `src/program.c` loads the modules, the checker gives each its globals, and the emitter writes a `.c`
 and a `.h` per module and every type in `cx.h` (tests in `tests/modules/NAME/`; `tests/programs/calc/` and
-`store/` build and run). Next: agree on milestone 5 (porting fun-lang's lexer). The rest of `design/SKETCH.md` is still a proposal.
+`store/` build and run). A `fn` fits where a `closure` is expected, through adapters
+(`tests/programs/adapters.cx`). Next: agree on milestone 5 (porting fun-lang's lexer). The rest of `design/SKETCH.md` is still a proposal.

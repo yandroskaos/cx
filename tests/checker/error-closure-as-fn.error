@@ -1,0 +1,1 @@
+tests/checker/error-closure-as-fn.cx:2:60: error: expected fn(i32) -> i32, found closure(i32) -> i32

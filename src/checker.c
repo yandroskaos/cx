@@ -1182,11 +1182,33 @@ static bool narrows_inside(Type const* const from, Type const* const to, bool co
     return false;
 }
 
+// A fn where a closure of the same parameters, result and fails is expected (not the other way: a closure may
+// hold captures, which a function pointer can't carry)
+static bool fn_as_closure(Type const* const from, Type const* const to)
+{
+    if (from->kind != TYPE_FUNCTION || to->kind != TYPE_FUNCTION || from->is_closure || !to->is_closure)
+    {
+        return false;
+    }
+    if (from->parameter_count != to->parameter_count || from->result != to->result || from->fails != to->fails)
+    {
+        return false;
+    }
+    for (size_t index = 0; index < from->parameter_count; index++)
+    {
+        if (from->parameters[index] != to->parameters[index])
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
 // A typed value used where to is expected, with no as: the same type, a narrower mark (^ to *), a pointer to
-// void at the top, or a pointer where a ? pointer is expected
+// void at the top, a pointer where a ? pointer is expected, or a fn where a closure is
 static bool converts(Type const* const from, Type const* const to)
 {
-    if (from == to)
+    if (from == to || fn_as_closure(from, to))
     {
         return true;
     }
