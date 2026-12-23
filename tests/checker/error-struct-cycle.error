@@ -1,0 +1,1 @@
+tests/checker/error-struct-cycle.cx:1:6: error: A holds itself: a struct can only hold itself through a pointer

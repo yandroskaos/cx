@@ -1,0 +1,1 @@
+tests/checker/error-division-zero.cx:1:34: error: division by zero

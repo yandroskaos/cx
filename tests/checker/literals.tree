@@ -1,0 +1,81 @@
+file
+  fn literals
+    body: block
+      let limit
+        value: integer 10 : untyped integer
+      let a
+        type: type name u8
+        value: integer 255 : u8
+      let b
+        type: type name i64
+        value: binary << : i64 = 1099511627776
+          integer 1 : untyped integer
+          integer 40 : untyped integer
+      let c
+        type: type name f64
+        value: integer 1 : f64
+      let d
+        value: float 2.5 : untyped float
+      var e
+        type: type name usize
+        value: integer 0 : usize
+      assign +=
+        name e : usize
+        name limit : usize = 10
+      let f
+        type: type name u8
+        value: character 97 : u8
+      let g
+        value: as : u16 = 300
+          integer 300 : u16
+          type: type name u16
+      let h
+        value: unary - : untyped integer = -1
+          integer 1 : untyped integer
+      let i
+        type: type name i8
+        value: unary - : i8 = -128
+          integer 128 : untyped integer
+      let j
+        type: type name usize
+        value: binary + : usize = 21
+          binary * : untyped integer = 20
+            name limit : untyped integer = 10
+            integer 2 : untyped integer
+          integer 1 : untyped integer
+      let k
+        value: binary < : bool = 1
+          name limit : untyped integer = 10
+          integer 20 : untyped integer
+      var values
+        type: array
+          length: integer 4 : usize
+          item: type name i32
+        value: array literal : [4]i32
+          integer 1 : i32
+          integer 2 : i32
+          integer 3 : i32
+          integer 4 : i32
+      let first
+        value: index : i32
+          name values : [4]i32
+          at: binary - : usize = 3
+            name limit : untyped integer = 10
+            integer 7 : untyped integer
+      for x
+        from: integer 0 : isize
+        to: name limit : isize = 10
+        body: block
+      for y reversed
+        from: integer 0 : usize
+        to: field access .length : usize = 4
+          name values : [4]i32
+        body: block
+      let s
+        type: slice [*]
+          type name u8
+        value: string "text" : [*]u8
+      let w
+        value: as : i32 = 2
+          float 2.5 : f64
+          type: type name i32

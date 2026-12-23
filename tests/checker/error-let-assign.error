@@ -1,0 +1,1 @@
+tests/checker/error-let-assign.cx:1:26: error: this can't be written: it's a let (declare it var to change it)

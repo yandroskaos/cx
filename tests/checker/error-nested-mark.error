@@ -1,0 +1,1 @@
+tests/checker/error-nested-mark.cx:1:39: error: expected ^*i32, found ^^i32

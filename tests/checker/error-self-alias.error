@@ -1,0 +1,1 @@
+tests/checker/error-self-alias.cx:1:6: error: A is defined by itself

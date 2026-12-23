@@ -1,0 +1,21 @@
+type Point = struct { x: i32; y: i32; };
+fn places(var p: Point, q: ^Point, r: *Point, items: [^]i32, view: [*]i32)
+{
+    p.x = 1;
+    q.y = 2;
+    items[0] = 3;
+    a := &p;
+    b := &r.x;
+    c := &q.x;
+    d: *Point = q;
+    var number: i32 = 0;
+    e := &number;
+    *e = 5;
+    for ^item in items { *item = 0; }
+    var array: [3]u8 = [..];
+    f := array[..];
+    let fixed: [3]u8 = [1, 2, 3];
+    g := fixed[1..];
+    h: *void = e;
+    i: [*]i32 = items;
+}

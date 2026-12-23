@@ -1,0 +1,35 @@
+file
+  fn take_read
+    parameter x
+      pointer *
+        pointer *
+          type name i32
+    body: block
+  fn take_mixed
+    parameter x
+      pointer *
+        pointer ^
+          type name i32
+    body: block
+  fn nested
+    parameter pp
+      pointer ^
+        pointer ^
+          type name i32
+    parameter rp
+      pointer *
+        pointer ^
+          type name i32
+    body: block
+      expression
+        call : void
+          callee: name take_read : fn(**i32)
+          name pp : **i32
+      expression
+        call : void
+          callee: name take_mixed : fn(*^i32)
+          name pp : *^i32
+      expression
+        call : void
+          callee: name take_read : fn(**i32)
+          name rp : **i32

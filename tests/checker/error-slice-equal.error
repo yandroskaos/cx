@@ -1,0 +1,1 @@
+tests/checker/error-slice-equal.cx:1:45: error: slices have no ==: compare their contents with equal, their places with .items

@@ -1,0 +1,1 @@
+tests/checker/error-read-slice.cx:1:20: error: this can't be written: writing an item needs a [^] slice

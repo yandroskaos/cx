@@ -1,0 +1,1 @@
+tests/checker/error-wrap-untyped.cx:1:12: error: +% needs a typed operand: it works at the type's width

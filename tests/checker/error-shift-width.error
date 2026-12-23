@@ -1,0 +1,1 @@
+tests/checker/error-shift-width.cx:1:33: error: a shift of u8 takes 0 to 7 bits

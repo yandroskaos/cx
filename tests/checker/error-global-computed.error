@@ -1,0 +1,1 @@
+tests/checker/error-global-computed.cx:1:39: error: a global starts with a constant value (what's computed goes at the start of main)

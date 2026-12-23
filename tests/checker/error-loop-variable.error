@@ -1,0 +1,1 @@
+tests/checker/error-loop-variable.cx:1:31: error: this can't be written: a loop's variable can't be changed

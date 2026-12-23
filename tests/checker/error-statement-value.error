@@ -1,0 +1,1 @@
+tests/checker/error-statement-value.cx:1:12: error: this does nothing: only a call stands as a statement

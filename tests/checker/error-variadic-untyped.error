@@ -1,0 +1,1 @@
+tests/checker/error-variadic-untyped.cx:1:81: error: a number passed to ... needs its type (5 as c_int): C can't tell which it is

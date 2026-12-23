@@ -1,0 +1,1 @@
+tests/checker/error-index-constant.cx:1:35: error: 3 is past the end of an array of 3

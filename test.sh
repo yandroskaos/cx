@@ -1,6 +1,6 @@
 #!/bin/sh
 # Tests, named after what they cover.
-# Lexer: tests/lexer, with cx --tokens. Parser: tests/parser, with cx --tree.
+# Lexer: tests/lexer, with cx --tokens. Parser: tests/parser, with cx --tree. Checker: tests/checker, with cx --check.
 cd "$(dirname "$0")"
 pass=0; fail=0
 out_file=$(mktemp)
@@ -28,6 +28,7 @@ run() {
 }
 run tests/lexer --tokens tokens
 run tests/parser --tree tree
+run tests/checker --check tree
 rm -f "$out_file" "$error_file"
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

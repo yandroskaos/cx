@@ -1,0 +1,1 @@
+tests/checker/error-string-write.cx:1:12: error: a string literal is read-only: copy it into an array to write it

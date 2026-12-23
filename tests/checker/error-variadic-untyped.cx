@@ -1,0 +1,1 @@
+extern "stdio.h" { fn printf(f: *c_char, ...) -> c_int; } fn f() { printf("%d", 5); }

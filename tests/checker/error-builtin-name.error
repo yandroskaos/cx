@@ -1,0 +1,1 @@
+tests/checker/error-builtin-name.cx:1:14: error: i32 is a built-in type's name

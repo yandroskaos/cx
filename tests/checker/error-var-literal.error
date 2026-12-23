@@ -1,0 +1,1 @@
+tests/checker/error-var-literal.cx:1:10: error: a var with only a literal to go by must say its type (var x: usize = 0)

@@ -1,0 +1,1 @@
+tests/checker/error-negate-unsigned.cx:1:28: error: - can't take an unsigned integer (u8)

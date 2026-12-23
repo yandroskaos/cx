@@ -1,0 +1,1 @@
+tests/checker/error-struct-missing.cx:1:43: error: y isn't given: give every field, or end with .. for zeros

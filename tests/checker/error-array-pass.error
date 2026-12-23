@@ -1,0 +1,1 @@
+tests/checker/error-array-pass.cx:1:48: error: expected [*]u8, found [2]u8

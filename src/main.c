@@ -1,10 +1,12 @@
 // cx: the Cx transpiler. For now: cx --tokens FILE prints the tokens of FILE, one per line; cx --tree FILE its
-// tree, one node per line.
+// tree, one node per line; cx --check FILE its checked tree, each expression with its type.
 #include "arena.h"
 #include "ast.h"
+#include "checker.h"
 #include "lexer.h"
 #include "parser.h"
 #include "report.h"
+#include "types.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -78,9 +80,10 @@ int main(int const argc, char** const argv)
 {
     bool const tokens_mode = argc == 3 && strcmp(argv[1], "--tokens") == 0;
     bool const tree_mode = argc == 3 && strcmp(argv[1], "--tree") == 0;
-    if (!tokens_mode && !tree_mode)
+    bool const check_mode = argc == 3 && strcmp(argv[1], "--check") == 0;
+    if (!tokens_mode && !tree_mode && !check_mode)
     {
-        fputs("usage: cx --tokens FILE | cx --tree FILE\n", stderr);
+        fputs("usage: cx --tokens FILE | cx --tree FILE | cx --check FILE\n", stderr);
         return 2;
     }
     size_t length = 0;
@@ -93,7 +96,12 @@ int main(int const argc, char** const argv)
     else
     {
         Arena arena = {0};
-        Node const* const file = parse(&tokens, &arena);
+        Node* const file = parse(&tokens, &arena);
+        if (check_mode)
+        {
+            types_initialize(&arena);
+            check(file, &arena, tokens.strings);
+        }
         tree_print(file, tokens.strings);
         arena_free(&arena);
     }

@@ -1,0 +1,1 @@
+tests/checker/error-for-write.cx:1:18: error: for ^item writes the items: it needs a [^] slice, or a var array

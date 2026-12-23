@@ -1,0 +1,69 @@
+file
+  fn sign
+    parameter x
+      type name i32
+    result: type name i32
+    body: block
+      if
+        condition: binary < : bool
+          name x : i32
+          integer 0 : i32
+        then: block
+          return
+            unary - : i32 = -1
+              integer 1 : untyped integer
+        else: if
+          condition: binary == : bool
+            name x : i32
+            integer 0 : i32
+          then: block
+            return
+              integer 0 : i32
+          else: block
+            return
+              integer 1 : i32
+  fn forever
+    result: type name i32
+    body: block
+      loop
+        body: block
+  fn search
+    parameter rows
+      slice [*]
+        slice [*]
+          type name u8
+    result: type name bool
+    body: block
+      for row as outer
+        in: name rows : [*][*]u8
+        body: block
+          for cell
+            in: name row : [*]u8
+            body: block
+              if
+                condition: binary == : bool
+                  name cell : u8
+                  integer 0 : u8
+                then: block
+                  continue outer
+              if
+                condition: binary == : bool
+                  name cell : u8
+                  integer 1 : u8
+                then: block
+                  break outer
+      var i
+        type: type name usize
+        value: integer 0 : usize
+      while
+        condition: binary < : bool
+          name i : usize
+          integer 10 : usize
+        step: assign +=
+          name i : usize
+          integer 1 : usize
+        body: block
+      return
+        false : bool
+  fn main
+    body: block

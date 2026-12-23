@@ -1,0 +1,1 @@
+tests/checker/error-fraction.cx:1:10: error: a number with a fraction never becomes an integer: write a whole number, or use as

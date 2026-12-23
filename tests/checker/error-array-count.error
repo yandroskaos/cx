@@ -1,0 +1,1 @@
+tests/checker/error-array-count.cx:1:22: error: 2 items for an array of 3: give them all, or end with .. for zeros

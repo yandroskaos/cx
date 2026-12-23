@@ -1,0 +1,11 @@
+fn first() -> Size { return second() + LIMIT; }
+fn second() -> Size { return 1; }
+type Size = usize;
+LIMIT := 10;
+type List = struct { head: ?*Node; count: Size; };
+type Node = struct { value: i32; next: ?*Node; };
+type Callback = fn(i32) -> bool;
+fn apply(callback: Callback, value: i32) -> bool { return callback(value); }
+fn positive(value: i32) -> bool { return value > 0; }
+fn use_it() -> bool { return apply(positive, 5); }
+empty: List = List { .. };

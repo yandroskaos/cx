@@ -1,0 +1,1 @@
+tests/checker/error-null-infer.cx:1:10: error: null needs a type to go by: write the variable's (x: ?*T = null)

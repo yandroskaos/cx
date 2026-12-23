@@ -1,0 +1,1 @@
+tests/checker/error-struct-zero-pointer.cx:1:45: error: p can't be zero (a pointer that can't be null): give it

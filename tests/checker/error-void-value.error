@@ -1,0 +1,1 @@
+tests/checker/error-void-value.cx:1:27: error: this returns nothing: it has no value

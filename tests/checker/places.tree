@@ -1,0 +1,96 @@
+file
+  type Point
+    struct
+      field x
+        type name i32
+      field y
+        type name i32
+  fn places
+    parameter var p
+      type name Point
+    parameter q
+      pointer ^
+        type name Point
+    parameter r
+      pointer *
+        type name Point
+    parameter items
+      slice [^]
+        type name i32
+    parameter view
+      slice [*]
+        type name i32
+    body: block
+      assign =
+        field access .x : i32
+          name p : Point
+        integer 1 : i32
+      assign =
+        field access .y : i32
+          name q : ^Point
+        integer 2 : i32
+      assign =
+        index : i32
+          name items : [^]i32
+          at: integer 0 : usize
+        integer 3 : i32
+      let a
+        value: unary & : ^Point
+          name p : Point
+      let b
+        value: unary & : *i32
+          field access .x : i32
+            name r : *Point
+      let c
+        value: unary & : ^i32
+          field access .x : i32
+            name q : ^Point
+      let d
+        type: pointer *
+          type name Point
+        value: name q : *Point
+      var number
+        type: type name i32
+        value: integer 0 : i32
+      let e
+        value: unary & : ^i32
+          name number : i32
+      assign =
+        unary * : i32
+          name e : ^i32
+        integer 5 : i32
+      for ^item
+        in: name items : [^]i32
+        body: block
+          assign =
+            unary * : i32
+              name item : ^i32
+            integer 0 : i32
+      var array
+        type: array
+          length: integer 3 : usize
+          item: type name u8
+        value: array literal .. : [3]u8
+      let f
+        value: slice : [^]u8
+          name array : [3]u8
+      let fixed
+        type: array
+          length: integer 3 : usize
+          item: type name u8
+        value: array literal : [3]u8
+          integer 1 : u8
+          integer 2 : u8
+          integer 3 : u8
+      let g
+        value: slice : [*]u8
+          name fixed : [3]u8
+          from: integer 1 : usize
+      let h
+        type: pointer *
+          type name void
+        value: name e : *void
+      let i
+        type: slice [*]
+          type name i32
+        value: name items : [*]i32

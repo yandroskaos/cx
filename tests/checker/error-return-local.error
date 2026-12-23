@@ -1,0 +1,1 @@
+tests/checker/error-return-local.cx:1:41: error: a pointer or a slice into the local x can't leave its function

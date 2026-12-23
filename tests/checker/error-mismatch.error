@@ -1,0 +1,1 @@
+tests/checker/error-mismatch.cx:1:41: error: < takes two values of one type, not i32 and i64 (convert one with as)

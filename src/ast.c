@@ -1,4 +1,5 @@
 #include "ast.h"
+#include "types.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -78,6 +79,46 @@ static void print_name(Token const* const token)
 }
 
 static void print_node(Node const* const node, size_t const depth, char const* const label, char const* const strings);
+
+static void describe_checked(Node const* const node, char* const buffer, size_t const size)
+{
+    char type[160] = {0};
+    char value[64] = {0};
+    if (node->type != NULL)
+    {
+        type_describe(node->type, type, sizeof type);
+    }
+    bool const leaf = node->kind == NODE_INTEGER || node->kind == NODE_CHARACTER || node->kind == NODE_FLOAT || node->kind == NODE_BOOLEAN;
+    if (node->constant.is_known && !leaf && node->type != NULL)
+    {
+        if (node->type->kind == TYPE_FLOAT || node->type->kind == TYPE_UNTYPED_FLOAT)
+        {
+            snprintf(value, sizeof value, " = %.17g", node->constant.number);
+        }
+        else
+        {
+            __int128 const number = node->constant.integer;
+            unsigned __int128 magnitude = number < 0 ? (unsigned __int128)0 - (unsigned __int128)number : (unsigned __int128)number;
+            char digits[48] = {0};
+            size_t count = 0;
+            do
+            {
+                digits[count] = (char)('0' + (int)(magnitude % 10));
+                count++;
+                magnitude /= 10;
+            } while (magnitude != 0);
+            size_t used = (size_t)snprintf(value, sizeof value, " = %s", number < 0 ? "-" : "");
+            while (count > 0 && used + 1 < sizeof value)
+            {
+                count--;
+                value[used] = digits[count];
+                used++;
+            }
+            value[used] = '\0';
+        }
+    }
+    snprintf(buffer, size, "%s%s%s%s", node->parenthesized ? " ()" : "", node->type != NULL ? " : " : "", type, value);
+}
 
 static void print_child(Node const* const node, size_t const depth, char const* const label, char const* const strings)
 {
@@ -293,8 +334,10 @@ static void print_node(Node const* const node, size_t const depth, char const* c
             break;
     }
 
-    // Expressions: () marks one written in parentheses
-    char const* const parentheses = node->parenthesized ? " ()" : "";
+    // Expressions: () marks one written in parentheses; once checked, its type follows (and a constant's value,
+    // for what isn't a literal)
+    char parentheses[256] = {0};
+    describe_checked(node, parentheses, sizeof parentheses);
     Token const* const token = node->as.leaf.token;
     switch (node->kind)
     {

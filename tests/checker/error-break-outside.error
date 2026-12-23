@@ -1,0 +1,1 @@
+tests/checker/error-break-outside.cx:1:10: error: break is only inside a loop

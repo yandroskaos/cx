@@ -1,0 +1,1 @@
+tests/checker/error-literal-fit.cx:1:9: error: 300 doesn't fit in u8 (0 to 255)

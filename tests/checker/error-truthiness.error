@@ -1,0 +1,1 @@
+tests/checker/error-truthiness.cx:1:19: error: a condition is a bool, not i32: compare it (x != 0)

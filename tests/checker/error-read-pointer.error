@@ -1,0 +1,1 @@
+tests/checker/error-read-pointer.cx:1:17: error: this can't be written: writing through a pointer needs a ^

@@ -1,0 +1,1 @@
+tests/checker/error-store-local.cx:1:61: error: a view of the local x can't be stored where it outlives it

@@ -1,0 +1,1 @@
+tests/checker/error-cast-bool.cx:1:33: error: a number doesn't become a bool: compare it (x != 0)

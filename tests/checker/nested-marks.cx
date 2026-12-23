@@ -1,0 +1,8 @@
+fn take_read(x: **i32) { }
+fn take_mixed(x: *^i32) { }
+fn nested(pp: ^^i32, rp: *^i32)
+{
+    take_read(pp);
+    take_mixed(pp);
+    take_read(rp);
+}

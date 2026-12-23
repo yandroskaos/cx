@@ -1,0 +1,70 @@
+file
+  fn first
+    result: type name Size
+    body: block
+      return
+        binary + : usize
+          call : usize
+            callee: name second : fn() -> usize
+          name LIMIT : usize = 10
+  fn second
+    result: type name Size
+    body: block
+      return
+        integer 1 : usize
+  type Size
+    type name usize
+  let LIMIT
+    value: integer 10 : untyped integer
+  type List
+    struct
+      field head
+        nullable
+          pointer *
+            type name Node
+      field count
+        type name Size
+  type Node
+    struct
+      field value
+        type name i32
+      field next
+        nullable
+          pointer *
+            type name Node
+  type Callback
+    fn type
+      parameter
+        type name i32
+      result: type name bool
+  fn apply
+    parameter callback
+      type name Callback
+    parameter value
+      type name i32
+    result: type name bool
+    body: block
+      return
+        call : bool
+          callee: name callback : fn(i32) -> bool
+          name value : i32
+  fn positive
+    parameter value
+      type name i32
+    result: type name bool
+    body: block
+      return
+        binary > : bool
+          name value : i32
+          integer 0 : i32
+  fn use_it
+    result: type name bool
+    body: block
+      return
+        call : bool
+          callee: name apply : fn(fn(i32) -> bool, i32) -> bool
+          name positive : fn(i32) -> bool
+          integer 5 : i32
+  let empty
+    type: type name List
+    value: struct literal List .. : List

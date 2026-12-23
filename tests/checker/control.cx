@@ -1,0 +1,20 @@
+fn sign(x: i32) -> i32
+{
+    if x < 0 { return -1; } else if x == 0 { return 0; } else { return 1; }
+}
+fn forever() -> i32 { loop { } }
+fn search(rows: [*][*]u8) -> bool
+{
+    for row in rows as outer
+    {
+        for cell in row
+        {
+            if cell == 0 { continue outer; }
+            if cell == 1 { break outer; }
+        }
+    }
+    var i: usize = 0;
+    while i < 10 : i += 1 { }
+    return false;
+}
+fn main() { }

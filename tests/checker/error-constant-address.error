@@ -1,0 +1,1 @@
+tests/checker/error-constant-address.cx:1:27: error: a constant has no address: give it a type (let x: T = ...)

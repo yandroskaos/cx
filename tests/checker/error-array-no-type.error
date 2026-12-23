@@ -1,0 +1,1 @@
+tests/checker/error-array-no-type.cx:1:15: error: an array literal needs a known array type: give the variable one ([3]i32)

@@ -38,5 +38,5 @@ other check stays on) and interop (`extern "header"` blocks, safe calls, `export
 `use` qualified, `pub`, whole program, three forms of `main`), precedence, and the first milestone (`wc`
 with a hash; the core without owners or errors). The lexer is written (`src/lexer.c`, `cx --tokens`,
 tests in `tests/lexer/`, `make && ./test.sh`), with the lexical details it settled; the parser too
-(`src/parser.c`, the tree in `src/ast.h`, `cx --tree`, tests in `tests/parser/`, `wc.cx` the milestone program).
-Next: the checker. The rest of `design/SKETCH.md` is still a proposal.
+(`src/parser.c`, the tree in `src/ast.h`, `cx --tree`, tests in `tests/parser/`, `wc.cx` the milestone program), and the checker
+(`src/checker.c`, `src/types.c`, `cx --check`, tests in `tests/checker/`). Next: the emitter. The rest of `design/SKETCH.md` is still a proposal.

@@ -773,6 +773,21 @@ every check of what it covers in place.
 5. **`error` isn't a keyword**: `catch error { log(error); }` uses it as a name; the parser reads `error { ... }` as
    an error set only where a type is expected.
 
+### Details settled writing the checker (2026-12-23)
+
+1. **No shadowing**: a name can't be declared where another of the same name is visible, a global included. (Zig.)
+2. **`^T` and `*T` convert to `*void` on their own** (`^T` to `^void` too), at the outermost level only: C's `void*`
+   parameters take Cx pointers; going back is unsafe.
+3. **A bare number passed to C's `...` is an error**: give it its type (`5 as c_int`), since C can't tell. A float
+   literal goes as `f64`, a string literal as `*c_char`; only numbers and pointers go through `...`.
+4. **`let s := "text"` is an untyped constant**, like a number: it becomes `[*]u8` or `*c_char` where it's used.
+5. **`as` from a float to an integer truncates toward zero**, its range checked.
+6. **`-x` on an unsigned integer is an error.**
+7. **`.` reaches through one pointer, not more; indexing goes through a pointer to an array.** Arrays' `.length` is a
+   constant; slices have `.length` and `.items`.
+8. **Only a call stands alone as a statement**, and its result may be dropped (`printf`).
+9. **A `loop` with no `break` out of it counts as returning**: `fn f() -> i32 { loop { } }` is fine.
+
 ## Open
 
 - Implementation: overflow checks through C23's `ckd_add` and friends, gcc/clang builtins, or emitted fallbacks;

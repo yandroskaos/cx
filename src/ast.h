@@ -11,6 +11,17 @@
 
 struct Node;
 typedef struct Node Node;
+struct Type;
+struct Symbol;
+
+// A constant expression's value, worked out by the checker: integers exactly (bool as 0 or 1), floats as double
+struct Constant
+{
+    bool is_known;
+    __int128 integer;
+    double number;
+};
+typedef struct Constant Constant;
 
 struct Nodes
 {
@@ -80,6 +91,10 @@ struct Node
     NodeKind kind;
     Position position;
     bool parenthesized; // an expression written in ( ): exempt from the rules about mixing operators
+    // Filled by the checker
+    struct Type const* type; // an expression's type, after the conversion its use asked for
+    struct Symbol* symbol;   // what a name refers to; a declaration's own symbol
+    Constant constant;       // a constant expression's value
     union
     {
         struct
@@ -289,7 +304,8 @@ void nodes_push(Arena* const arena, Nodes* const nodes, Node* const node);
 void print_integer(unsigned __int128 value);
 void print_string_bytes(char const* const bytes, size_t const length);
 
-// The tree, indented, one node per line (for cx --tree and its tests); strings give string literals' bytes
+// The tree, indented, one node per line (for cx --tree and cx --check, and their tests); strings give string
+// literals' bytes. Once checked, an expression's line ends with its type (and a constant's value).
 void tree_print(Node const* const node, char const* const strings);
 
 #endif
