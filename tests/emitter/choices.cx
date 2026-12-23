@@ -1,0 +1,44 @@
+// A match value with one arm and else, both plain: c ? a : b, and c alone for true and false; an if value the same
+type Color = enum { red; green; blue; };
+
+fn code(c: u8) -> u8
+{
+    return c;
+}
+
+fn is_letter(c: u8) -> bool
+{
+    return match c { 'a'..'z', 'A'..'Z' { true } else { false } };
+}
+
+fn is_space(c: u8) -> bool
+{
+    return if c == ' ' || c == '\t' { true } else { false };
+}
+
+fn width(c: u8) -> i32
+{
+    return match c { '\t' { 4 } else { 1 } };
+}
+
+fn warm(color: Color) -> bool
+{
+    return match color { red { true } else { false } };
+}
+
+// The subject is a call: held once, before the condition
+fn is_digit_code(c: u8) -> bool
+{
+    return match code(c) { '0'..'9' { true } else { false } };
+}
+
+// An arm with a call, or more than two arms: the temporary as before
+fn counted(c: u8) -> u8
+{
+    return match c { 'x' { code(c) } else { 0 } };
+}
+
+fn third(c: u8) -> i32
+{
+    return match c { 'a' { 1 } 'b' { 2 } else { 3 } };
+}

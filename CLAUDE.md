@@ -52,4 +52,6 @@ cases, `adopt`, `leak` and `never`). Milestone 4 is agreed (modules: `calc` spli
 and done: `src/program.c` loads the modules, the checker gives each its globals, and the emitter writes a `.c`
 and a `.h` per module and every type in `cx.h` (tests in `tests/modules/NAME/`; `tests/programs/calc/` and
 `store/` build and run). A `fn` fits where a `closure` is expected, through adapters
-(`tests/programs/adapters.cx`). Next: agree on milestone 5 (porting fun-lang's lexer). The rest of `design/SKETCH.md` is still a proposal.
+(`tests/programs/adapters.cx`). Milestone 5 is agreed and done: fun-lang's lexer, ported (`tests/programs/funlex/`), prints what
+the original prints (on its prelude, `edges.in`, and all 66 `.fun` files of fun-lang); what the port found is in
+DECISIONS.md. Next: agree on milestone 6. The rest of `design/SKETCH.md` is still a proposal.

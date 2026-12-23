@@ -2592,6 +2592,32 @@ static char const* pattern_condition(Emitter* const emitter, Node const* const p
 }
 
 // match: an if for each arm, in order; matched exhaustively, the last arm is the else (its cases in a comment)
+// An arm's patterns as one condition on subject: each pattern's, joined with ||
+static Emitted arm_condition(Emitter* const emitter, Nodes const* const patterns, Type const* const type, char const* const subject)
+{
+    if (patterns->length == 1)
+    {
+        char const* const part = pattern_condition(emitter, patterns->items[0], type, subject);
+        if (strcmp(part, "true") == 0)
+        {
+            return emitted(part, LEVEL_POSTFIX);
+        }
+        bool const both = strstr(part, " && ") != NULL;
+        return (Emitted){.text = part, .level = precedence(both ? TOKEN_AND : TOKEN_EQUAL), .operation = both ? TOKEN_AND : TOKEN_EQUAL};
+    }
+    Text condition = {0};
+    for (size_t item = 0; item < patterns->length; item++)
+    {
+        Node const* const pattern = patterns->items[item];
+        char const* const part = pattern_condition(emitter, pattern, type, subject);
+        bool const grouped = pattern->kind == NODE_PATTERN_RANGE && strstr(part, "&&") != NULL;
+        text_printf(&condition, "%s%s%s%s", item == 0 ? "" : " || ", grouped ? "(" : "", part, grouped ? ")" : "");
+    }
+    char const* const text = format(emitter, "%s", condition.data);
+    text_free(&condition);
+    return (Emitted){.text = text, .level = precedence(TOKEN_OR), .operation = TOKEN_OR};
+}
+
 static void emit_match(Emitter* const emitter, Node const* const node, char const* const target)
 {
     Node const* const value = node->as.match.value;
@@ -2656,16 +2682,7 @@ static void emit_match(Emitter* const emitter, Node const* const node, char cons
             emit_block_into(emitter, arm->as.arm.body, target);
             continue;
         }
-        Text condition = {0};
-        for (size_t item = 0; item < patterns->length; item++)
-        {
-            Node const* const pattern = patterns->items[item];
-            char const* const part = pattern_condition(emitter, pattern, type, text);
-            bool const grouped = patterns->length > 1 && pattern->kind == NODE_PATTERN_RANGE && strstr(part, "&&") != NULL;
-            text_printf(&condition, "%s%s%s%s", item == 0 ? "" : " || ", grouped ? "(" : "", part, grouped ? ")" : "");
-        }
-        line(emitter, "%sif (%s)", index == 0 ? "" : "else ", condition.data);
-        text_free(&condition);
+        line(emitter, "%sif (%s)", index == 0 ? "" : "else ", arm_condition(emitter, patterns, type, text).text);
         emit_block_into(emitter, arm->as.arm.body, target);
     }
     if (named)
@@ -2690,6 +2707,17 @@ static bool is_plain_arm(Node const* const arm)
 }
 
 // if c { a } else { b }: c ? a : b when the arms are only values, else a temporary the arms give their value
+// c ? a : b, for arms that are plain values; c ? true : false is c alone
+static Emitted choose(Emitter* const emitter, Emitted const condition, Emitted const first, Emitted const second)
+{
+    if (strcmp(first.text, "true") == 0 && strcmp(second.text, "false") == 0)
+    {
+        return condition;
+    }
+    char const* const text = format(emitter, "%s ? %s : %s", wrap(emitter, condition, LEVEL_BINARY), wrap(emitter, first, LEVEL_BINARY), wrap(emitter, second, LEVEL_BINARY));
+    return emitted(text, LEVEL_CONDITIONAL);
+}
+
 static Emitted emit_if_value(Emitter* const emitter, Node const* const node)
 {
     Node const* const then = node->as.if_statement.then;
@@ -2699,8 +2727,7 @@ static Emitted emit_if_value(Emitter* const emitter, Node const* const node)
         Emitted const condition = emit_value(emitter, node->as.if_statement.condition);
         Emitted const first = emit_value(emitter, then->as.block.value);
         Emitted const second = emit_value(emitter, otherwise->as.block.value);
-        char const* const text = format(emitter, "%s ? %s : %s", wrap(emitter, condition, LEVEL_BINARY), wrap(emitter, first, LEVEL_BINARY), wrap(emitter, second, LEVEL_BINARY));
-        return emitted(text, LEVEL_CONDITIONAL);
+        return choose(emitter, condition, first, second);
     }
     Text* const prelude = emitter->prelude;
     char const* const name = value_temporary(emitter, node->type);
@@ -2712,6 +2739,18 @@ static Emitted emit_if_value(Emitter* const emitter, Node const* const node)
 
 static Emitted emit_match_value(Emitter* const emitter, Node const* const node)
 {
+    // One arm and else, both plain values: c ? a : b, as an if value
+    Nodes const* const arms = &node->as.match.arms;
+    bool const choice = arms->length == 2 && !arms->items[0]->as.arm.is_else && arms->items[1]->as.arm.is_else;
+    if (choice && node->as.match.name == NULL && is_plain_arm(arms->items[0]->as.arm.body) && is_plain_arm(arms->items[1]->as.arm.body))
+    {
+        Node const* const value = node->as.match.value;
+        Emitted const subject = reused(emitter, value, emit_value(emitter, value));
+        Emitted const condition = arm_condition(emitter, &arms->items[0]->as.arm.patterns, value->type, wrap(emitter, subject, LEVEL_POSTFIX));
+        Emitted const first = emit_value(emitter, arms->items[0]->as.arm.body->as.block.value);
+        Emitted const second = emit_value(emitter, arms->items[1]->as.arm.body->as.block.value);
+        return choose(emitter, condition, first, second);
+    }
     Text* const prelude = emitter->prelude;
     char const* const name = value_temporary(emitter, node->type);
     Text const saved = redirect(emitter);

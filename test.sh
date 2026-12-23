@@ -72,23 +72,27 @@ for f in tests/programs/*.cx; do
         echo "FAIL $f (exit $status)"; sed 's/^/    /' "$error_file"; tr -d '\r' < "$out_file" | diff - "$base.out" | head -10 | sed 's/^/    /'; fail=$((fail+1))
     fi
 done
-# Each tests/programs/NAME/main.cx is a program of several files: built into build/programs/NAME/, run the same way
-# with main.in and main.out
+# Each tests/programs/NAME/main.cx is a program of several files: built into build/programs/NAME/, then run with
+# each X.in of its folder as stdin, which must print X.out (or with nothing, printing main.out)
 for f in tests/programs/*/main.cx; do
-    base=${f%.cx}
-    name=build/programs/$(basename "$(dirname "$f")")
-    input=/dev/null
-    [ -f "$base.in" ] && input="$base.in"
+    folder=$(dirname "$f")
+    name=build/programs/$(basename "$folder")
     if ! ./cx "$f" -o "$name" 2> "$error_file" || ! gcc -std=c11 -Wall -Wextra -Werror -O2 -DCX_COUNT_ALLOCATIONS -o "$name/program" $(find "$name" -name '*.c') 2>> "$error_file"; then
         echo "FAIL $f doesn't build"; head -10 "$error_file" | sed 's/^/    /'; fail=$((fail+1))
         continue
     fi
-    "$name/program" < "$input" > "$out_file" 2> "$error_file"; status=$?
-    if [ "$status" -eq 0 ] && [ "$(tr -d '\r' < "$out_file")" = "$(tr -d '\r' < "$base.out")" ]; then
-        pass=$((pass+1))
-    else
-        echo "FAIL $f (exit $status)"; sed 's/^/    /' "$error_file"; tr -d '\r' < "$out_file" | diff - "$base.out" | head -10 | sed 's/^/    /'; fail=$((fail+1))
-    fi
+    inputs=$(ls "$folder"/*.in 2> /dev/null)
+    [ -z "$inputs" ] && inputs=/dev/null
+    for input in $inputs; do
+        expected="${input%.in}.out"
+        [ "$input" = /dev/null ] && expected="$folder/main.out"
+        "$name/program" < "$input" > "$out_file" 2> "$error_file"; status=$?
+        if [ "$status" -eq 0 ] && [ "$(tr -d '\r' < "$out_file")" = "$(tr -d '\r' < "$expected")" ]; then
+            pass=$((pass+1))
+        else
+            echo "FAIL $f with $input (exit $status)"; sed 's/^/    /' "$error_file"; tr -d '\r' < "$out_file" | diff - "$expected" | head -10 | sed 's/^/    /'; fail=$((fail+1))
+        fi
+    done
 done
 rm -f "$out_file" "$error_file"
 echo "$pass passed, $fail failed"

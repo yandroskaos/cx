@@ -1,0 +1,393 @@
+// The lexer of fun (fun-lang's c/lexer.c, ported): turns source text into tokens, one at a time, on demand. Its
+// whole state is a Lexer (where it is, and the line and column there), so copying a Lexer is a cheap bookmark the
+// parser can use to look ahead, or restart in the middle of a token (the ">" split rule).
+
+pub type TokenKind = enum
+{
+    end_of_file;
+    error;
+    number;
+    string;
+    identifier;      // name: letters, digits, _ (true and false too: the parser makes them booleans)
+    quoted_name;     // 'name, 'symbol, '. or '.x: a function, operator or accessor as a value
+    tag;             // #name
+    symbol;          // a run of symbol characters <>=+-*/%!&| other than the three below: an operator name
+    arrow;           // =>
+    equals;          // =
+    bar;             // |
+    left_bracket;
+    right_bracket;
+    left_parenthesis;
+    right_parenthesis;
+    left_brace;
+    right_brace;
+    colon;
+    semicolon;
+    underscore;
+    dot;             // .
+    access;          // .x: a field accessor (. stuck to a name)
+    ellipsis;        // ...
+};
+
+pub type Token = struct
+{
+    kind: TokenKind;
+    text: [*]u8;     // a view of the source
+    line: i32;
+    column: i32;
+    message: [*]u8;  // for an error
+};
+
+pub type Lexer = struct
+{
+    source: [*]u8;
+    at: usize;
+    line: i32;
+    column: i32;
+};
+
+pub fn start(source: [*]u8) -> Lexer
+{
+    return Lexer { source = source, at = 0, line = 1, column = 1 };
+}
+
+// Restart the lexer at a position inside a token already scanned (a token can't span lines)
+pub fn restart(lexer: ^Lexer, at: usize, line: i32, column: i32)
+{
+    lexer.at = at;
+    lexer.line = line;
+    lexer.column = column;
+}
+
+// The character offset after the current one, or 0 past the end (C's terminating zero)
+fn peek(lexer: *Lexer, offset: usize) -> u8
+{
+    let at = lexer.at + offset;
+    return if at < lexer.source.length { lexer.source[at] } else { 0 };
+}
+
+// One character forward, keeping the line and column that error messages report
+fn advance(lexer: ^Lexer)
+{
+    if peek(lexer, 0) == '\n'
+    {
+        lexer.line += 1;
+        lexer.column = 1;
+    }
+    else
+    {
+        lexer.column += 1;
+    }
+    lexer.at += 1;
+}
+
+// Characters that make up operator names; a run of them is one token, so <= or ++ are names like any other
+fn is_symbol(character: u8) -> bool
+{
+    return match character { '<', '>', '=', '+', '-', '*', '/', '%', '!', '&', '|' { true } else { false } };
+}
+
+fn is_digit(character: u8) -> bool
+{
+    return match character { '0'..'9' { true } else { false } };
+}
+
+// Names start with a letter (an initial _ is the wildcard, and a name can't start with it) and go on with
+// letters, digits and _
+fn is_name_start(character: u8) -> bool
+{
+    return match character { 'a'..'z', 'A'..'Z' { true } else { false } };
+}
+
+fn is_name_char(character: u8) -> bool
+{
+    return is_name_start(character) || is_digit(character) || character == '_';
+}
+
+// Spaces, // comments and nested /* */ comments. Gives an error's message for an unterminated comment, or an
+// empty one.
+fn skip_blank(lexer: ^Lexer) -> [*]u8
+{
+    loop
+    {
+        let character = peek(lexer, 0);
+        if character == ' ' || character == '\t' || character == '\r' || character == '\n'
+        {
+            advance(lexer);
+        }
+        else if character == '/' && peek(lexer, 1) == '/'
+        {
+            while peek(lexer, 0) != 0 && peek(lexer, 0) != '\n'
+            {
+                advance(lexer);
+            }
+        }
+        else if character == '/' && peek(lexer, 1) == '*'
+        {
+            var depth: i32 = 0;
+            loop
+            {
+                if peek(lexer, 0) == 0
+                {
+                    return "unterminated comment";
+                }
+                if peek(lexer, 0) == '/' && peek(lexer, 1) == '*'
+                {
+                    depth += 1;
+                    advance(lexer);
+                    advance(lexer);
+                }
+                else if peek(lexer, 0) == '*' && peek(lexer, 1) == '/'
+                {
+                    depth -= 1;
+                    advance(lexer);
+                    advance(lexer);
+                }
+                else
+                {
+                    advance(lexer);
+                }
+                if depth == 0
+                {
+                    break;
+                }
+            }
+        }
+        else
+        {
+            return "";
+        }
+    }
+}
+
+// The token from begin to where the lexer is now
+fn make_token(lexer: *Lexer, kind: TokenKind, begin: usize, line: i32, column: i32) -> Token
+{
+    return Token { kind = kind, text = lexer.source[begin..lexer.at], line = line, column = column, message = "" };
+}
+
+fn make_error(lexer: *Lexer, begin: usize, line: i32, column: i32, message: [*]u8) -> Token
+{
+    var token = make_token(lexer, TokenKind.error, begin, line, column);
+    token.message = message;
+    return token;
+}
+
+// The next token. The order of the tests matters: a number comes before the symbols, so -1 is a number while
+// - alone (or a - followed by a space) is the operator. Errors come back as error tokens, never as exits: the
+// parser reports them with their position.
+pub fn next(lexer: ^Lexer) -> Token
+{
+    let error = skip_blank(lexer);
+    let begin = lexer.at;
+    let line = lexer.line;
+    let column = lexer.column;
+    let character = peek(lexer, 0);
+
+    if error.length > 0
+    {
+        return make_error(lexer, begin, line, column, error);
+    }
+    if character == 0
+    {
+        return make_token(lexer, TokenKind.end_of_file, begin, line, column);
+    }
+
+    // Numbers: 12, 3.5, -1 (a . is part of the number only when a digit follows; a - only when stuck to a digit)
+    if is_digit(character) || (character == '-' && is_digit(peek(lexer, 1)))
+    {
+        if character == '-'
+        {
+            advance(lexer);
+        }
+        while is_digit(peek(lexer, 0))
+        {
+            advance(lexer);
+        }
+        if peek(lexer, 0) == '.' && is_digit(peek(lexer, 1))
+        {
+            advance(lexer);
+            while is_digit(peek(lexer, 0))
+            {
+                advance(lexer);
+            }
+        }
+        return make_token(lexer, TokenKind.number, begin, line, column);
+    }
+
+    if is_name_start(character)
+    {
+        while is_name_char(peek(lexer, 0))
+        {
+            advance(lexer);
+        }
+        return make_token(lexer, TokenKind.identifier, begin, line, column);
+    }
+
+    // Strings: no escapes, and they can't span lines, so a missing " is reported on its own line
+    if character == '"'
+    {
+        advance(lexer);
+        while peek(lexer, 0) != 0 && peek(lexer, 0) != '"' && peek(lexer, 0) != '\n'
+        {
+            advance(lexer);
+        }
+        if peek(lexer, 0) != '"'
+        {
+            return make_error(lexer, begin, line, column, "unterminated string");
+        }
+        advance(lexer);
+        return make_token(lexer, TokenKind.string, begin, line, column);
+    }
+
+    // #name
+    if character == '#'
+    {
+        advance(lexer);
+        if !is_name_start(peek(lexer, 0))
+        {
+            return make_error(lexer, begin, line, column, "a tag needs a name after #");
+        }
+        while is_name_char(peek(lexer, 0))
+        {
+            advance(lexer);
+        }
+        return make_token(lexer, TokenKind.tag, begin, line, column);
+    }
+
+    // 'name, 'symbol, '.
+    if character == '\''
+    {
+        advance(lexer);
+        if is_name_start(peek(lexer, 0))
+        {
+            while is_name_char(peek(lexer, 0))
+            {
+                advance(lexer);
+            }
+        }
+        else if is_symbol(peek(lexer, 0))
+        {
+            while is_symbol(peek(lexer, 0))
+            {
+                advance(lexer);
+            }
+        }
+        else if peek(lexer, 0) == '.'
+        {
+            advance(lexer);
+            while is_name_char(peek(lexer, 0))
+            {
+                advance(lexer); // '.x: an accessor
+            }
+        }
+        else
+        {
+            return make_error(lexer, begin, line, column, "' needs a function or operator name after it");
+        }
+        return make_token(lexer, TokenKind.quoted_name, begin, line, column);
+    }
+
+    // A run of symbols: =>, = and | are punctuation, anything else is an operator name
+    if is_symbol(character)
+    {
+        while is_symbol(peek(lexer, 0))
+        {
+            advance(lexer);
+        }
+        var token = make_token(lexer, TokenKind.symbol, begin, line, column);
+        if token.text.length == 2 && token.text[0] == '=' && token.text[1] == '>'
+        {
+            token.kind = TokenKind.arrow;
+        }
+        else if token.text.length == 1 && character == '='
+        {
+            token.kind = TokenKind.equals;
+        }
+        else if token.text.length == 1 && character == '|'
+        {
+            token.kind = TokenKind.bar;
+        }
+        return token;
+    }
+
+    if character == '.'
+    {
+        if peek(lexer, 1) == '.' && peek(lexer, 2) == '.'
+        {
+            advance(lexer);
+            advance(lexer);
+            advance(lexer);
+            return make_token(lexer, TokenKind.ellipsis, begin, line, column);
+        }
+        advance(lexer);
+        if is_name_start(peek(lexer, 0))
+        {
+            // .x
+            while is_name_char(peek(lexer, 0))
+            {
+                advance(lexer);
+            }
+            return make_token(lexer, TokenKind.access, begin, line, column);
+        }
+        return make_token(lexer, TokenKind.dot, begin, line, column);
+    }
+
+    // Single-character punctuation
+    advance(lexer);
+    let kind = match character
+    {
+        '[' { TokenKind.left_bracket }
+        ']' { TokenKind.right_bracket }
+        '(' { TokenKind.left_parenthesis }
+        ')' { TokenKind.right_parenthesis }
+        '{' { TokenKind.left_brace }
+        '}' { TokenKind.right_brace }
+        ':' { TokenKind.colon }
+        ';' { TokenKind.semicolon }
+        '_'
+        {
+            if is_name_char(peek(lexer, 0))
+            {
+                return make_error(lexer, begin, line, column, "names can't start with _");
+            }
+            TokenKind.underscore
+        }
+        else
+        {
+            return make_error(lexer, begin, line, column, "unknown character");
+        }
+    };
+    return make_token(lexer, kind, begin, line, column);
+}
+
+// How a kind of token reads in an error message: "expected a name", "expected ';'"
+pub fn kind_name(kind: TokenKind) -> [*]u8
+{
+    return match kind
+    {
+        end_of_file { "the end of the file" }
+        error { "an error" }
+        number { "a number" }
+        string { "a string" }
+        identifier { "a name" }
+        quoted_name { "a 'name" }
+        tag { "a tag" }
+        symbol { "an operator" }
+        arrow { "'=>'" }
+        equals { "'='" }
+        bar { "'|'" }
+        left_bracket { "'['" }
+        right_bracket { "']'" }
+        left_parenthesis { "'('" }
+        right_parenthesis { "')'" }
+        left_brace { "'{'" }
+        right_brace { "'}'" }
+        colon { "':'" }
+        semicolon { "';'" }
+        underscore { "'_'" }
+        dot { "'.'" }
+        access { "an accessor" }
+        ellipsis { "'...'" }
+    };
+}

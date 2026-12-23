@@ -1,0 +1,69 @@
+2:1 a number -1
+2:4 an operator -
+2:6 a number 1
+2:8 a name x
+2:9 a number -1
+2:12 a number 3.5
+2:16 a number 3
+2:17 '.' .
+2:19 a number 12
+2:21 an accessor .x
+2:24 a number 007
+3:1 an accessor .x
+3:4 '.' .
+3:6 '...' ...
+3:10 '.' .
+3:11 '.' .
+3:13 a name a
+3:14 an accessor .b
+4:1 a 'name 'name
+4:7 a 'name 'snake_case2
+4:20 a 'name '+
+4:23 a 'name '<=
+4:27 a 'name '.
+4:30 a 'name '.field
+5:1 a tag #tag
+5:6 a tag #Tag_2
+5:13 '=>' =>
+5:16 '=' =
+5:18 '|' |
+5:20 an operator ==
+5:23 an operator ||
+5:26 an operator =>>
+5:30 an operator ++
+5:33 an operator <>
+5:36 an operator %
+5:38 an operator !
+5:40 an operator &
+6:1 '[' [
+6:3 ']' ]
+6:5 '(' (
+6:7 ')' )
+6:9 '{' {
+6:11 '}' }
+6:13 ':' :
+6:15 ';' ;
+6:17 '_' _
+6:19 an error _ (names can't start with _)
+6:20 a name x
+7:1 a name true
+7:6 a name false
+7:12 a name name_with_digits9
+8:46 a name after
+9:1 a string "a string"
+9:12 a string "with // no comment"
+9:33 a string ""
+10:1 an error "unterminated (unterminated string)
+11:1 an error # (a tag needs a name after #)
+11:3 a name alone
+12:1 an error ' (' needs a function or operator name after it)
+12:3 a name alone
+13:1 a name x_
+13:4 a name y__z
+14:1 an error @ (unknown character)
+14:3 an error ~ (unknown character)
+14:5 an error ` (unknown character)
+14:7 an error \ (unknown character)
+14:9 an error $ (unknown character)
+16:1 an error  (unterminated comment)
+16:1 the end of the file 

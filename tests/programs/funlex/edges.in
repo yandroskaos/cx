@@ -1,0 +1,15 @@
+// Every corner of the lexer: numbers and minus, dots, quoted names, tags, punctuation, comments, and each error
+-1 - 1 x-1 3.5 3. 12.x 007
+.x . ... .. a.b
+'name 'snake_case2 '+ '<= '. '.field
+#tag #Tag_2 => = | == || =>> ++ <> % ! &
+[ ] ( ) { } : ; _ _x
+true false name_with_digits9
+/* a comment /* nested */ still a comment */ after
+"a string" "with // no comment" ""
+"unterminated
+# alone
+' alone
+x_ y__z
+@ ~ ` \ $
+/* never closed /* */

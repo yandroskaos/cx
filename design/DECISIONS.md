@@ -1068,6 +1068,41 @@ holding the pointer (C doesn't turn function pointers into `void*`).
 2. **A fn value's context is its variable's address**, or a temporary's for any other value (`each(pick(true))`),
    which lasts as long as the call.
 
+### The fifth milestone (2026-12-23)
+
+A port of fun-lang's lexer (`c/lexer.c`, `lexer.h`), the first real program: `tests/programs/funlex/`, with
+`lexer.cx` (`pub type TokenKind`, `Token`, `Lexer`; `pub fn start`, `next`, `restart`, `kind_name`) and `main.cx`
+(a fun source on stdin, one token a line: `line:column kind text`, and an error's message). It must print what
+fun-lang's C lexer prints: a small C driver of the original, run once, gives the expected output, so the Cx
+repository doesn't depend on fun-lang. The inputs: fun-lang's `prelude.fun` as it is, and `edges.fun` for every
+corner (`-1` and `- 1`, `3.5` and `3.`, `.x` `.` `...`, quoted names, tags, nested comments, every error).
+
+1. **A faithful port**: the same tokens, order of tests, messages and laziness (a copyable `Lexer` is a bookmark), so
+   the outputs compare; it shows how hand-written C reads in Cx, and what Cx lacks.
+2. **Positions are indices**: `at: usize` into a `[*]u8` source; a token's text is a `[*]u8` of it; line and column
+   are `i32`; `restart` takes an index.
+3. **C's `position[1]` is `peek(lexer, 1)`**: 0 past the end, as C's terminating zero, with every read checked.
+4. **`<ctype.h>` and `strchr` become `match` on `u8`** (`'a'..'z', 'A'..'Z'`): the same for ASCII, which fun's sources are.
+5. **An error stays a token** (`TokenKind.error`, with a `message: [*]u8`), not a Cx error: fun's parser reports it with
+   its position, and decides when to stop.
+6. **`main` reads stdin whole into an owned buffer** that grows with `resize`, freed at the end (counted, as every
+   program test).
+7. **What Cx lacks for the port is proposed then, one point at a time**: a fix in the transpiler (with its tests) or a
+   way around it in the port, as agreed.
+8. **Later**: more of fun-lang's C (its parser, its VM).
+
+### Found porting the lexer (2026-12-23)
+
+1. **`buffer = resize(buffer, buffer.length * 2)` stays an error**: arguments go left to right, so `buffer` is moved
+   before `buffer.length` is read. One more line (`let size = buffer.length * 2;`) says it.
+2. **No shadowing covers a module's functions too**: a parameter can't be `start` beside `pub fn start` (renamed
+   `begin`). That's what the rule is for.
+3. **A `match` value with one arm and `else`, both plain values, is `condition ? a : b`** in C, as an `if` value is;
+   and `? true : false` is the condition alone. So a character's class (`match c { 'a'..'z' { true } else { false } }`)
+   reads as C's `c >= 'a' && c <= 'z'`.
+4. **Later**: leaving out a check the code has made already (`at < length` before `source[at]`), which needs facts about
+   indices in the checker.
+
 ## Open
 
 - Implementation: a fallback for overflow checks where there are no gcc/clang builtins (C23's `ckd_add`, or emitted

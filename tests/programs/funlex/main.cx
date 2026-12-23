@@ -1,0 +1,50 @@
+// Milestone 5: fun-lang's lexer, ported. Reads a fun source from stdin and prints its tokens, one a line:
+// line:column kind text (and an error's message), up to the end of the file (every error moves past a character
+// at least, so it goes on after one).
+use lexer;
+
+extern "stdio.h"
+{
+    type FILE;
+    let stdin: ^FILE;
+    fn fread(buffer: ^void, size: usize, count: usize, stream: ^FILE) -> usize;
+    fn printf(format: *c_char, ...) -> c_int;
+}
+
+fn main()
+{
+    // The whole input, in a buffer that doubles as it fills
+    var buffer = new [4096]u8;
+    var length: usize = 0;
+    loop
+    {
+        if length == buffer.length
+        {
+            let size = buffer.length * 2;
+            buffer = resize(buffer, size);
+        }
+        let read = fread(buffer[length..].items, 1, buffer.length - length, stdin);
+        if read == 0
+        {
+            break;
+        }
+        length += read;
+    }
+    defer free(buffer);
+    var scanner = lexer.start(buffer[..length]);
+    loop
+    {
+        let token = lexer.next(&scanner);
+        let name = lexer.kind_name(token.kind);
+        printf("%d:%d %.*s %.*s", token.line as c_int, token.column as c_int, name.length as c_int, name.items, token.text.length as c_int, token.text.items);
+        if token.kind == lexer.TokenKind.error
+        {
+            printf(" (%.*s)", token.message.length as c_int, token.message.items);
+        }
+        printf("\n");
+        if token.kind == lexer.TokenKind.end_of_file
+        {
+            break;
+        }
+    }
+}
