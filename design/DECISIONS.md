@@ -686,13 +686,48 @@ export fn checksum(data: [*]u8) -> u32 { ... }             // in the generated h
 5. **Reading C headers automatically comes later**, as a tool (like Zig's `translate-c`); hand declarations first,
    since they also say what C doesn't.
 
+### Modules and main (2026-12-23)
+
+```
+use lexer;                                    // lexer.cx, next to this file
+use vm.heap;                                  // vm/heap.cx
+
+pub fn parse(source: [*]u8) -> @Tree fails ParseError
+{
+    token := lexer.next(source);              // C: lexer_next(source)
+    ...
+}
+fn skip_spaces(text: [*]u8) -> usize { ... } // C: static skip_spaces(...)
+
+fn main(arguments: [*][*]u8) fails Error { ... }
+```
+
+1. **A file is a module**; folders only group files. Each `.cx` becomes one `.c` and one `.h`. Why: the unit C
+   already has.
+2. **`use name;` brings in every `pub` name of a module, always qualified: `lexer.next`.** No importing a subset.
+   Why: names can't collide (adding a `pub` name never breaks another module), a use says where it comes from,
+   and it reads as the C name with `.` for `_`. (An alias, `use p = compiler.parser;`, only if real code asks.)
+3. **Names are private by default; `pub` makes them visible to other modules.** A private name is `static` in C.
+   Why: C's default (everything visible to the whole program) is the wrong one. `export fn` is for C callers.
+4. **In C, a `pub` name gets its module's path as a prefix** (`lexer_next`, `vm_heap_collect`); a private one keeps
+   its bare name; an `export fn` keeps the name C asked for.
+5. **Declaration order doesn't matter, and modules may import each other in a cycle**: the transpiler emits the
+   prototypes and forward declarations C needs.
+6. **The transpiler sees the whole program at once**: error numbers are assigned once for the program (by name),
+   generated types and the runtime support (checks, `cx_allocate`, overflow fallbacks) go once into a shared
+   `cx.h`, and generics will see every use. It only rewrites a `.c` whose content changed, so `make` still
+   recompiles only what changed. Libraries are used as source (Go, Zig); binaries go through `export fn`.
+7. **`main` has three forms**: `fn main()` (exits with 0), `fn main(arguments: [*][*]u8) -> u8` (the exit code), and
+   `... fails Error` (an escaping error prints `error: <name>` to stderr and exits with 1). Arguments are optional.
+   The generated C `main(argc, argv)` builds the slices, one allocation at startup.
+8. **Globals are initialized only by constant expressions** (what C allows for statics): no initialization-order
+   problems; what needs computing goes at the start of `main`.
+9. **A failed check prints its message and calls `abort()`**: a core dump, and the debugger stops there.
+
 ## Open
 
-- `main` and how a program starts (with modules).
-- Modules and error numbers: compiling the whole program at once (one number per error name, as Zig), or file by
-  file (numbers from a hash of the name, collisions checked).
 - Implementation: overflow checks through C23's `ckd_add` and friends, gcc/clang builtins, or emitted fallbacks;
-  include guards for generated types (`Slice_T`, closures) across C files.
+  generated types (`Slice_T`, closures) in the shared `cx.h`.
 - The rest of the expressions: operators and their precedence, calls, `as` casts.
-- The rest of SKETCH.md: generics, modules, conversions, uniform calls.
+- The rest of SKETCH.md: generics, conversions, uniform calls.
 - The first milestone.

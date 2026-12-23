@@ -34,4 +34,5 @@ for zeros) and `defer` (block-scoped, copied before every exit), and errors
 (`error { }` sets, `fails E`, `try`/`catch`, `errdefer`), and sum types (`enum` with data, `match` narrowing the
 name, arms as blocks). 2026-12-23: fixes after reviewing the whole (labels and casts,
 struct literals in heads, outermost narrowing, no owners as items, untyped constant lets, left-to-right), unsafe (a closed list, every
-other check stays on) and interop (`extern "header"` blocks, safe calls, `export fn`). The rest of `design/SKETCH.md` is still a proposal.
+other check stays on) and interop (`extern "header"` blocks, safe calls, `export fn`), modules and main (a file is a module,
+`use` qualified, `pub`, whole program, three forms of `main`). The rest of `design/SKETCH.md` is still a proposal.
