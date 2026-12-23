@@ -93,6 +93,7 @@ struct Node
     bool parenthesized; // an expression written in ( ): exempt from the rules about mixing operators
     // Filled by the checker
     struct Type const* type; // an expression's type, after the conversion its use asked for
+    struct Type const* converted_from; // its type before that conversion, if one changed it
     struct Symbol* symbol;   // what a name refers to; a declaration's own symbol
     Constant constant;       // a constant expression's value
     union

@@ -1,0 +1,26 @@
+type Point = struct { x: i32; y: i32; };
+fn read(p: *Point) -> i32 { return p.x; }
+fn read_items(s: [*]i32) -> usize { return s.length; }
+fn read_rows(rows: [*][*]i32) -> usize { return rows.length; }
+fn read_pointers(p: **i32) -> i32 { return **p; }
+fn opaque(p: *void) { }
+fn conversions(var point: Point, items: [^]i32, rows: [*][^]i32, pp: ^^i32, maybe: ?^Point)
+{
+    read(&point);
+    read_items(items);
+    read_items(items[1..]);
+    read_rows(rows);
+    read_pointers(pp);
+    opaque(&point);
+    opaque(pp);
+    let fixed: [3]i32 = [1, 2, 3];
+    read_items(fixed[..]);
+    var buffer: [8]i32 = [..];
+    read_items(buffer[2..5]);
+    var first: usize = 1;
+    read_items(buffer[first..]);
+    read_items(items[first..first + 1]);
+    s: [*]u8 = "a \"quoted\" line\n\x01F??";
+    other: ?*Point = maybe;
+    nothing: ?*Point = null;
+}

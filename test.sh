@@ -1,6 +1,7 @@
 #!/bin/sh
 # Tests, named after what they cover.
 # Lexer: tests/lexer, with cx --tokens. Parser: tests/parser, with cx --tree. Checker: tests/checker, with cx --check.
+# Emitter: tests/emitter, with cx --c (and gcc must take the C). Programs: tests/programs, built and run.
 cd "$(dirname "$0")"
 pass=0; fail=0
 out_file=$(mktemp)
@@ -29,6 +30,44 @@ run() {
 run tests/lexer --tokens tokens
 run tests/parser --tree tree
 run tests/checker --check tree
+run tests/emitter --c c
+
+# The emitter's expected C must compile, warnings as errors (unused names aside: the tests are fragments)
+mkdir -p build/tests
+cp runtime/cx.h build/tests/cx.h
+for f in tests/emitter/*.c; do
+    if gcc -std=c11 -Wall -Wextra -Werror -Wno-unused-function -Wno-unused-variable -Wno-unused-but-set-variable \
+        -Wno-unused-parameter -Ibuild/tests -c -o build/tests/emitter.o "$f" 2> "$error_file"; then
+        pass=$((pass+1))
+    else
+        echo "FAIL $f doesn't compile"; head -10 "$error_file" | sed 's/^/    /'; fail=$((fail+1))
+    fi
+done
+
+# Each tests/programs/NAME.cx is built (warnings as errors) and run, with NAME.in as stdin if there is one: it
+# must print NAME.out, or, with a NAME.fail instead, stop with that message on stderr
+for f in tests/programs/*.cx; do
+    base=${f%.cx}
+    name=build/tests/$(basename "$base")
+    input=/dev/null
+    [ -f "$base.in" ] && input="$base.in"
+    if ! ./cx "$f" -o "$name.c" 2> "$error_file" || ! gcc -std=c11 -Wall -Wextra -Werror -O2 -o "$name" "$name.c" 2>> "$error_file"; then
+        echo "FAIL $f doesn't build"; head -10 "$error_file" | sed 's/^/    /'; fail=$((fail+1))
+        continue
+    fi
+    "$name" < "$input" > "$out_file" 2> "$error_file"; status=$?
+    if [ -f "$base.fail" ]; then
+        if [ "$status" -ne 0 ] && [ "$(tr -d '\r' < "$error_file")" = "$(tr -d '\r' < "$base.fail")" ]; then
+            pass=$((pass+1))
+        else
+            echo "FAIL $f (exit $status)"; sed 's/^/    /' "$error_file"; fail=$((fail+1))
+        fi
+    elif [ "$status" -eq 0 ] && [ "$(tr -d '\r' < "$out_file")" = "$(tr -d '\r' < "$base.out")" ]; then
+        pass=$((pass+1))
+    else
+        echo "FAIL $f (exit $status)"; sed 's/^/    /' "$error_file"; tr -d '\r' < "$out_file" | diff - "$base.out" | head -10 | sed 's/^/    /'; fail=$((fail+1))
+    fi
+done
 rm -f "$out_file" "$error_file"
 echo "$pass passed, $fail failed"
 [ "$fail" -eq 0 ]

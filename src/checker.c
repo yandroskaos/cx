@@ -440,7 +440,19 @@ static void require_value(Node const* const node)
 }
 
 // The node's value used as a target: untyped constants take the type (and must fit), the rest must convert
+static void convert_type(Node* const node, Type const* const target);
+
 static void convert(Node* const node, Type const* const target)
+{
+    Type const* const from = node->type;
+    convert_type(node, target);
+    if (node->type != from)
+    {
+        node->converted_from = from;
+    }
+}
+
+static void convert_type(Node* const node, Type const* const target)
 {
     Type const* const from = node->type;
     char found[TEXT_SIZE] = {0};

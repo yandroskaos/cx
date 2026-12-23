@@ -1,0 +1,18 @@
+extern "stdio.h"
+{
+    fn printf(format: *c_char, ...) -> c_int;
+}
+
+fn doubled(values: [3]i32) -> [3]i32
+{
+    var result = values;
+    for ^value in result { *value *= 2; }
+    return result;
+}
+
+fn main()
+{
+    let original: [3]i32 = [1, 2, 3];
+    twice := doubled(original);
+    printf("%d %d %d / %d\n", twice[0] as c_int, twice[1] as c_int, twice[2] as c_int, original[2] as c_int);
+}

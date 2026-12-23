@@ -1,0 +1,23 @@
+extern "stdio.h"
+{
+    fn puts(text: *c_char) -> c_int;
+}
+type Inner = struct { values: [2]u8; name: [*]u8; };
+type Outer = struct { inner: Inner; scale: f32; flag: bool; next: ?*Outer; };
+LIMIT := 100;
+let NAME := "global";
+var counter: u64 = 18446744073709551615;
+let minimum: i64 = -9223372036854775808;
+let small: i32 = -2147483648;
+let ratio: f64 = 1.0 / 3;
+let origin: Outer = Outer { inner = Inner { values = [1, 2], name = "origin" }, scale = 0.5, flag = true, next = null };
+let empty: Outer = Outer { .. };
+let table: [4]i16 = [-1, LIMIT, ..];
+fn make(scale: f32) -> Outer
+{
+    puts(NAME);
+    var made = Outer { inner = Inner { values = [..], name = NAME }, scale = scale, .. };
+    made.inner.values[1] = 'x';
+    made.flag = LIMIT > 10;
+    return made;
+}

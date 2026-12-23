@@ -1,0 +1,27 @@
+fn operations(a: i32, b: i32, c: u8, d: u64, e: f64, n: u32) -> i32
+{
+    var x: i32 = a + b * 2 - 1;
+    x = x / 4 + x / b + x % b;
+    x += a;
+    x -= 1;
+    x *= -a;
+    x /= 3;
+    x &= 0xFF;
+    x <<= 2;
+    x >>= n;
+    var y: u8 = c +% 1;
+    y = c *% c -% 1;
+    y = ~c << 2;
+    y = (c >> 1) | (c & 3);
+    z: u64 = d *% 1099511628211 ^ d << 7;
+    w: u64 = d << n;
+    f: f64 = e * 2.5 - e / 3;
+    g := -e;
+    h := a as u8;
+    i := c as i32;
+    j := d as u32;
+    k := e as i64;
+    l := n as f32;
+    m := a < b && (c == 0 || d != 1);
+    return x + (y as i32) + (h as i32) + i;
+}

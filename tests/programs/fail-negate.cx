@@ -1,0 +1,7 @@
+extern "stdio.h"
+{
+    fn printf(format: *c_char, ...) -> c_int;
+}
+
+fn f(a: i8) -> i8 { return -a; }
+fn main() { printf("%d\n", f(-128) as c_int); }

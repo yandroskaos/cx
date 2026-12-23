@@ -1,0 +1,1 @@
+tests/programs/fail-cast-float.cx:6:32: doesn't fit in i32

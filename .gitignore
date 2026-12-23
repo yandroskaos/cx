@@ -1,4 +1,5 @@
 /cx
 /cx.exe
 /src/*.o
+/src/runtime.c
 /build/

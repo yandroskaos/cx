@@ -1,0 +1,7 @@
+extern "stdio.h"
+{
+    fn printf(format: *c_char, ...) -> c_int;
+}
+
+fn f(a: u32, b: u32) -> u32 { return a << b; }
+fn main() { printf("%d\n", f(1, 32) as c_int); }

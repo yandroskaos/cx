@@ -1,0 +1,60 @@
+// Milestone 1: the lines, words and bytes of stdin, and its FNV-1a hash
+extern "stdio.h"
+{
+    type FILE;
+    let stdin: ^FILE;
+    fn fread(buffer: ^u8, size: usize, count: usize, stream: ^FILE) -> usize;
+    fn printf(format: *c_char, ...) -> c_int;
+}
+
+type Counts = struct
+{
+    lines: usize;
+    words: usize;
+    bytes: usize;
+    hash: u64;
+    in_word: bool;
+};
+
+fn is_space(byte: u8) -> bool
+{
+    return byte == ' ' || byte == '\t' || byte == '\n' || byte == '\r';
+}
+
+fn count(counts: ^Counts, data: [*]u8)
+{
+    for byte in data
+    {
+        counts.bytes += 1;
+        counts.hash = (counts.hash ^ byte as u64) *% 1099511628211;
+        if byte == '\n'
+        {
+            counts.lines += 1;
+        }
+        if is_space(byte)
+        {
+            counts.in_word = false;
+        }
+        else if !counts.in_word
+        {
+            counts.in_word = true;
+            counts.words += 1;
+        }
+    }
+}
+
+fn main()
+{
+    var counts = Counts { hash = 14695981039346656037, .. };
+    var buffer: [4096]u8 = [..];
+    loop
+    {
+        read := fread(&buffer[0], 1, buffer.length, stdin);
+        if read == 0
+        {
+            break;
+        }
+        count(&counts, buffer[0..read]);
+    }
+    printf("%zu %zu %zu %016llx\n", counts.lines, counts.words, counts.bytes, counts.hash as c_ulonglong);
+}

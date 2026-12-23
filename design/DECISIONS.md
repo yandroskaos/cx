@@ -788,8 +788,26 @@ every check of what it covers in place.
 8. **Only a call stands alone as a statement**, and its result may be dropped (`printf`).
 9. **A `loop` with no `break` out of it counts as returning**: `fn f() -> i32 { loop { } }` is fine.
 
+### Details settled writing the emitter (2026-12-23)
+
+1. **Generated names**: `Slice_u8`, `SliceMut_u8`, `Array4096_u8`, `Fn_i32_to_bool`; helpers `Slice_u8_of`,
+   `Slice_u8_at`, and conversions like `Slice_i32_from_SliceMut_i32`.
+2. **`[N]T` is a struct holding the C array** (`buffer.items[i]`): arrays are values, assigned, passed and returned.
+3. **Overflow checks use gcc/clang's `__builtin_*_overflow`** (in `cx.h`); other compilers have no fallback yet.
+4. **Left to right**: an operand with a call in it goes into a temporary when a later operand has a call too
+   (`f() + g()`, arguments, `a && f() + g()` keeping the short circuit). Known gaps: a plain read beside a call
+   isn't held (`x + f()`, with `f` changing `x` through a pointer), and a failed check may stop the program
+   before a call to its left has run.
+5. **Untyped constants have no C declaration**: each use gets the value (a string constant, its literal).
+6. **C keywords and the headers' macros get a trailing `_`** (`int_`, `errno_`); names starting with `cx_` are
+   the generated ones, so a program's `cx_value` becomes `cx_value_`.
+7. **Cx's `main` is C's `main`**, with `return 0` added to the form without a result.
+8. **`pub` is like a private name for now** (`static`, bare), until there are modules.
+9. **Loops evaluate a range's ends, or the slice, once**; an array is walked in place, not copied.
+10. **No `#line` directives**: the C stays easy to read (debuggers show the C).
+
 ## Open
 
-- Implementation: overflow checks through C23's `ckd_add` and friends, gcc/clang builtins, or emitted fallbacks;
-  generated types (`Slice_T`, closures) in the shared `cx.h`.
+- Implementation: a fallback for overflow checks where there are no gcc/clang builtins (C23's `ckd_add`, or emitted
+  code); generated types (`Slice_T`, closures) in the shared `cx.h` once there are modules (in one file's C for now).
 - The rest of SKETCH.md: generics, conversions, uniform calls.

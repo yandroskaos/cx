@@ -1,0 +1,10 @@
+extern "stdio.h"
+{
+    fn printf(format: *c_char, ...) -> c_int;
+}
+
+fn main(arguments: [*][*]u8) -> u8
+{
+    printf("%zu %d\n", arguments.length, (arguments[0].length > 0) as c_int);
+    return 0;
+}

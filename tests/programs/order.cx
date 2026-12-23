@@ -1,0 +1,23 @@
+extern "stdio.h"
+{
+    fn printf(format: *c_char, ...) -> c_int;
+}
+
+fn trace(n: i32) -> i32 { printf("%d ", n as c_int); return n; }
+fn three(a: i32, b: i32, c: i32) -> i32 { return a * 100 + b * 10 + c; }
+fn yes(n: i32) -> bool { printf("yes%d ", n as c_int); return true; }
+fn no(n: i32) -> bool { printf("no%d ", n as c_int); return false; }
+
+fn main()
+{
+    sum := trace(1) + trace(2) * trace(3);
+    printf("= %d\n", sum as c_int);
+    n := three(trace(4), trace(5), trace(6));
+    printf("= %d\n", n as c_int);
+    if no(1) && trace(2) + trace(9) == 0 { }
+    if (yes(3) && (trace(7) + trace(8) == 15)) || no(4) { printf("taken "); }
+    printf("\n");
+    var count: i32 = 0;
+    while trace(count) + trace(0) < 2 : count += 1 { }
+    printf("\n");
+}

@@ -1,0 +1,7 @@
+extern "stdio.h"
+{
+    fn printf(format: *c_char, ...) -> c_int;
+}
+
+fn f(a: f64) -> i32 { return a as i32; }
+fn main() { printf("%d\n", f(1e10) as c_int); }

@@ -1,0 +1,10 @@
+type int = struct { char: i32; };
+fn static(double: int) -> i32 { return double.char; }
+fn cx_value(errno: i32) -> i32 { return errno; }
+fn twice() -> i32
+{
+    for i in 0..2 as outer { for j in 0..2 { if j == 1 { break outer; } } }
+    for i in 0..2 as outer { for j in 0..2 { if j == 1 { continue outer; } } }
+    return static(int { char = 1 }) + cx_value(2);
+}
+fn spin() -> i32 { loop { } }

@@ -1,0 +1,1 @@
+tests/programs/fail-shift.cx:6:40: shift by the width or more

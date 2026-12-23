@@ -1,0 +1,39 @@
+extern "stdio.h"
+{
+    fn printf(format: *c_char, ...) -> c_int;
+}
+
+fn start(n: i64) -> i64 { return n; }
+
+fn main()
+{
+    for i in 0..5 reversed { printf("%td ", i); }
+    printf("\n");
+    for i in start(-2)..start(2) reversed { printf("%lld ", i as c_longlong); }
+    printf("\n");
+    var values: [5]i32 = [10, 20, 30, 40, 50];
+    for ^value in values { *value += 1; }
+    for index, value in values[1..4]
+    {
+        if index == 1 { continue; }
+        printf("%zu:%d ", index, value as c_int);
+    }
+    printf("\n");
+    var rows: [3][3]u8 = [[1, 2, 3], [4, 0, 6], [7, 8, 9]];
+    for row in rows as outer
+    {
+        for cell in row
+        {
+            if cell == 0 { break outer; }
+            printf("%d ", cell as c_int);
+        }
+    }
+    printf("\n");
+    var step: i32 = 0;
+    while step < 10 : step += 3
+    {
+        if step == 3 { continue; }
+        printf("%d ", step as c_int);
+    }
+    printf("\n");
+}

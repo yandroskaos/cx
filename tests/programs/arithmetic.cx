@@ -1,0 +1,24 @@
+extern "stdio.h"
+{
+    fn printf(format: *c_char, ...) -> c_int;
+}
+
+fn wrap(a: u8, b: u8) -> u8 { return a +% b; }
+fn wrap_multiply(a: u16, b: u16) -> u16 { return a *% b; }
+fn wrap_signed(a: i8, b: i8) -> i8 { return a +% b; }
+fn shift(a: u8, n: u32) -> u8 { return a << n; }
+fn halve(a: i32) -> i32 { return a / 2; }
+fn rest(a: i32, b: i32) -> i32 { return a % b; }
+fn narrow(a: i64) -> i16 { return a as i16; }
+fn whole(a: f64) -> i32 { return a as i32; }
+fn flip(a: u8) -> u8 { return ~a; }
+
+fn main()
+{
+    printf("%d %d %d\n", wrap(250, 10) as c_int, wrap_multiply(65535, 65535) as c_int, wrap_signed(127, 1) as c_int);
+    printf("%d %d %d\n", shift(255, 4) as c_int, halve(-7) as c_int, rest(-7, 2) as c_int);
+    printf("%d %d %d\n", narrow(-300) as c_int, whole(-2.9) as c_int, flip(0x0F) as c_int);
+    var total: u64 = 1;
+    for i in 1..(21 as u64) { total *= i; }
+    printf("%llu\n", total as c_ulonglong);
+}
