@@ -9,6 +9,8 @@
 #include <stdbool.h>
 #include <stddef.h>
 
+struct Module; // program.h
+
 struct Node;
 typedef struct Node Node;
 struct Type;
@@ -298,7 +300,8 @@ struct Node
 
         struct
         {
-            Token const* token; // a name or a literal
+            Token const* token;    // a name or a literal
+            struct Module* module; // a name reached through its module (lexer.next): that module
         } leaf;
         struct
         {

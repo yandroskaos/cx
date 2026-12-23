@@ -1,0 +1,50 @@
+// Milestone 4: the calculator of milestone 3, in modules. Each line of stdin is an arithmetic expression: it
+// prints its value, or the name of what's wrong with it, and at the end how many were wrong.
+use parser;
+
+extern "stdio.h"
+{
+    type FILE;
+    let stdin: ^FILE;
+    fn fgets(buffer: ^c_char, size: c_int, stream: ^FILE) -> ?^c_char;
+    fn printf(format: *c_char, ...) -> c_int;
+}
+
+// Each line of stdin, without its newline
+fn each_line(visit: closure([*]u8))
+{
+    var buffer: [256]u8 = [..];
+    loop
+    {
+        let read = unsafe { fgets(buffer[..].items as ^c_char, 256, stdin) };
+        if read == null
+        {
+            break;
+        }
+        let text = unsafe { from_c_string(buffer[..].items) };
+        let ends = text.length > 0 && text[text.length - 1] == '\n';
+        visit(if ends { text[..text.length - 1] } else { text });
+    }
+}
+
+fn main()
+{
+    var wrong: i32 = 0;
+    each_line(fn(text: [*]u8)
+    {
+        let value = parser.calculate(text) catch problem
+        {
+            let name: *c_char = match problem
+            {
+                syntax { "syntax" }
+                divide_by_zero { "divide_by_zero" }
+                overflow { "overflow" }
+            };
+            printf("%s\n", name);
+            wrong += 1;
+            return;
+        };
+        printf("%lld\n", value as c_longlong);
+    });
+    printf("%d wrong\n", wrong as c_int);
+}

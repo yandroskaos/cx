@@ -1,0 +1,2 @@
+use tools;
+fn main() { tools.nothing(); }

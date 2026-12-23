@@ -5,6 +5,7 @@
 
 #include "arena.h"
 #include "ast.h"
+#include "program.h"
 #include "types.h"
 
 enum SymbolKind
@@ -13,6 +14,7 @@ enum SymbolKind
     SYMBOL_FUNCTION,
     SYMBOL_VARIABLE,
     SYMBOL_CONSTANT, // a let whose value is a constant expression: untyped until used
+    SYMBOL_MODULE,   // a use's last name (module is the one it names), or a path's first name (module is null)
 };
 typedef enum SymbolKind SymbolKind;
 
@@ -44,10 +46,11 @@ struct Symbol
     Symbol* lent_from; // a local view of this owner's memory: unusable once that owner is used up
     unsigned lent_generation; // which of the owner's values it views
     Resolution resolution;
-    Symbol* next; // the next symbol of its scope
+    Module* module; // the module it's declared in; for SYMBOL_MODULE, the one it names
+    Symbol* next;   // the next symbol of its scope
 };
 
-// Checks the whole file; its nodes get their types and symbols
-void check(Node* const file, Arena* const arena, char const* const strings);
+// Checks the whole program, every module; their nodes get their types and symbols
+void check(Program* const program, Arena* const arena);
 
 #endif

@@ -1,0 +1,2 @@
+use shapes;
+fn main() { let p = shapes.Point { x = 1 }; }

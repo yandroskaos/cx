@@ -1,0 +1,1 @@
+tests/modules/error-missing/main.cx:1:1: error: no module nowhere: tests/modules/error-missing/nowhere.cx isn't there

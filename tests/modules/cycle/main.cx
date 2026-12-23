@@ -1,0 +1,12 @@
+// Modules that use each other (a cycle), each with a private type of the same name
+use tree;
+use forest;
+
+fn main()
+{
+    let one = tree.Node { value = 1, next = null };
+    let all = forest.Forest { first = &one, count = 1 };
+    let total = tree.sum(&all) + forest.size(&one);
+    let kind = tree.Kind.leaf;
+    let shade = forest.Color.green(3);
+}

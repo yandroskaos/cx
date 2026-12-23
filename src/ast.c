@@ -403,6 +403,10 @@ static void print_node(Node const* const node, size_t const depth, char const* c
     {
         case NODE_NAME:
             fputs("name ", stdout);
+            if (node->as.leaf.module != NULL)
+            {
+                printf("%s.", node->as.leaf.module->name);
+            }
             print_name(token);
             puts(parentheses);
             return;

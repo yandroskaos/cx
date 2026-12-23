@@ -1,0 +1,1 @@
+tests/modules/error-main-in-module/tools.cx:1:1: error: main goes in the program's root (the file given to cx), not in tools

@@ -1,52 +1,20 @@
 // cx: the Cx transpiler. cx FILE.cx [-o OUT.c] writes the C for FILE.cx (to FILE.c by default) and cx.h next to it.
-// To look inside: cx --tokens FILE prints its tokens, one per line; cx --tree FILE its tree, one node per line;
-// cx --check FILE its checked tree, each expression with its type; cx --c FILE the C, to stdout.
+// FILE is the program's root: the modules it uses (use lexer; is lexer.cx next to it) are read too.
+// To look inside: cx --tokens FILE prints its tokens, one per line; cx --tree FILE its tree, one node per line (the
+// file alone); cx --check FILE the checked tree of every module, each expression with its type; cx --c FILE the C.
 #include "arena.h"
 #include "ast.h"
 #include "checker.h"
 #include "emitter.h"
 #include "lexer.h"
 #include "parser.h"
+#include "program.h"
 #include "report.h"
 #include "types.h"
 
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-
-// The whole file, in binary (line ends are the lexer's business); *length gets its size
-static char* read_file(char const* const path, size_t* const length)
-{
-    FILE* const file = fopen(path, "rb");
-    if (file == NULL)
-    {
-        report_fatal("can't open %s", path);
-    }
-    size_t capacity = 4096;
-    size_t used = 0;
-    char* text = allocate(capacity);
-    while (true)
-    {
-        if (used == capacity)
-        {
-            capacity *= 2;
-            text = reallocate(text, capacity);
-        }
-        size_t const read = fread(text + used, 1, capacity - used, file);
-        if (read == 0)
-        {
-            break;
-        }
-        used += read;
-    }
-    if (ferror(file))
-    {
-        report_fatal("can't read %s", path);
-    }
-    fclose(file);
-    *length = used;
-    return text;
-}
 
 static void print_tokens(Tokens const* const tokens)
 {
@@ -161,29 +129,48 @@ int main(int const argc, char** const argv)
         fputs("usage: cx FILE.cx [-o OUT.c] | cx --tokens FILE | cx --tree FILE | cx --check FILE | cx --c FILE\n", stderr);
         return 2;
     }
-    size_t length = 0;
-    char* const source = read_file(source_path, &length);
-    Tokens tokens = lex(source_path, source, length);
     if (mode == MODE_TOKENS)
     {
+        size_t length = 0;
+        char* const source = read_file(source_path, &length);
+        if (source == NULL)
+        {
+            report_fatal("can't open %s", source_path);
+        }
+        Tokens tokens = lex(source_path, source, length);
         print_tokens(&tokens);
+        tokens_free(&tokens);
+        free(source);
     }
     else
     {
         Arena arena = {0};
-        Node* const file = parse(&tokens, &arena);
+        Program program = program_load(source_path, &arena, mode != MODE_TREE); // --tree: the file's syntax alone
         if (mode != MODE_TREE)
         {
             types_initialize(&arena);
-            check(file, &arena, tokens.strings);
+            check(&program, &arena);
         }
         if (mode == MODE_TREE || mode == MODE_CHECK)
         {
-            tree_print(file, tokens.strings);
+            // Every module (--check), each after its name when there's more than one
+            for (size_t index = 0; index < program.count; index++)
+            {
+                if (program.count > 1)
+                {
+                    printf("// module %s\n", program.modules[index]->name);
+                }
+                tree_print(program.modules[index]->file, program.strings);
+            }
+        }
+        else if (program.count > 1)
+        {
+            report_fatal("the C of a program of several modules isn't written yet (milestone 4's emitter)");
         }
         else
         {
-            char* const c = emit(file, source_path, tokens.strings, &arena);
+            Node const* const file = program.modules[0]->file;
+            char* const c = emit(file, source_path, program.strings, &arena);
             if (mode == MODE_C)
             {
                 fputs(c, stdout);
@@ -207,9 +194,8 @@ int main(int const argc, char** const argv)
             }
             free(c);
         }
+        program_free(&program);
         arena_free(&arena);
     }
-    tokens_free(&tokens);
-    free(source);
     return 0;
 }

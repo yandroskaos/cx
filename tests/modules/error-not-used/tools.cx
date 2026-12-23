@@ -1,0 +1,1 @@
+pub fn origin() -> shapes.Point { return shapes.Point { x = 0, y = 0 }; }

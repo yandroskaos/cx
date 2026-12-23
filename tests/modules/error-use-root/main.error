@@ -1,0 +1,1 @@
+tests/modules/error-use-root/tools.cx:1:1: error: main is the program's root: it isn't used

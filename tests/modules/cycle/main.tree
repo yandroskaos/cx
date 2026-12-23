@@ -1,0 +1,107 @@
+// module main
+file
+  use tree
+  use forest
+  fn main
+    body: block
+      let one
+        value: struct literal tree.Node : tree.Node
+          value value
+            integer 1 : i64
+          value next
+            null : ?*tree.Node
+      let all
+        value: struct literal forest.Forest : forest.Forest
+          value first
+            unary & : *tree.Node
+              name one : tree.Node
+          value count
+            integer 1 : i64
+      let total
+        value: binary + : i64
+          call : i64
+            callee: name tree.sum : fn(*forest.Forest) -> i64
+            unary & : *forest.Forest
+              name all : forest.Forest
+          call : i64
+            callee: name forest.size : fn(*tree.Node) -> i64
+            unary & : *tree.Node
+              name one : tree.Node
+      let kind
+        value: field access .leaf : tree.Kind
+          name tree.Kind : tree.Kind
+      let shade
+        value: call : forest.Color
+          callee: field access .green : forest.Color
+            name forest.Color : forest.Color
+          integer 3 : i64
+// module tree
+file
+  use forest
+  type State
+    struct
+      field seen
+        type name i64
+  type Kind pub
+    enum
+      case leaf
+      case branch
+  type Node pub
+    struct
+      field value
+        type name i64
+      field next
+        nullable
+          pointer *
+            type name Node
+  fn sum pub
+    parameter all
+      pointer *
+        type name forest.Forest
+    result: type name i64
+    body: block
+      let state
+        value: struct literal State : tree.State
+          value seen
+            field access .count : i64
+              name all : *forest.Forest
+      return
+        binary + : i64
+          field access .value : i64
+            field access .first : *tree.Node
+              name all : *forest.Forest
+          field access .seen : i64
+            name state : tree.State
+// module forest
+file
+  use tree
+  type State
+    struct
+      field size
+        type name i64
+  type Color pub
+    enum
+      case green
+        type: type name i64
+      case brown
+  type Forest pub
+    struct
+      field first
+        pointer *
+          type name tree.Node
+      field count
+        type name i64
+  fn size pub
+    parameter node
+      pointer *
+        type name tree.Node
+    result: type name i64
+    body: block
+      let state
+        value: struct literal State : forest.State
+          value size
+            field access .value : i64
+              name node : *tree.Node
+      return
+        field access .size : i64
+          name state : forest.State

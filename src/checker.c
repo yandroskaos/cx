@@ -65,6 +65,8 @@ struct Checker
 {
     Arena* arena;
     char const* strings;
+    Program* program;
+    Module* module; // the module being checked: its globals are globals
     Scope* globals;
     Scope* scope;
     Type const* result; // the result of the function being checked
@@ -215,12 +217,157 @@ static Symbol* declare(Checker* const checker, SymbolKind const kind, Token cons
     symbol->name = name;
     symbol->declaration = declaration;
     symbol->is_global = checker->scope == checker->globals;
+    symbol->module = checker->module;
     symbol->next = checker->scope->symbols;
     checker->scope->symbols = symbol;
     if (declaration != NULL)
     {
         declaration->symbol = symbol;
     }
+    return symbol;
+}
+
+// Modules
+
+static char const* arena_format(Arena* const arena, char const* const pattern, ...);
+
+// What a module's declaration is checked in: its own globals (it may be reached from another module)
+struct Context
+{
+    Module* module;
+    Scope* globals;
+    Scope* scope;
+};
+typedef struct Context Context;
+
+static Context enter_module(Checker* const checker, Module* const module)
+{
+    Context const saved = {.module = checker->module, .globals = checker->globals, .scope = checker->scope};
+    checker->module = module;
+    checker->globals = module->globals;
+    checker->scope = module->globals;
+    return saved;
+}
+
+static void leave_module(Checker* const checker, Context const saved)
+{
+    checker->module = saved.module;
+    checker->globals = saved.globals;
+    checker->scope = saved.scope;
+}
+
+// The module the current one uses by these names: its whole path, or its last name alone
+static Module* used_module(Checker const* const checker, Token const* const* const names, size_t const count)
+{
+    Nodes const* const declarations = &checker->module->file->as.file.declarations;
+    for (size_t index = 0; index < declarations->length; index++)
+    {
+        Node const* const use = declarations->items[index];
+        if (use->kind != NODE_USE)
+        {
+            continue;
+        }
+        size_t const length = use->as.use.path_length;
+        bool same = count == length || count == 1;
+        for (size_t part = 0; part < count && same; part++)
+        {
+            same = same_name(&use->as.use.path[count == length ? part : length - 1], names[part]);
+        }
+        if (same)
+        {
+            return program_find(checker->program, use->as.use.path, length);
+        }
+    }
+    return NULL;
+}
+
+static char const* module_text(Token const* const* const names, size_t const count, Arena* const arena)
+{
+    char const* text = "";
+    for (size_t index = 0; index < count; index++)
+    {
+        text = arena_format(arena, "%s%s%.*s", text, index == 0 ? "" : ".", (int)names[index]->length, names[index]->text);
+    }
+    return text;
+}
+
+// A pub name of a module, reached from another one
+static Symbol* module_member(Module const* const module, Token const* const name)
+{
+    for (Symbol* symbol = module->globals->symbols; symbol != NULL; symbol = symbol->next)
+    {
+        if (same_name(symbol->name, name) && symbol->kind != SYMBOL_MODULE)
+        {
+            Node const* const declaration = symbol->declaration;
+            bool const is_public = declaration != NULL && ((declaration->kind == NODE_TYPE_DECLARATION && declaration->as.type_declaration.is_public) || (declaration->kind == NODE_FUNCTION && declaration->as.function.is_public) || (declaration->kind == NODE_VARIABLE && declaration->as.variable.is_public));
+            if (!is_public)
+            {
+                report_error(name->position, "%.*s isn't pub in %s", (int)name->length, name->text, module->name);
+            }
+            return symbol;
+        }
+    }
+    report_error(name->position, "%s has no name %.*s", module->name, (int)name->length, name->text);
+}
+
+// The names of a chain of field accesses from a name (a.b.c), up to count of them; how many there are
+static size_t chain_names(Node const* const node, Token const** const names, size_t const count)
+{
+    size_t length = 0;
+    for (Node const* at = node; at->kind == NODE_FIELD_ACCESS; at = at->as.field_access.value)
+    {
+        length++;
+        if (at->as.field_access.value->kind == NODE_NAME)
+        {
+            length++;
+        }
+        else if (at->as.field_access.value->kind != NODE_FIELD_ACCESS)
+        {
+            return 0;
+        }
+    }
+    if (length == 0 || length > count)
+    {
+        return 0;
+    }
+    size_t index = length;
+    for (Node const* at = node; at->kind == NODE_FIELD_ACCESS; at = at->as.field_access.value)
+    {
+        index--;
+        names[index] = at->as.field_access.name;
+        if (at->as.field_access.value->kind == NODE_NAME)
+        {
+            names[0] = at->as.field_access.value->as.leaf.token;
+        }
+    }
+    return length;
+}
+
+// lexer.next, numbers.checked.largest: the pub name a field access reaches through a module, or null. The node
+// becomes that name, with its symbol (the emitter names it as its module does).
+static Symbol* reach_member(Checker* const checker, Node* const node)
+{
+    Token const* names[16] = {0};
+    size_t const length = chain_names(node, names, 16);
+    if (length < 2)
+    {
+        return NULL;
+    }
+    Symbol const* const root = lookup(checker, names[0]);
+    if (root == NULL || root->kind != SYMBOL_MODULE)
+    {
+        return NULL;
+    }
+    Module const* const module = used_module(checker, names, length - 1);
+    if (module == NULL)
+    {
+        return NULL;
+    }
+    Symbol* const symbol = module_member(module, names[length - 1]);
+    node->kind = NODE_NAME;
+    node->as.leaf.token = names[length - 1];
+    node->as.leaf.module = (Module*)module;
+    node->symbol = symbol;
     return symbol;
 }
 
@@ -587,7 +734,9 @@ static void complete_struct(Checker* const checker, Type const* const type)
         report_error(symbol->name->position, "%s holds itself: a struct can only hold itself through a pointer", type->name);
     }
     symbol->resolution = RESOLUTION_UNDER_WAY;
+    Context const saved = enter_module(checker, symbol->module);
     fill_fields(checker, (Type*)type, &symbol->declaration->as.type_declaration.type->as.struct_type.fields);
+    leave_module(checker, saved);
     symbol->resolution = RESOLUTION_DONE;
 }
 
@@ -636,8 +785,7 @@ static void complete_enum(Checker* const checker, Type const* const type)
     Type* const writable = (Type*)type;
     writable->fields = arena_allocate(checker->arena, cases->length * sizeof(TypeField));
     writable->field_count = 0;
-    Scope* const saved = checker->scope;
-    checker->scope = checker->globals;
+    Context const saved = enter_module(checker, symbol->module);
     __int128 next = 0;
     Node const* numbered = NULL;
     Node const* with_data = NULL;
@@ -696,7 +844,7 @@ static void complete_enum(Checker* const checker, Type const* const type)
         writable->field_count = index + 1;
         next++;
     }
-    checker->scope = saved;
+    leave_module(checker, saved);
     if (numbered != NULL && with_data != NULL)
     {
         report_error(numbered->position, "only an enum without data numbers its cases (they're for C)");
@@ -773,10 +921,9 @@ static Type const* resolve_alias(Checker* const checker, Symbol* const symbol)
         report_error(symbol->name->position, "%.*s is defined by itself", (int)symbol->name->length, symbol->name->text);
     }
     symbol->resolution = RESOLUTION_UNDER_WAY;
-    Scope* const saved = checker->scope;
-    checker->scope = checker->globals;
+    Context const saved = enter_module(checker, symbol->module);
     symbol->type = resolve_type(checker, symbol->declaration->as.type_declaration.type);
-    checker->scope = saved;
+    leave_module(checker, saved);
     symbol->resolution = RESOLUTION_DONE;
     return symbol->type;
 }
@@ -796,6 +943,11 @@ static void complete_error(Checker* const checker, Type* const type, Node const*
     if (symbol != NULL)
     {
         symbol->resolution = RESOLUTION_UNDER_WAY;
+    }
+    Context const saved = enter_module(checker, symbol != NULL ? symbol->module : checker->module);
+    if (symbol == NULL)
+    {
+        checker->scope = saved.scope; // an error set written in place: where it's written
     }
     Nodes const* const names = &node->as.error_type.names;
     Nodes const* const includes = &node->as.error_type.includes;
@@ -836,6 +988,7 @@ static void complete_error(Checker* const checker, Type* const type, Node const*
             }
         }
     }
+    leave_module(checker, saved);
     if (symbol != NULL)
     {
         symbol->resolution = RESOLUTION_DONE;
@@ -887,12 +1040,27 @@ static Type const* resolve_type(Checker* const checker, Node* const node)
         case NODE_TYPE_NAME:
         {
             Token const* const name = node->as.type_name.name;
-            Type const* const builtin_found = builtin_type(name->text, name->length);
+            size_t const module_count = node->as.type_name.module_count;
+            Type const* const builtin_found = module_count == 0 ? builtin_type(name->text, name->length) : NULL;
             if (builtin_found != NULL)
             {
                 return builtin_found;
             }
-            Symbol* const symbol = lookup(checker, name);
+            Symbol* symbol = NULL;
+            if (module_count > 0)
+            {
+                // lexer.Token: a pub type of a module this one uses
+                Module const* const module = used_module(checker, node->as.type_name.modules, module_count);
+                if (module == NULL)
+                {
+                    report_error(node->position, "%s isn't used in %s (use %s;)", module_text(node->as.type_name.modules, module_count, checker->arena), checker->module->name, module_text(node->as.type_name.modules, module_count, checker->arena));
+                }
+                symbol = module_member(module, name);
+            }
+            else
+            {
+                symbol = lookup(checker, name);
+            }
             if (symbol == NULL)
             {
                 report_error(node->position, "unknown type %.*s", (int)name->length, name->text);
@@ -2255,10 +2423,18 @@ static Type const* check_case_data(Checker* const checker, Node* const node, Typ
 
 static Type const* check_field_access(Checker* const checker, Node* const node)
 {
+    if (reach_member(checker, node) != NULL)
+    {
+        return check_name(checker, node, NULL);
+    }
     Node* const value = node->as.field_access.value;
+    if (value->kind == NODE_FIELD_ACCESS)
+    {
+        reach_member(checker, value); // lexer.Token.end: the type, through its module
+    }
     if (value->kind == NODE_NAME)
     {
-        Symbol* const symbol = lookup(checker, value->as.leaf.token);
+        Symbol* const symbol = value->symbol != NULL ? value->symbol : lookup(checker, value->as.leaf.token);
         if (symbol != NULL && symbol->kind == SYMBOL_TYPE)
         {
             return check_case_value(checker, node, symbol);
@@ -2491,11 +2667,29 @@ static bool zero_is_valid(Checker* const checker, Type const* const type)
 
 static Type const* check_struct_literal(Checker* const checker, Node* const node)
 {
-    Node* const literal = node;
-    literal->as.struct_literal.type_name = literal->as.struct_literal.path[0];
-    literal->as.struct_literal.case_name = literal->as.struct_literal.path_length > 1 ? literal->as.struct_literal.path[1] : NULL;
+    // Its path: the modules (the longest that's used here), the type, maybe a case
+    Token const** const path = node->as.struct_literal.path;
+    size_t const length = node->as.struct_literal.path_length;
+    Symbol const* const root = lookup(checker, path[0]);
+    Module const* module = NULL;
+    size_t modules = 0;
+    for (size_t count = length - 1; root != NULL && root->kind == SYMBOL_MODULE && count >= 1 && module == NULL; count--)
+    {
+        module = used_module(checker, path, count);
+        modules = module != NULL ? count : 0;
+    }
+    if (root != NULL && root->kind == SYMBOL_MODULE && module == NULL)
+    {
+        report_error(node->position, "%.*s is a module: a literal names one of its types", (int)path[0]->length, path[0]->text);
+    }
+    if (length - modules > 2)
+    {
+        report_error(node->position, "a literal names a type, or an enum's case (Type.case { ... })");
+    }
+    node->as.struct_literal.type_name = path[modules];
+    node->as.struct_literal.case_name = length - modules > 1 ? path[modules + 1] : NULL;
     Token const* const name = node->as.struct_literal.type_name;
-    Symbol* const symbol = lookup(checker, name);
+    Symbol* const symbol = module != NULL ? module_member(module, name) : lookup(checker, name);
     if (symbol == NULL || symbol->kind != SYMBOL_TYPE)
     {
         report_error(node->position, "unknown type %.*s", (int)name->length, name->text);
@@ -2688,7 +2882,7 @@ static void capture(Checker* const checker, Node const* const node, Symbol* cons
 static Type const* check_name(Checker* const checker, Node* const node, Type const* const expected)
 {
     Token const* const name = node->as.leaf.token;
-    Symbol* const symbol = lookup(checker, name);
+    Symbol* const symbol = node->symbol != NULL ? node->symbol : lookup(checker, name); // set: reached through its module
     if (symbol == NULL && expected != NULL && expected->kind == TYPE_ERROR && error_has(expected, name))
     {
         node->type = expected; // an error's name: a value of the set it's expected in
@@ -2704,6 +2898,8 @@ static Type const* check_name(Checker* const checker, Node* const node, Type con
     {
         case SYMBOL_TYPE:
             report_error(node->position, "%.*s is a type, not a value", (int)name->length, name->text);
+        case SYMBOL_MODULE:
+            report_error(node->position, "%.*s is a module: reach one of its pub names (%.*s.name)", (int)name->length, name->text, (int)name->length, name->text);
         case SYMBOL_FUNCTION:
             if (symbol->declaration->as.function.is_unsafe && checker->callee != node)
             {
@@ -3365,12 +3561,11 @@ static void resolve_global(Checker* const checker, Symbol* const symbol)
         report_error(symbol->name->position, "%.*s's value depends on itself", (int)symbol->name->length, symbol->name->text);
     }
     symbol->resolution = RESOLUTION_UNDER_WAY;
-    Scope* const saved_scope = checker->scope;
     Type const* const saved_result = checker->result;
     Loop* const saved_loops = checker->loops;
-    checker->scope = checker->globals;
+    Context const saved = enter_module(checker, symbol->module);
     check_variable(checker, symbol->declaration, symbol);
-    checker->scope = saved_scope;
+    leave_module(checker, saved);
     checker->result = saved_result;
     checker->loops = saved_loops;
     symbol->resolution = RESOLUTION_DONE;
@@ -4696,6 +4891,23 @@ static void check_body(Checker* const checker, Node* const node, Type const* con
 
 // The passes
 
+// A type of a module other than the root: lexer.Token in messages, lexer_Token in C (types share one header)
+static Type* qualified(Checker* const checker, Type* const type, bool const in_extern)
+{
+    if (!in_extern && !checker->module->is_root)
+    {
+        type->name = arena_format(checker->arena, "%s.%s", checker->module->name, type->name);
+        char* const c_name = arena_allocate(checker->arena, strlen(type->name) + 1);
+        strcpy(c_name, type->name);
+        for (char* at = c_name; *at != '\0'; at++)
+        {
+            *at = *at == '.' ? '_' : *at;
+        }
+        type->c_name = c_name;
+    }
+    return type;
+}
+
 static void collect(Checker* const checker, Node* const declaration, bool const in_extern)
 {
     switch (declaration->kind)
@@ -4707,22 +4919,22 @@ static void collect(Checker* const checker, Node* const declaration, bool const 
             Node const* const type = declaration->as.type_declaration.type;
             if (type == NULL)
             {
-                symbol->type = named_type(TYPE_OPAQUE, declaration->as.type_declaration.name, declaration);
+                symbol->type = qualified(checker, named_type(TYPE_OPAQUE, declaration->as.type_declaration.name, declaration), in_extern);
                 symbol->resolution = RESOLUTION_DONE;
             }
             else if (type->kind == NODE_ERROR_TYPE)
             {
-                symbol->type = named_type(TYPE_ERROR, declaration->as.type_declaration.name, declaration);
+                symbol->type = qualified(checker, named_type(TYPE_ERROR, declaration->as.type_declaration.name, declaration), in_extern);
             }
             else if (type->kind == NODE_STRUCT_TYPE)
             {
-                Type* const made = named_type(TYPE_STRUCT, declaration->as.type_declaration.name, declaration);
+                Type* const made = qualified(checker, named_type(TYPE_STRUCT, declaration->as.type_declaration.name, declaration), in_extern);
                 made->is_extern = in_extern;
                 symbol->type = made;
             }
             else if (type->kind == NODE_ENUM_TYPE)
             {
-                Type* const made = named_type(TYPE_ENUM, declaration->as.type_declaration.name, declaration);
+                Type* const made = qualified(checker, named_type(TYPE_ENUM, declaration->as.type_declaration.name, declaration), in_extern);
                 made->is_extern = in_extern;
                 symbol->type = made;
             }
@@ -4732,6 +4944,10 @@ static void collect(Checker* const checker, Node* const declaration, bool const 
         {
             Symbol* const symbol = declare(checker, SYMBOL_FUNCTION, declaration->as.function.name, declaration);
             symbol->is_extern = in_extern;
+            if (!checker->module->is_root && !in_extern && is_named(declaration->as.function.name, "main"))
+            {
+                report_error(declaration->position, "main goes in the program's root (the file given to cx), not in %s", checker->module->name);
+            }
             return;
         }
         case NODE_VARIABLE:
@@ -4752,7 +4968,47 @@ static void collect(Checker* const checker, Node* const declaration, bool const 
             }
             return;
         case NODE_USE:
-            not_yet(declaration->position, "modules (use)", 4);
+        {
+            // Its last name, and its path's first: both reach it
+            Token const* const path = declaration->as.use.path;
+            size_t const length = declaration->as.use.path_length;
+            Module* const module = program_find(checker->program, path, length);
+            if (module == checker->module)
+            {
+                report_error(declaration->position, "a module doesn't use itself");
+            }
+            if (module->is_root)
+            {
+                report_error(declaration->position, "%s is the program's root: it isn't used", module->name);
+            }
+            Symbol const* const existing = lookup(checker, &path[length - 1]);
+            if (existing != NULL && existing->kind == SYMBOL_MODULE && existing->module != NULL)
+            {
+                report_error(declaration->position, "%.*s is already a use's name (%s)", (int)path[length - 1].length, path[length - 1].text, existing->module->name);
+            }
+            if (existing == NULL || existing->kind != SYMBOL_MODULE)
+            {
+                Symbol* const symbol = declare(checker, SYMBOL_MODULE, &path[length - 1], NULL);
+                symbol->module = module;
+                symbol->resolution = RESOLUTION_DONE;
+            }
+            else
+            {
+                ((Symbol*)existing)->module = module; // a path's first name before: now a module's too
+            }
+            if (length > 1 && lookup(checker, &path[0]) == NULL)
+            {
+                Symbol* const first = declare(checker, SYMBOL_MODULE, &path[0], NULL);
+                first->module = NULL;
+                first->resolution = RESOLUTION_DONE;
+            }
+            else if (length > 1 && lookup(checker, &path[0])->kind != SYMBOL_MODULE)
+            {
+                report_error(declaration->position, "%.*s is already declared: a use's path can't start with it", (int)path[0].length, path[0].text);
+            }
+            declaration->symbol = NULL;
+            return;
+        }
         default:
             report_error(declaration->position, "expected a declaration");
     }
@@ -4806,33 +5062,41 @@ static void resolve(Checker* const checker, Node* const declaration)
     }
 }
 
-void check(Node* const file, Arena* const arena, char const* const strings)
+// Each pass goes over every module before the next starts: names first (so modules can use each other in a
+// cycle), then types and signatures, then globals' values, then functions
+void check(Program* const program, Arena* const arena)
 {
-    Scope* const globals = arena_allocate(arena, sizeof(Scope));
-    Checker checker = {.arena = arena, .strings = strings, .globals = globals, .scope = globals, .result = NULL, .loops = NULL, .flow = flow_new(arena)};
-    Nodes const* const declarations = &file->as.file.declarations;
-    for (size_t index = 0; index < declarations->length; index++)
+    Checker checker = {.arena = arena, .strings = program->strings, .program = program, .result = NULL, .loops = NULL, .flow = flow_new(arena)};
+    for (size_t module = 0; module < program->count; module++)
     {
-        collect(&checker, declarations->items[index], false);
+        program->modules[module]->globals = arena_allocate(arena, sizeof(Scope));
     }
-    for (size_t index = 0; index < declarations->length; index++)
+    for (int pass = 0; pass < 4; pass++)
     {
-        resolve(&checker, declarations->items[index]);
-    }
-    for (size_t index = 0; index < declarations->length; index++)
-    {
-        Node* const declaration = declarations->items[index];
-        if (declaration->kind == NODE_VARIABLE)
+        for (size_t module = 0; module < program->count; module++)
         {
-            resolve_global(&checker, declaration->symbol);
-        }
-    }
-    for (size_t index = 0; index < declarations->length; index++)
-    {
-        Node* const declaration = declarations->items[index];
-        if (declaration->kind == NODE_FUNCTION)
-        {
-            check_function(&checker, declaration);
+            enter_module(&checker, program->modules[module]);
+            Nodes const* const declarations = &program->modules[module]->file->as.file.declarations;
+            for (size_t index = 0; index < declarations->length; index++)
+            {
+                Node* const declaration = declarations->items[index];
+                if (pass == 0)
+                {
+                    collect(&checker, declaration, false);
+                }
+                else if (pass == 1)
+                {
+                    resolve(&checker, declaration);
+                }
+                else if (pass == 2 && declaration->kind == NODE_VARIABLE)
+                {
+                    resolve_global(&checker, declaration->symbol);
+                }
+                else if (pass == 3 && declaration->kind == NODE_FUNCTION)
+                {
+                    check_function(&checker, declaration);
+                }
+            }
         }
     }
 }

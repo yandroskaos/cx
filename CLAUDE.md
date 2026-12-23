@@ -49,4 +49,5 @@ defers (`cx.h` allocates, and counts with `-DCX_COUNT_ALLOCATIONS`, as every pro
 `match`, blocks giving values, lambdas, `-> never`, `unsafe`; modules are milestone 4) and done: parser, checker and
 emitter (tests `sums.cx` and `lambdas.cx` in each), and `tests/programs/calc.cx` runs (with `sums.cx` for owners in
 cases, `adopt`, `leak` and `never`). Milestone 4 is agreed (modules: `calc` split into files);
-its parser is written (`tests/parser/modules.cx`); next: its checker. The rest of `design/SKETCH.md` is still a proposal.
+its parser and checker are written (`src/program.c` loads the modules; `tests/parser/modules.cx`, and
+`tests/modules/NAME/` for programs of several files: `calc`, `cycle`, the errors); next: its emitter. The rest of `design/SKETCH.md` is still a proposal.

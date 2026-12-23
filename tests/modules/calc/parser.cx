@@ -1,0 +1,83 @@
+// An arithmetic expression's value: numbers, + - * / and parentheses
+use lexer;
+use numbers.checked;
+
+pub type Problem = error { ..lexer.LexError, ..numbers.checked.ArithmeticError };
+
+type Parser = struct { lexer: lexer.Lexer; token: lexer.Token; };
+
+fn advance(parser: ^Parser) fails Problem
+{
+    parser.token = try lexer.next(&parser.lexer);
+}
+
+// factor: a number, -factor, or (expression)
+fn factor(parser: ^Parser) -> i64 fails Problem
+{
+    let token = parser.token;
+    try advance(parser);
+    return match token
+    {
+        number { token.number }
+        open
+        {
+            let value = try expression(parser);
+            if !(parser.token is close)
+            {
+                return syntax;
+            }
+            try advance(parser);
+            value
+        }
+        operator
+        {
+            if token.operator != '-'
+            {
+                return syntax;
+            }
+            let negated = try factor(parser);
+            try checked.subtract(0, negated)
+        }
+        else { return syntax; }
+    };
+}
+
+// term: factors with * and /
+fn term(parser: ^Parser) -> i64 fails Problem
+{
+    var value := try factor(parser);
+    while parser.token is operator && (parser.token.operator == '*' || parser.token.operator == '/')
+    {
+        let operation = parser.token.operator;
+        try advance(parser);
+        let right = try factor(parser);
+        value = if operation == '*' { try checked.multiply(value, right) } else { try numbers.checked.divide(value, right) };
+    }
+    return value;
+}
+
+// expression: terms with + and -
+fn expression(parser: ^Parser) -> i64 fails Problem
+{
+    var value := try term(parser);
+    while parser.token is operator && (parser.token.operator == '+' || parser.token.operator == '-')
+    {
+        let operation = parser.token.operator;
+        try advance(parser);
+        let right = try term(parser);
+        value = if operation == '+' { try checked.add(value, right) } else { try checked.subtract(value, right) };
+    }
+    return value;
+}
+
+pub fn calculate(text: [*]u8) -> i64 fails Problem
+{
+    var parser = Parser { lexer = lexer.Lexer { text = text, at = 0 }, token = lexer.Token.end };
+    try advance(&parser);
+    let value = try expression(&parser);
+    if !(parser.token is end)
+    {
+        return syntax;
+    }
+    return value;
+}

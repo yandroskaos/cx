@@ -1,15 +1,16 @@
 #!/bin/sh
 # Tests, named after what they cover.
 # Lexer: tests/lexer, with cx --tokens. Parser: tests/parser, with cx --tree. Checker: tests/checker, with cx --check.
+# Modules: tests/modules/NAME/main.cx, a program of several files, with cx --check (main.tree, or main.error).
 # Emitter: tests/emitter, with cx --c (and gcc must take the C). Programs: tests/programs, built and run.
 cd "$(dirname "$0")"
 pass=0; fail=0
 out_file=$(mktemp)
 error_file=$(mktemp)
-# run DIRECTORY MODE EXTENSION: each DIRECTORY/NAME.cx must print NAME.EXTENSION with cx MODE, or, with a
+# run FILES MODE EXTENSION: each NAME.cx of FILES must print NAME.EXTENSION with cx MODE, or, with a
 # NAME.error instead, fail (exit code 1) with that message on stderr
 run() {
-    for f in "$1"/*.cx; do
+    for f in $1; do
         base=${f%.cx}
         ./cx "$2" "$f" > "$out_file" 2> "$error_file"; status=$?
         if [ -f "$base.error" ]; then
@@ -27,10 +28,11 @@ run() {
         fi
     done
 }
-run tests/lexer --tokens tokens
-run tests/parser --tree tree
-run tests/checker --check tree
-run tests/emitter --c c
+run "tests/lexer/*.cx" --tokens tokens
+run "tests/parser/*.cx" --tree tree
+run "tests/checker/*.cx" --check tree
+run "tests/modules/*/main.cx" --check tree
+run "tests/emitter/*.cx" --c c
 
 # The emitter's expected C must compile, warnings as errors (unused names aside: the tests are fragments)
 mkdir -p build/tests

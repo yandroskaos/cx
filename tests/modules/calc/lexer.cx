@@ -1,0 +1,56 @@
+// Tokens of an arithmetic expression
+use numbers.checked;
+
+pub type LexError = error { syntax, overflow };
+
+pub type Token = enum
+{
+    number: i64;
+    operator: u8;
+    open;
+    close;
+    end;
+};
+
+pub type Lexer = struct { text: [*]u8; at: usize; };
+
+fn is_digit(c: u8) -> bool
+{
+    return match c { '0'..'9' { true } else { false } };
+}
+
+pub fn next(lexer: ^Lexer) -> Token fails LexError
+{
+    while lexer.at < lexer.text.length && lexer.text[lexer.at] == ' '
+    {
+        lexer.at += 1;
+    }
+    if lexer.at == lexer.text.length
+    {
+        return Token.end;
+    }
+    let c = lexer.text[lexer.at];
+    lexer.at += 1;
+    return match c
+    {
+        '0'..'9'
+        {
+            var value: i64 = (c - '0') as i64;
+            while lexer.at < lexer.text.length && is_digit(lexer.text[lexer.at])
+            {
+                let digit = (lexer.text[lexer.at] - '0') as i64;
+                if value > (checked.largest - digit) / 10
+                {
+                    return overflow;
+                }
+                value = value * 10 + digit;
+                lexer.at += 1;
+            }
+            Token.number(value)
+        }
+        '+', '-', '*', '/' { Token.operator(c) }
+        '(' { Token.open }
+        ')' { Token.close }
+        else { return syntax; }
+    };
+}

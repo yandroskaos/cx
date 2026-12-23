@@ -1,0 +1,1 @@
+tests/modules/error-private/main.cx:2:19: error: helper isn't pub in tools

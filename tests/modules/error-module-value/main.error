@@ -1,0 +1,1 @@
+tests/modules/error-module-value/main.cx:2:21: error: tools is a module: reach one of its pub names (tools.name)

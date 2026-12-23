@@ -1,0 +1,1 @@
+tests/modules/error-use-self/tools.cx:1:1: error: a module doesn't use itself

@@ -1,0 +1,11 @@
+use tree;
+
+type State = struct { size: i64; };
+pub type Color = enum { green: i64; brown; };
+pub type Forest = struct { first: *tree.Node; count: i64; };
+
+pub fn size(node: *tree.Node) -> i64
+{
+    let state = State { size = node.value };
+    return state.size;
+}

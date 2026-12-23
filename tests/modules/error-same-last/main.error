@@ -1,0 +1,1 @@
+tests/modules/error-same-last/main.cx:2:1: error: util is already a use's name (left.util)

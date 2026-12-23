@@ -1,0 +1,53 @@
+// Arithmetic on i64 that fails instead of overflowing (which would stop the program)
+pub type ArithmeticError = error { divide_by_zero, overflow };
+
+pub let largest = 9223372036854775807;
+pub let smallest = -9223372036854775808;
+
+pub fn add(a: i64, b: i64) -> i64 fails ArithmeticError
+{
+    if (b > 0 && a > largest - b) || (b < 0 && a < smallest - b)
+    {
+        return overflow;
+    }
+    return a + b;
+}
+
+pub fn subtract(a: i64, b: i64) -> i64 fails ArithmeticError
+{
+    if (b < 0 && a > largest + b) || (b > 0 && a < smallest + b)
+    {
+        return overflow;
+    }
+    return a - b;
+}
+
+pub fn multiply(a: i64, b: i64) -> i64 fails ArithmeticError
+{
+    let over = if a > 0
+    {
+        (b > 0 && a > largest / b) || (b < 0 && b < smallest / a)
+    }
+    else
+    {
+        (b > 0 && a < smallest / b) || (b < 0 && a < largest / b)
+    };
+    if over
+    {
+        return overflow;
+    }
+    return a * b;
+}
+
+pub fn divide(a: i64, b: i64) -> i64 fails ArithmeticError
+{
+    if b == 0
+    {
+        return divide_by_zero;
+    }
+    if a == smallest && b == -1
+    {
+        return overflow;
+    }
+    return a / b;
+}

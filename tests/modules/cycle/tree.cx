@@ -1,0 +1,11 @@
+use forest;
+
+type State = struct { seen: i64; };
+pub type Kind = enum { leaf; branch; };
+pub type Node = struct { value: i64; next: ?*Node; };
+
+pub fn sum(all: *forest.Forest) -> i64
+{
+    let state = State { seen = all.count };
+    return all.first.value + state.seen;
+}

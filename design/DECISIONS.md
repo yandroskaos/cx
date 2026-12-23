@@ -1030,6 +1030,16 @@ tests/programs/calc/parser.cx           // pub fn calculate; pub type Problem = 
    field accesses, and the checker tells a module from a value.
 3. **In a type, every name before the last is a module's**: `a.b.T` is the type `T` of the module `a.b`.
 
+### Checker details for the fourth milestone (2026-12-23)
+
+1. **`--tree` parses the file it's given alone**: a parser test doesn't need its modules there. `--check` and `--c` take
+   every module.
+2. **A use's path reserves its first name too** (`numbers` for `use numbers.checked;`): with no shadowing, a local
+   `numbers` is an error, so `numbers.checked.add` can't mean two things.
+3. **Messages name another module's types with their module** (`lexer.Token`, `tree.State`), in that module too.
+4. **A `pub` function may have a private type in its signature, for now**: it compiles (every type is in the shared
+   `cx.h`); a rule waits until it matters.
+
 ## Open
 
 - Implementation: a fallback for overflow checks where there are no gcc/clang builtins (C23's `ckd_add`, or emitted

@@ -1,8 +1,8 @@
 CC ?= gcc
 CFLAGS ?= -std=c11 -Wall -Wextra -Werror -O2
 
-OBJECTS = src/report.o src/arena.o src/lexer.o src/ast.o src/parser.o src/types.o src/checker.o src/emitter.o src/runtime.o src/main.o
-HEADERS = src/report.h src/arena.h src/lexer.h src/ast.h src/parser.h src/types.h src/checker.h src/emitter.h
+OBJECTS = src/report.o src/arena.o src/lexer.o src/ast.o src/parser.o src/program.o src/types.o src/checker.o src/emitter.o src/runtime.o src/main.o
+HEADERS = src/report.h src/arena.h src/lexer.h src/ast.h src/parser.h src/program.h src/types.h src/checker.h src/emitter.h
 
 all: cx
 
