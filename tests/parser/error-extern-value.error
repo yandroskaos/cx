@@ -1,0 +1,1 @@
+tests/parser/error-extern-value.cx:1:16: error: a constant in an extern block has no value: C has it

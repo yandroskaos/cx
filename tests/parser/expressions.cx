@@ -1,0 +1,22 @@
+fn expressions()
+{
+    x := a + b * c - d / e % f;
+    x := a + b as u64;
+    x := -x as u32;
+    x := (a + b) * c;
+    x := (a == b && c != d) || e < f;
+    x := (flags & mask) == 0;
+    x := a << 2 | b >> 1 ^ ~c & d;
+    x := a +% b -% c *% d;
+    x := !done && *p == &q;
+    x := f(1, g(2), "three", 'c', 4.5, true, false, null);
+    x := values[i].field.next[0..n][..m][k..][..];
+    x := Point { x = 1, y = 2 };
+    x := Config { size = 64, .. };
+    x := Empty { };
+    x := [1, 2, 3];
+    x := [1, 2, ..];
+    x := [..];
+    x := [];
+    x := 1 < 2 < 3;
+}

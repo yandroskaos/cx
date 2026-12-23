@@ -1,0 +1,1 @@
+tests/parser/error-increment.cx:1:11: error: Cx has no ++ or --: write x += 1

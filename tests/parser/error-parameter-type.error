@@ -1,0 +1,1 @@
+tests/parser/error-parameter-type.cx:1:7: error: expected ':' after the parameter's name (parameters always give their type), found ')'

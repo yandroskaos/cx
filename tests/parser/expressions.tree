@@ -1,0 +1,138 @@
+file
+  fn expressions
+    body: block
+      let x
+        value: binary -
+          binary +
+            name a
+            binary *
+              name b
+              name c
+          binary %
+            binary /
+              name d
+              name e
+            name f
+      let x
+        value: binary +
+          name a
+          as
+            name b
+            type: type name u64
+      let x
+        value: as
+          unary -
+            name x
+          type: type name u32
+      let x
+        value: binary *
+          binary + ()
+            name a
+            name b
+          name c
+      let x
+        value: binary ||
+          binary && ()
+            binary ==
+              name a
+              name b
+            binary !=
+              name c
+              name d
+          binary <
+            name e
+            name f
+      let x
+        value: binary ==
+          binary & ()
+            name flags
+            name mask
+          integer 0
+      let x
+        value: binary |
+          binary <<
+            name a
+            integer 2
+          binary ^
+            binary >>
+              name b
+              integer 1
+            binary &
+              unary ~
+                name c
+              name d
+      let x
+        value: binary -%
+          binary +%
+            name a
+            name b
+          binary *%
+            name c
+            name d
+      let x
+        value: binary &&
+          unary !
+            name done
+          binary ==
+            unary *
+              name p
+            unary &
+              name q
+      let x
+        value: call
+          callee: name f
+          integer 1
+          call
+            callee: name g
+            integer 2
+          string "three"
+          character 99
+          float 4.5
+          true
+          false
+          null
+      let x
+        value: slice
+          slice
+            slice
+              slice
+                field access .next
+                  field access .field
+                    index
+                      name values
+                      at: name i
+                from: integer 0
+                to: name n
+              to: name m
+            from: name k
+      let x
+        value: struct literal Point
+          value x
+            integer 1
+          value y
+            integer 2
+      let x
+        value: struct literal Config ..
+          value size
+            integer 64
+      let x
+        value: struct literal Empty
+      let x
+        value: array literal
+          integer 1
+          integer 2
+          integer 3
+      let x
+        value: array literal ..
+          integer 1
+          integer 2
+      let x
+        value: array literal ..
+      let x
+        value: array literal
+      let x
+        value: binary <
+          binary <
+            integer 1
+            integer 2
+          integer 3

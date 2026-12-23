@@ -1,5 +1,9 @@
-// cx: the Cx transpiler. For now: cx --tokens FILE prints the tokens of FILE, one per line.
+// cx: the Cx transpiler. For now: cx --tokens FILE prints the tokens of FILE, one per line; cx --tree FILE its
+// tree, one node per line.
+#include "arena.h"
+#include "ast.h"
 #include "lexer.h"
+#include "parser.h"
 #include "report.h"
 
 #include <stdio.h>
@@ -40,51 +44,6 @@ static char* read_file(char const* const path, size_t* const length)
     return text;
 }
 
-static void print_integer(unsigned __int128 value)
-{
-    char digits[40] = {0};
-    size_t count = 0;
-    do
-    {
-        digits[count] = (char)('0' + (int)(value % 10));
-        count++;
-        value /= 10;
-    } while (value != 0);
-    while (count > 0)
-    {
-        count--;
-        putchar(digits[count]);
-    }
-}
-
-// The bytes as a Cx string literal: printable ASCII as it is, the rest escaped
-static void print_string(char const* const bytes, size_t const length)
-{
-    putchar('"');
-    for (size_t index = 0; index < length; index++)
-    {
-        unsigned char const byte = (unsigned char)bytes[index];
-        switch (byte)
-        {
-            case '\n': fputs("\\n", stdout); break;
-            case '\t': fputs("\\t", stdout); break;
-            case '\r': fputs("\\r", stdout); break;
-            case '\\': fputs("\\\\", stdout); break;
-            case '"': fputs("\\\"", stdout); break;
-            default:
-                if (byte >= 0x20 && byte < 0x7F)
-                {
-                    putchar(byte);
-                }
-                else
-                {
-                    printf("\\x%02X", byte);
-                }
-        }
-    }
-    putchar('"');
-}
-
 static void print_tokens(Tokens const* const tokens)
 {
     for (size_t index = 0; index < tokens->length; index++)
@@ -106,7 +65,7 @@ static void print_tokens(Tokens const* const tokens)
                 break;
             case TOKEN_STRING:
                 putchar(' ');
-                print_string(tokens->strings + token->string.offset, token->string.length);
+                print_string_bytes(tokens->strings + token->string.offset, token->string.length);
                 break;
             default:
                 break;
@@ -117,15 +76,27 @@ static void print_tokens(Tokens const* const tokens)
 
 int main(int const argc, char** const argv)
 {
-    if (argc != 3 || strcmp(argv[1], "--tokens") != 0)
+    bool const tokens_mode = argc == 3 && strcmp(argv[1], "--tokens") == 0;
+    bool const tree_mode = argc == 3 && strcmp(argv[1], "--tree") == 0;
+    if (!tokens_mode && !tree_mode)
     {
-        fputs("usage: cx --tokens FILE\n", stderr);
+        fputs("usage: cx --tokens FILE | cx --tree FILE\n", stderr);
         return 2;
     }
     size_t length = 0;
     char* const source = read_file(argv[2], &length);
     Tokens tokens = lex(argv[2], source, length);
-    print_tokens(&tokens);
+    if (tokens_mode)
+    {
+        print_tokens(&tokens);
+    }
+    else
+    {
+        Arena arena = {0};
+        Node const* const file = parse(&tokens, &arena);
+        tree_print(file, tokens.strings);
+        arena_free(&arena);
+    }
     tokens_free(&tokens);
     free(source);
     return 0;

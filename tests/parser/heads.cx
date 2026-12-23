@@ -1,0 +1,7 @@
+fn heads()
+{
+    for i in 0..(n as usize) as outer { }
+    if p == (Point { x = 0, y = 0 }) { }
+    while (i as u8) < n : i += 1 as inner { }
+    if f(Point { x = 0, y = 0 }) { }
+}

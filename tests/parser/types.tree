@@ -1,0 +1,71 @@
+file
+  let a
+    type: type name i32
+    value: integer 0
+  let b
+    type: pointer *
+      type name Node
+    value: integer 0
+  let c
+    type: pointer ^
+      pointer *
+        type name Node
+    value: integer 0
+  let d
+    type: pointer *
+      pointer ^
+        type name Node
+    value: integer 0
+  let e
+    type: nullable
+      pointer ^
+        type name Node
+    value: integer 0
+  let f
+    type: pointer @
+      type name Node
+    value: integer 0
+  let g
+    type: nullable
+      pointer @
+        type name Node
+    value: integer 0
+  let h
+    type: slice [*]
+      type name u8
+    value: integer 0
+  let i
+    type: slice [^]
+      type name i32
+    value: integer 0
+  let j
+    type: slice [@]
+      type name u8
+    value: integer 0
+  let k
+    type: array
+      length: integer 16
+      item: type name u8
+    value: integer 0
+  let l
+    type: array
+      length: integer 3
+      item: array
+        length: integer 4
+        item: type name f64
+    value: integer 0
+  let m
+    type: slice [*]
+      slice [*]
+        type name u8
+    value: integer 0
+  let n
+    type: nullable
+      fn type
+        parameter
+          type name i32
+        result: type name bool
+    value: integer 0
+  let o
+    type: fn type
+    value: integer 0

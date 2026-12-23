@@ -1,0 +1,1 @@
+tests/parser/error-variadic.cx:1:6: error: only C functions take ...: a Cx function takes a slice

@@ -1,0 +1,1 @@
+tests/parser/error-struct-literal-head.cx:1:32: error: expected ';' after the statement, found '}'

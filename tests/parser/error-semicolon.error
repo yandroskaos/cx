@@ -1,0 +1,1 @@
+tests/parser/error-semicolon.cx:2:1: error: expected ';' after the declaration, found the end of the file

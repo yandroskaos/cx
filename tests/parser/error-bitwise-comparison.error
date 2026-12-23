@@ -1,0 +1,1 @@
+tests/parser/error-bitwise-comparison.cx:1:12: error: & mixed with == needs parentheses (C reads x & mask == 0 as x & (mask == 0))

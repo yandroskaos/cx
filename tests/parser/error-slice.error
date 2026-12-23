@@ -1,0 +1,1 @@
+tests/parser/error-slice.cx:1:4: error: a read-only slice is [*]T (and [^]T writes, [@]T owns)

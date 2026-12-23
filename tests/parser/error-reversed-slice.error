@@ -1,0 +1,1 @@
+tests/parser/error-reversed-slice.cx:1:26: error: reversed walks a range (a..b reversed)

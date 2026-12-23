@@ -1,0 +1,1 @@
+tests/parser/error-assignment-chained.cx:1:16: error: assignment is a statement, not an expression: no a = b = c

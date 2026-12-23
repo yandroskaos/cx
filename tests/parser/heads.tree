@@ -1,0 +1,37 @@
+file
+  fn heads
+    body: block
+      for i as outer
+        from: integer 0
+        to: as ()
+          name n
+          type: type name usize
+        body: block
+      if
+        condition: binary ==
+          name p
+          struct literal Point ()
+            value x
+              integer 0
+            value y
+              integer 0
+        then: block
+      while as inner
+        condition: binary <
+          as ()
+            name i
+            type: type name u8
+          name n
+        step: assign +=
+          name i
+          integer 1
+        body: block
+      if
+        condition: call
+          callee: name f
+          struct literal Point
+            value x
+              integer 0
+            value y
+              integer 0
+        then: block

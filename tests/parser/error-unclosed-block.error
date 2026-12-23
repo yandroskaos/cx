@@ -1,0 +1,1 @@
+tests/parser/error-unclosed-block.cx:1:8: error: this block has no closing }

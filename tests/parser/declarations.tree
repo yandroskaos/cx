@@ -1,0 +1,62 @@
+file
+  use lexer
+  use vm.heap
+  type Point pub
+    struct
+      field x
+        type name i32
+      field y
+        type name i32
+  type Compare
+    fn type
+      parameter
+        pointer *
+          type name Node
+      parameter right
+        pointer *
+          type name Node
+      result: type name i32
+  let limit
+    type: type name i32
+    value: integer 10
+  let other
+    value: integer 20
+  var count pub
+    type: type name usize
+    value: integer 0
+  fn nothing
+    body: block
+  fn read pub
+    parameter file
+      pointer ^
+        type name File
+    result: type name Header
+    fails: type name ReadError
+    body: block
+  fn checksum export
+    parameter data
+      slice [*]
+        type name u8
+    parameter var seed
+      type name u32
+    parameter extra
+      type name u8
+    result: type name u32
+    body: block
+      return
+        name seed
+  extern "stdlib.h"
+    type Opaque opaque
+    type tm
+      struct
+        field tm_year
+          type name c_int
+    var errno
+      type: type name c_int
+    fn strdup
+      parameter text
+        pointer *
+          type name c_char
+      result: nullable
+        pointer @
+          type name c_char

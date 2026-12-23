@@ -1,0 +1,295 @@
+// The tree the parser builds: one Node per declaration, type, statement and expression. Each kind has its own
+// struct in Node.as; names and literals point at their tokens.
+#ifndef CX_AST_H
+#define CX_AST_H
+
+#include "arena.h"
+#include "lexer.h"
+
+#include <stdbool.h>
+#include <stddef.h>
+
+struct Node;
+typedef struct Node Node;
+
+struct Nodes
+{
+    Node** items;
+    size_t length;
+    size_t capacity;
+};
+typedef struct Nodes Nodes;
+
+enum NodeKind
+{
+    // Declarations
+    NODE_FILE,
+    NODE_USE,
+    NODE_TYPE_DECLARATION,
+    NODE_FUNCTION,
+    NODE_VARIABLE, // globals, locals, and extern constants
+    NODE_EXTERN,
+    NODE_PARAMETER,
+    NODE_FIELD,
+
+    // Types
+    NODE_TYPE_NAME,
+    NODE_POINTER_TYPE,
+    NODE_NULLABLE_TYPE,
+    NODE_SLICE_TYPE,
+    NODE_ARRAY_TYPE,
+    NODE_STRUCT_TYPE,
+    NODE_FUNCTION_TYPE,
+
+    // Statements
+    NODE_BLOCK,
+    NODE_IF,
+    NODE_WHILE,
+    NODE_FOR,
+    NODE_LOOP,
+    NODE_BREAK,
+    NODE_CONTINUE,
+    NODE_RETURN,
+    NODE_DEFER,
+    NODE_ASSIGNMENT,
+    NODE_EXPRESSION_STATEMENT,
+
+    // Expressions
+    NODE_NAME,
+    NODE_INTEGER,
+    NODE_FLOAT,
+    NODE_CHARACTER,
+    NODE_STRING,
+    NODE_BOOLEAN,
+    NODE_NULL,
+    NODE_UNARY,
+    NODE_BINARY,
+    NODE_CAST,
+    NODE_CALL,
+    NODE_INDEX,
+    NODE_SLICE,
+    NODE_FIELD_ACCESS,
+    NODE_STRUCT_LITERAL,
+    NODE_FIELD_VALUE,
+    NODE_ARRAY_LITERAL,
+};
+typedef enum NodeKind NodeKind;
+
+struct Node
+{
+    NodeKind kind;
+    Position position;
+    bool parenthesized; // an expression written in ( ): exempt from the rules about mixing operators
+    union
+    {
+        struct
+        {
+            Nodes declarations;
+        } file;
+        struct
+        {
+            Token const* path; // its names, path_length of them: use vm.heap;
+            size_t path_length;
+        } use;
+        struct
+        {
+            Token const* name;
+            Node* type; // null for an opaque extern type
+            bool is_public;
+        } type_declaration;
+        struct
+        {
+            Token const* name;
+            Nodes parameters;
+            Node* result; // null: returns nothing
+            Node* fails;  // null: can't fail
+            Node* body;   // null in an extern block
+            bool is_public;
+            bool is_export;
+            bool is_variadic; // ... after the parameters (extern only)
+        } function;
+        struct
+        {
+            Token const* name;
+            Node* type;  // null: inferred
+            Node* value; // null in an extern block
+            bool is_mutable; // var
+            bool is_public;
+        } variable;
+        struct
+        {
+            Token const* header;
+            Nodes declarations;
+        } extern_block;
+        struct
+        {
+            Token const* name; // null in a function type without names
+            Node* type;
+            bool is_mutable;
+        } parameter;
+        struct
+        {
+            Token const* name;
+            Node* type;
+        } field;
+
+        struct
+        {
+            Token const* name;
+        } type_name;
+        struct
+        {
+            TokenKind mark; // TOKEN_STAR reads, TOKEN_CARET writes, TOKEN_AT owns
+            Node* target;
+        } pointer_type;
+        struct
+        {
+            Node* target;
+        } nullable_type;
+        struct
+        {
+            TokenKind mark;
+            Node* item;
+        } slice_type;
+        struct
+        {
+            Node* length;
+            Node* item;
+        } array_type;
+        struct
+        {
+            Nodes fields;
+        } struct_type;
+        struct
+        {
+            Nodes parameters;
+            Node* result;
+        } function_type;
+
+        struct
+        {
+            Nodes statements;
+        } block;
+        struct
+        {
+            Node* condition;
+            Node* then;      // a block
+            Node* otherwise; // null, a block, or an if
+        } if_statement;
+        struct
+        {
+            Node* condition;
+            Node* step; // null, or an assignment or expression statement
+            Token const* label;
+            Node* body;
+        } while_statement;
+        struct
+        {
+            Token const* index; // null unless "for i, value in"
+            Token const* item;
+            bool writes;        // for ^item
+            Node* iterable;     // a slice, or a range's start
+            Node* end;          // a range's end, null for a slice
+            bool reversed;
+            Token const* label;
+            Node* body;
+        } for_statement;
+        struct
+        {
+            Token const* label;
+            Node* body;
+        } loop_statement;
+        struct
+        {
+            Token const* label; // null: the innermost loop
+        } jump;
+        struct
+        {
+            Node* value; // null: returns nothing
+        } return_statement;
+        struct
+        {
+            Node* body;
+        } defer_statement;
+        struct
+        {
+            TokenKind operation; // TOKEN_ASSIGN, TOKEN_PLUS_ASSIGN, ...
+            Node* target;
+            Node* value;
+        } assignment;
+        struct
+        {
+            Node* expression;
+        } expression_statement;
+
+        struct
+        {
+            Token const* token; // a name or a literal
+        } leaf;
+        struct
+        {
+            TokenKind operation;
+            Node* operand;
+        } unary;
+        struct
+        {
+            TokenKind operation;
+            Node* left;
+            Node* right;
+        } binary;
+        struct
+        {
+            Node* value;
+            Node* type;
+        } cast;
+        struct
+        {
+            Node* callee;
+            Nodes arguments;
+        } call;
+        struct
+        {
+            Node* value;
+            Node* index;
+        } index;
+        struct
+        {
+            Node* value;
+            Node* start; // null: from 0
+            Node* end;   // null: to the length
+        } slice;
+        struct
+        {
+            Node* value;
+            Token const* name;
+        } field_access;
+        struct
+        {
+            Token const* type_name;
+            Nodes fields;   // field values
+            bool zero_rest; // .. at the end
+        } struct_literal;
+        struct
+        {
+            Token const* name;
+            Node* value;
+        } field_value;
+        struct
+        {
+            Nodes items;
+            bool zero_rest;
+        } array_literal;
+    } as;
+};
+
+Node* node_new(Arena* const arena, NodeKind const kind, Position const position);
+void nodes_push(Arena* const arena, Nodes* const nodes, Node* const node);
+
+// Values as cx --tokens and cx --tree print them: an exact integer; bytes as a Cx string literal
+void print_integer(unsigned __int128 value);
+void print_string_bytes(char const* const bytes, size_t const length);
+
+// The tree, indented, one node per line (for cx --tree and its tests); strings give string literals' bytes
+void tree_print(Node const* const node, char const* const strings);
+
+#endif

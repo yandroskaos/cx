@@ -1,0 +1,1 @@
+tests/parser/error-assignment-condition.cx:1:15: error: assignment is a statement, not an expression: compare with ==

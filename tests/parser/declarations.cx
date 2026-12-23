@@ -1,0 +1,17 @@
+use lexer;
+use vm.heap;
+pub type Point = struct { x: i32; y: i32; };
+type Compare = fn(*Node, right: *Node) -> i32;
+limit: i32 = 10;
+let other := 20;
+pub var count: usize = 0;
+fn nothing() { }
+pub fn read(file: ^File) -> Header fails ReadError { }
+export fn checksum(data: [*]u8, var seed: u32, let extra: u8) -> u32 { return seed; }
+extern "stdlib.h"
+{
+    type Opaque;
+    type tm = struct { tm_year: c_int; };
+    var errno: c_int;
+    fn strdup(text: *c_char) -> ?@c_char;
+}

@@ -37,4 +37,6 @@ struct literals in heads, outermost narrowing, no owners as items, untyped const
 other check stays on) and interop (`extern "header"` blocks, safe calls, `export fn`), modules and main (a file is a module,
 `use` qualified, `pub`, whole program, three forms of `main`), precedence, and the first milestone (`wc`
 with a hash; the core without owners or errors). The lexer is written (`src/lexer.c`, `cx --tokens`,
-tests in `tests/lexer/`, `make && ./test.sh`), with the lexical details it settled. Next: the parser. The rest of `design/SKETCH.md` is still a proposal.
+tests in `tests/lexer/`, `make && ./test.sh`), with the lexical details it settled; the parser too
+(`src/parser.c`, the tree in `src/ast.h`, `cx --tree`, tests in `tests/parser/`, `wc.cx` the milestone program).
+Next: the checker. The rest of `design/SKETCH.md` is still a proposal.

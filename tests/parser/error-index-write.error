@@ -1,0 +1,1 @@
+tests/parser/error-index-write.cx:1:15: error: an index can't be written: ^ goes on the item (for i, ^item in ...)

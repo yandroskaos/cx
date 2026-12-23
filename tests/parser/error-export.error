@@ -1,0 +1,1 @@
+tests/parser/error-export.cx:1:8: error: expected fn after export (only functions are exported to C), found 'type'

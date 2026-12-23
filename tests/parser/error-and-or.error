@@ -1,0 +1,1 @@
+tests/parser/error-and-or.cx:1:13: error: && mixed with || needs parentheses: (a && b) || c

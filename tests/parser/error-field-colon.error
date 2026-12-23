@@ -1,0 +1,1 @@
+tests/parser/error-field-colon.cx:1:15: error: expected '=' after the field's name (fields are given with =), found ':'

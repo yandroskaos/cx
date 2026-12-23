@@ -1,0 +1,166 @@
+file
+  extern "stdio.h"
+    type FILE opaque
+    let stdin
+      type: pointer ^
+        type name FILE
+    fn fread
+      parameter buffer
+        pointer ^
+          type name u8
+      parameter size
+        type name usize
+      parameter count
+        type name usize
+      parameter stream
+        pointer ^
+          type name FILE
+      result: type name usize
+    fn printf ...
+      parameter format
+        pointer *
+          type name c_char
+      result: type name c_int
+  type Counts
+    struct
+      field lines
+        type name usize
+      field words
+        type name usize
+      field bytes
+        type name usize
+      field hash
+        type name u64
+      field in_word
+        type name bool
+  fn is_space
+    parameter byte
+      type name u8
+    result: type name bool
+    body: block
+      return
+        binary ||
+          binary ||
+            binary ||
+              binary ==
+                name byte
+                character 32
+              binary ==
+                name byte
+                character 9
+            binary ==
+              name byte
+              character 10
+          binary ==
+            name byte
+            character 13
+  fn count
+    parameter counts
+      pointer ^
+        type name Counts
+    parameter data
+      slice [*]
+        type name u8
+    body: block
+      for byte
+        in: name data
+        body: block
+          assign +=
+            field access .bytes
+              name counts
+            integer 1
+          assign =
+            field access .hash
+              name counts
+            binary *%
+              binary ^ ()
+                field access .hash
+                  name counts
+                as
+                  name byte
+                  type: type name u64
+              integer 1099511628211
+          if
+            condition: binary ==
+              name byte
+              character 10
+            then: block
+              assign +=
+                field access .lines
+                  name counts
+                integer 1
+          if
+            condition: call
+              callee: name is_space
+              name byte
+            then: block
+              assign =
+                field access .in_word
+                  name counts
+                false
+            else: if
+              condition: unary !
+                field access .in_word
+                  name counts
+              then: block
+                assign =
+                  field access .in_word
+                    name counts
+                  true
+                assign +=
+                  field access .words
+                    name counts
+                  integer 1
+  fn main
+    body: block
+      var counts
+        value: struct literal Counts ..
+          value hash
+            integer 14695981039346656037
+      var buffer
+        type: array
+          length: integer 4096
+          item: type name u8
+        value: array literal ..
+      loop
+        body: block
+          let read
+            value: call
+              callee: name fread
+              unary &
+                index
+                  name buffer
+                  at: integer 0
+              integer 1
+              field access .length
+                name buffer
+              name stdin
+          if
+            condition: binary ==
+              name read
+              integer 0
+            then: block
+              break
+          expression
+            call
+              callee: name count
+              unary &
+                name counts
+              slice
+                name buffer
+                from: integer 0
+                to: name read
+      expression
+        call
+          callee: name printf
+          string "%zu %zu %zu %016llx\n"
+          field access .lines
+            name counts
+          field access .words
+            name counts
+          field access .bytes
+            name counts
+          as
+            field access .hash
+              name counts
+            type: type name c_ulonglong
