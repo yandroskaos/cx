@@ -1,0 +1,37 @@
+// Lambdas, closures, functions that fail as values, and unsafe
+type Problem = error { bad };
+extern "stdlib.h"
+{
+    fn malloc(size: usize) -> ?^void;
+}
+
+fn each(items: [*]i32, visit: closure(i32)) { for item in items { visit(item); } }
+fn apply(items: [*]i32, change: fn(i32) -> i32) -> i32 { return change(items[0]); }
+fn check(value: i32) -> i32 fails Problem { if value < 0 { return bad; } return value; }
+fn run(step: fn(i32) -> i32 fails Problem, value: i32) -> i32 fails Problem { return try step(value); }
+
+fn total(items: [*]i32) -> i32
+{
+    var sum: i32 = 0;
+    let scale: i32 = 2;
+    each(items, fn(item: i32) { sum += item * scale; });
+    each(items, fn(item: i32) { each(items, fn(other: i32) { sum += other - item; }); });
+    let twice = fn(value: i32) -> i32 { return value * 2; };
+    let first = apply(items, twice) + apply(items, fn(value: i32) -> i32 { return value + 1; });
+    let checked = run(check, first) catch problem { 0 };
+    return sum + checked;
+}
+
+unsafe fn bytes(pointer: *u8, length: usize) -> [*]u8 { return slice(pointer, length); }
+
+fn text(buffer: [*]u8) -> usize
+{
+    let all = unsafe { from_c_string(buffer.items) };
+    let part = unsafe { bytes(buffer.items, 1) };
+    let byte = unsafe { unchecked(buffer[0]) };
+    let address = unsafe { buffer.items as usize };
+    let memory = unsafe { adopt(malloc(8) as ^u8) };
+    let kept = leak(memory);
+    *kept = byte;
+    return all.length + part.length + address % 2;
+}

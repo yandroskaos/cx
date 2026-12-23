@@ -1,0 +1,231 @@
+// Milestone 3: a calculator. Each line of stdin is an arithmetic expression (whole numbers, + - * / and
+// parentheses): it prints its value, or the name of what's wrong with it, and at the end how many were wrong.
+extern "stdio.h"
+{
+    type FILE;
+    let stdin: ^FILE;
+    fn fgets(buffer: ^c_char, size: c_int, stream: ^FILE) -> ?^c_char;
+    fn printf(format: *c_char, ...) -> c_int;
+}
+
+type Problem = error { syntax, divide_by_zero, overflow };
+
+type Token = enum
+{
+    number: i64;
+    operator: u8;
+    open;
+    close;
+    end;
+};
+
+type Lexer = struct { text: [*]u8; at: usize; };
+type Parser = struct { lexer: Lexer; token: Token; };
+
+let largest = 9223372036854775807;
+let smallest = -9223372036854775808;
+
+// Arithmetic that fails instead of overflowing (which would stop the program)
+fn add(a: i64, b: i64) -> i64 fails Problem
+{
+    if (b > 0 && a > largest - b) || (b < 0 && a < smallest - b)
+    {
+        return overflow;
+    }
+    return a + b;
+}
+
+fn subtract(a: i64, b: i64) -> i64 fails Problem
+{
+    if (b < 0 && a > largest + b) || (b > 0 && a < smallest + b)
+    {
+        return overflow;
+    }
+    return a - b;
+}
+
+fn multiply(a: i64, b: i64) -> i64 fails Problem
+{
+    let over = if a > 0
+    {
+        (b > 0 && a > largest / b) || (b < 0 && b < smallest / a)
+    }
+    else
+    {
+        (b > 0 && a < smallest / b) || (b < 0 && a < largest / b)
+    };
+    if over
+    {
+        return overflow;
+    }
+    return a * b;
+}
+
+fn divide(a: i64, b: i64) -> i64 fails Problem
+{
+    if b == 0
+    {
+        return divide_by_zero;
+    }
+    if a == smallest && b == -1
+    {
+        return overflow;
+    }
+    return a / b;
+}
+
+fn is_digit(c: u8) -> bool
+{
+    return match c { '0'..'9' { true } else { false } };
+}
+
+fn next(lexer: ^Lexer) -> Token fails Problem
+{
+    while lexer.at < lexer.text.length && lexer.text[lexer.at] == ' '
+    {
+        lexer.at += 1;
+    }
+    if lexer.at == lexer.text.length
+    {
+        return Token.end;
+    }
+    let c = lexer.text[lexer.at];
+    lexer.at += 1;
+    return match c
+    {
+        '0'..'9'
+        {
+            var value: i64 = (c - '0') as i64;
+            while lexer.at < lexer.text.length && is_digit(lexer.text[lexer.at])
+            {
+                let digit = (lexer.text[lexer.at] - '0') as i64;
+                if value > (largest - digit) / 10
+                {
+                    return overflow;
+                }
+                value = value * 10 + digit;
+                lexer.at += 1;
+            }
+            Token.number(value)
+        }
+        '+', '-', '*', '/' { Token.operator(c) }
+        '(' { Token.open }
+        ')' { Token.close }
+        else { return syntax; }
+    };
+}
+
+fn advance(parser: ^Parser) fails Problem
+{
+    parser.token = try next(&parser.lexer);
+}
+
+// factor: a number, -factor, or (expression)
+fn factor(parser: ^Parser) -> i64 fails Problem
+{
+    let token = parser.token;
+    try advance(parser);
+    return match token
+    {
+        number { token.number }
+        open
+        {
+            let value = try expression(parser);
+            if !(parser.token is close)
+            {
+                return syntax;
+            }
+            try advance(parser);
+            value
+        }
+        operator
+        {
+            if token.operator != '-'
+            {
+                return syntax;
+            }
+            let negated = try factor(parser);
+            try subtract(0, negated)
+        }
+        else { return syntax; }
+    };
+}
+
+// term: factors with * and /
+fn term(parser: ^Parser) -> i64 fails Problem
+{
+    var value := try factor(parser);
+    while parser.token is operator && (parser.token.operator == '*' || parser.token.operator == '/')
+    {
+        let operation = parser.token.operator;
+        try advance(parser);
+        let right = try factor(parser);
+        value = if operation == '*' { try multiply(value, right) } else { try divide(value, right) };
+    }
+    return value;
+}
+
+// expression: terms with + and -
+fn expression(parser: ^Parser) -> i64 fails Problem
+{
+    var value := try term(parser);
+    while parser.token is operator && (parser.token.operator == '+' || parser.token.operator == '-')
+    {
+        let operation = parser.token.operator;
+        try advance(parser);
+        let right = try term(parser);
+        value = if operation == '+' { try add(value, right) } else { try subtract(value, right) };
+    }
+    return value;
+}
+
+fn calculate(text: [*]u8) -> i64 fails Problem
+{
+    var parser = Parser { lexer = Lexer { text = text, at = 0 }, token = Token.end };
+    try advance(&parser);
+    let value = try expression(&parser);
+    if !(parser.token is end)
+    {
+        return syntax;
+    }
+    return value;
+}
+
+// Each line of stdin, without its newline
+fn each_line(visit: closure([*]u8))
+{
+    var buffer: [256]u8 = [..];
+    loop
+    {
+        let read = unsafe { fgets(buffer[..].items as ^c_char, 256, stdin) };
+        if read == null
+        {
+            break;
+        }
+        let text = unsafe { from_c_string(buffer[..].items) };
+        let ends = text.length > 0 && text[text.length - 1] == '\n';
+        visit(if ends { text[..text.length - 1] } else { text });
+    }
+}
+
+fn main()
+{
+    var wrong: i32 = 0;
+    each_line(fn(text: [*]u8)
+    {
+        let value = calculate(text) catch problem
+        {
+            let name: *c_char = match problem
+            {
+                syntax { "syntax" }
+                divide_by_zero { "divide_by_zero" }
+                overflow { "overflow" }
+            };
+            printf("%s\n", name);
+            wrong += 1;
+            return;
+        };
+        printf("%lld\n", value as c_longlong);
+    });
+    printf("%d wrong\n", wrong as c_int);
+}

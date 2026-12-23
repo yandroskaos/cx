@@ -954,6 +954,34 @@ than one file, as it is in fun-lang.
     `leak(owner)` is safe and gives a `^` view. `to_c_string` is left out for now.
 13. **`never` is a built-in type name**, only a function's result; a call to a `-> never` function ends the path.
 
+### Emitter details for the third milestone (2026-12-23)
+
+1. **Enums:** a plain one is a C enum of `Color_red` constants (`= n` only where the Cx has one); one with data is a
+   kind enum (`TokenKind`: `Token_number`, ...) and `struct Token { TokenKind kind; union { ... }; }`, a case without
+   data having no member. Enums come first in the C, which can't declare them ahead.
+2. **A case's data with fields is the struct `Token_pair_data`** (not `Token_pair`, the kind's constant): this replaces
+   the C name in the checker's first decision.
+3. **Case values:** `(Token){.kind = Token_number, .number = 5}`, `{.kind = Token_pair, .pair = {...}}`; `x is pair` is
+   `x.kind == Token_pair`.
+4. **`match` is an `if`/`else if` chain, not a `switch`** (a `break` in a switch would leave it, not the loop; ranges
+   are conditions). An exhaustive match ends in `else // Token_word, Token_end`, so gcc sees every path; a range leaves
+   out a bound its type has anyway; `match name := value` is a C block with a `const`.
+5. **An `if` value is `c ? a : b` when both arms are plain values without calls;** otherwise, and for `match` and `unsafe`
+   values with statements, a zeroed temporary that the arms assign.
+6. **A catch block that gives a value assigns it;** a caught error no one reads isn't declared.
+7. **Lambdas** are static functions `<function>_lambda_<n>` (`main_lambda_<n>`), written before the program's functions.
+   A closure's context is a struct of pointers to its captures (`T*` for a `var`, `T const*` for the rest), passed as
+   `&(context){.sum = &sum}`, alive for the call; inside, a capture is `*cx_captured->sum`, and a nested lambda passes
+   on the pointer it has.
+8. **A closure type is `struct Closure_... { R (*run)(void const*, ...); void const* context; }`**, called as
+   `visit.run(visit.context, ...)`; a lambda that captures nothing, given to a closure, has `.context = NULL`.
+9. **A failing function type returns its error and gives its result through a pointer**, like a failing function;
+   `-> never` is `_Noreturn`.
+10. **The unsafe list:** `slice` is a compound literal, `from_c_string` takes its length with `strlen`, `unchecked` indexes
+    without the check, pointer casts are C casts, and `adopt` and `leak` call `cx_adopt` and `cx_leak` in `cx.h`, which
+    keep the count of allocations right.
+11. **A block's last call without `;` in a statement is emitted as a statement**, before the block's defers.
+
 ## Open
 
 - Implementation: a fallback for overflow checks where there are no gcc/clang builtins (C23's `ckd_add`, or emitted

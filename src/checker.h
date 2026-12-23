@@ -40,6 +40,7 @@ struct Symbol
     bool is_extern;       // declared in an extern block: C has it, under this name
     bool is_parameter;
     bool is_exposed;   // its address was taken: a call or a write through a pointer may change it
+    bool is_used;      // a name refers to it (the emitter leaves out a caught error no one reads)
     Symbol* lent_from; // a local view of this owner's memory: unusable once that owner is used up
     unsigned lent_generation; // which of the owner's values it views
     Resolution resolution;

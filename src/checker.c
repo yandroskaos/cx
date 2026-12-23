@@ -656,10 +656,10 @@ static void complete_enum(Checker* const checker, Type const* const type)
         Node* const written = item->as.enum_case.type;
         if (written != NULL && written->kind == NODE_STRUCT_TYPE)
         {
-            // Its data is a struct of its own: Expr.binary, Expr_binary in C
+            // Its data is a struct of its own: Expr.binary, Expr_binary_data in C (Expr_binary is the case)
             Type* const made = named_type(TYPE_STRUCT, name, NULL);
             made->name = arena_format(checker->arena, "%s.%.*s", type->name, (int)name->length, name->text);
-            made->c_name = arena_format(checker->arena, "%s_%.*s", type->c_name, (int)name->length, name->text);
+            made->c_name = arena_format(checker->arena, "%s_%.*s_data", type->c_name, (int)name->length, name->text);
             fill_fields(checker, made, &written->as.struct_type.fields);
             data = made;
         }
@@ -2696,6 +2696,7 @@ static Type const* check_name(Checker* const checker, Node* const node, Type con
         report_error(node->position, "unknown name %.*s", (int)name->length, name->text);
     }
     node->symbol = symbol;
+    symbol->is_used = true;
     switch (symbol->kind)
     {
         case SYMBOL_TYPE:

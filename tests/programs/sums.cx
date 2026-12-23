@@ -1,0 +1,55 @@
+// Owners in an enum's cases, memory from C adopted and an owner leaked (the counts of allocations still meet),
+// and a function that never returns
+extern "stdio.h"
+{
+    fn printf(format: *c_char, ...) -> c_int;
+}
+extern "stdlib.h"
+{
+    fn malloc(size: usize) -> ?^void;
+    fn exit(status: c_int) -> never;
+}
+
+type Box = struct { value: i64; };
+type Tree = enum { leaf: i64; node: @Box; };
+
+fn make(value: i64) -> Tree
+{
+    if value > 10
+    {
+        return Tree.node(new Box { value = value });
+    }
+    return Tree.leaf(value);
+}
+
+fn total(value: i64) -> i64
+{
+    match tree := make(value)
+    {
+        leaf { return tree.leaf; }
+        node
+        {
+            let box = tree.node;
+            defer free(box);
+            return box.value * 2;
+        }
+    }
+}
+
+fn stop() -> never
+{
+    printf("done\n");
+    exit(0);
+}
+
+fn main()
+{
+    printf("%lld %lld\n", total(3) as c_longlong, total(30) as c_longlong);
+    let memory = unsafe { adopt(malloc(8) as ^i64) };
+    *memory = 5;
+    printf("%lld\n", *memory as c_longlong);
+    free(memory);
+    let kept = leak(new Box { value = 7 });
+    printf("%lld\n", kept.value as c_longlong);
+    stop();
+}

@@ -243,6 +243,25 @@ static inline void cx_counted(int const change)
 }
 #endif
 
+// adopt(p): memory C allocated becomes an owner, counted like Cx's own; leak(p): an owner given up for good
+static inline void* cx_adopt(void const* const memory)
+{
+    if (memory != NULL)
+    {
+        cx_counted(1);
+    }
+    return (void*)memory;
+}
+
+static inline void* cx_leak(void* const memory)
+{
+    if (memory != NULL)
+    {
+        cx_counted(-1);
+    }
+    return memory;
+}
+
 static inline void* cx_try_allocate(size_t const size)
 {
     void* const memory = malloc(size == 0 ? 1 : size);
