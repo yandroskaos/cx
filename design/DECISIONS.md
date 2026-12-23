@@ -724,10 +724,43 @@ fn main(arguments: [*][*]u8) fails Error { ... }
    problems; what needs computing goes at the start of `main`.
 9. **A failed check prints its message and calls `abort()`**: a core dump, and the debugger stops there.
 
+### Expressions: precedence (2026-12-23)
+
+1. **C's precedence, with two changes: `as` binds tighter than any binary operator** (`a + b as u64` is
+   `a + (b as u64)`, as in Rust), **and mixing `&&` with `||` needs parentheses** (like bitwise operators with
+   comparisons). Why: the same kind of bug hides in `a || b && c`.
+2. **`!` is logical not, `~` bitwise not**, as in C (`~` is free again, owners being `@`).
+
+### The first milestone (2026-12-23)
+
+A small, real program in Cx (`wc` with a hash: reading stdin, counting lines, words and bytes, and printing them
+with the input's FNV-1a hash) that transpiles to readable C, builds with `gcc -std=c11 -Wall -Werror`, and runs,
+every check of what it covers in place.
+
+| Area | In milestone 1 |
+|---|---|
+| Program | one file, no `use`; `fn main()` and `-> u8` |
+| Types | integers, `bool`, `*T`/`^T`, `[*]T`/`[^]T`, `[N]T`, structs, `c_` types |
+| Declarations | `let`/`var`/`:=`, inference, untyped literals that must fit, untyped constant `let`s |
+| Functions | declarations and calls, `var` parameters |
+| Statements | `if`/`else`, `while` with a step, `for` over ranges (`reversed`) and slices, `for ^item`, `loop`, labelled `break`/`continue`, `return`, assignment and compound assignment |
+| Expressions | arithmetic and `+% -% *%`, comparisons, `&& \|\| !`, bitwise with the parentheses rule, checked `as`, `&x`, `*p`, `.` through pointers, checked indexing, slicing |
+| Literals | numbers, characters, strings (`[*]u8`, `*c_char`), struct and array literals with `..` |
+| Interop | `extern "header"` blocks: functions, opaque types, constants |
+| Checks | overflow, division, shifts, bounds, `as`: `abort()` with the file and line |
+
+1. **Then**: milestone 2, memory and failure (`?` pointers and narrowing, owners and linearity, `defer`/`errdefer`,
+   errors); milestone 3, the rest (`enum` and `match`, `if`/`match` expressions, function types and lambdas,
+   `-> never`, modules and `pub`, `unsafe`); milestone 4, porting fun-lang's lexer, the first real program.
+2. **The transpiler, in C (the style in CLAUDE.md), has four stages**: lexer, parser, checker (types, mutability,
+   literals that fit, views not escaping), emitter. Errors give file, line and column; the first one stops it, for
+   now.
+3. **Tests in `tests/`, named after what they cover**: `name.cx` with `name.out` (transpiled, built with `-Werror`,
+   run, output compared); with `name.c` (the generated C compared exactly, where its shape is a promise: slices,
+   loops, checks); with `name.error` (the expected error, for every rule the checker enforces). `test.sh` runs them.
+
 ## Open
 
 - Implementation: overflow checks through C23's `ckd_add` and friends, gcc/clang builtins, or emitted fallbacks;
   generated types (`Slice_T`, closures) in the shared `cx.h`.
-- The rest of the expressions: operators and their precedence, calls, `as` casts.
 - The rest of SKETCH.md: generics, conversions, uniform calls.
-- The first milestone.

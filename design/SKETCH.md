@@ -69,7 +69,6 @@ Classes, exceptions, overloading, the preprocessor in Cx code, implicit allocati
 - C functions are declared in Cx by hand, starting with a small part of libc; reading C headers can come later.
 - The real test: porting fun-lang's C VM (`c/vm.c`) to Cx, with the same output, the same speed and less code.
 
-## A first milestone (proposed)
+## A first milestone
 
-Declarations, functions, structs, slices, const by default, initialization and `defer`, compiling a small program
-to C that builds with gcc and runs. Then sum types and match; then porting a piece of the VM.
+Decided: see "The first milestone" in DECISIONS.md (2026-12-23).
