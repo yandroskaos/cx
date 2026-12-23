@@ -1,0 +1,4 @@
+type Box = struct { value: i32; };
+type E = error { out_of_memory };
+fn pair(a: @Box, b: @Box) { free(a); free(b); }
+fn f(x: *Box) fails E { pair(try copy(x), try copy(x)); }

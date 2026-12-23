@@ -1,0 +1,1 @@
+tests/checker/error-try-made.cx:4:43: error: an owner made earlier in this statement would be lost if this try leaves: put it in a variable first

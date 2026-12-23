@@ -1,0 +1,2 @@
+type Node = struct { word: [@]u8; };
+fn f(node: *Node) { node.word[0] = 1; }

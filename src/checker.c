@@ -63,6 +63,7 @@ struct Checker
     Node const* target;  // the place being assigned or having its address taken: not narrowed
     Node const* callee;  // the function being called: a failing function is a value only there
     DeferMode defer_mode;
+    size_t made; // owners made so far in this statement and not in a variable yet: a way out would lose them
 };
 typedef struct Checker Checker;
 
@@ -1402,6 +1403,50 @@ static Type const* check_binary(Checker* const checker, Node* const node, Type c
     return node->type;
 }
 
+// What's reached through a * is read only: an owner there is seen as a * view of what it owns
+static Type const* read_view(Type const* const type)
+{
+    switch (type->kind)
+    {
+        case TYPE_POINTER: return type->mark == TOKEN_AT ? pointer_type(TOKEN_STAR, type->target) : type;
+        case TYPE_SLICE: return type->mark == TOKEN_AT ? slice_type(TOKEN_STAR, type->target) : type;
+        case TYPE_NULLABLE: return nullable_type(read_view(type->target));
+        default: return type;
+    }
+}
+
+// Whether a checked place was reached through a * (p.field with p: *T, *p, or a field of one of those)
+static bool reached_read_only(Node const* const node)
+{
+    switch (node->kind)
+    {
+        case NODE_FIELD_ACCESS:
+        {
+            Type const* const base = node->as.field_access.value->type;
+            if (base->kind == TYPE_POINTER)
+            {
+                return base->mark == TOKEN_STAR;
+            }
+            return reached_read_only(node->as.field_access.value);
+        }
+        case NODE_UNARY:
+        {
+            Type const* const operand = node->as.unary.operand->type;
+            return node->as.unary.operation == TOKEN_STAR && operand->kind == TYPE_POINTER && operand->mark == TOKEN_STAR;
+        }
+        case NODE_INDEX:
+        {
+            Type const* const base = node->as.index.value->type;
+            if (base->kind == TYPE_SLICE || base->kind == TYPE_POINTER)
+            {
+                return base->mark == TOKEN_STAR;
+            }
+            return reached_read_only(node->as.index.value);
+        }
+        default: return false;
+    }
+}
+
 _Noreturn static void may_be_null(Node const* const node)
 {
     report_error(node->position, "this may be null: check it first (if ... != null)");
@@ -1517,6 +1562,10 @@ static Type const* check_unary(Checker* const checker, Node* const node, Type co
                 report_error(node->position, "a pointer to %s can't be read through", type->target->name);
             }
             node->type = type->target;
+            if (reached_read_only(node))
+            {
+                node->type = read_view(node->type);
+            }
             narrow(checker, node);
             return node->type;
         }
@@ -1546,6 +1595,23 @@ static Type const* check_unary(Checker* const checker, Node* const node, Type co
 }
 
 static Type const* check_builtin(Checker* const checker, Node* const node, bool const handled);
+
+static void made_owner(Checker* const checker, Type const* const type)
+{
+    if (owns(type))
+    {
+        checker->made++;
+    }
+}
+
+// A try or a catch's block leaves: an owner made before it in the statement, not yet in a variable, would be lost
+static void require_none_made(size_t const made_before, Position const position, char const* const what)
+{
+    if (made_before > 0)
+    {
+        report_error(position, "an owner made earlier in this statement would be lost if this %s leaves: put it in a variable first", what);
+    }
+}
 
 static Type const* check_call(Checker* const checker, Node* const node)
 {
@@ -1617,6 +1683,7 @@ static Type const* check_call(Checker* const checker, Node* const node)
     }
     facts_forget_deep(checker->flow);
     node->type = type->result;
+    made_owner(checker, node->type);
     return node->type;
 }
 
@@ -1755,6 +1822,7 @@ static Type const* check_builtin(Checker* const checker, Node* const node, bool 
         use_up(checker, first, false);
         check_value(checker, arguments->items[1], builtin.usize);
         node->type = type;
+        made_owner(checker, node->type);
         return node->type;
     }
     if (is_named(name, "copy"))
@@ -1774,6 +1842,7 @@ static Type const* check_builtin(Checker* const checker, Node* const node, bool 
             lend(checker, first);
         }
         node->type = value->kind == TYPE_POINTER ? pointer_type(TOKEN_AT, value->target) : slice_type(TOKEN_AT, value->target);
+        made_owner(checker, node->type);
         return node->type;
     }
     // take(&place) and replace(&place, value): through a view, the place keeps a value
@@ -1807,6 +1876,7 @@ static Type const* check_builtin(Checker* const checker, Node* const node, bool 
         owner->generation++;
     }
     node->type = type->target;
+    made_owner(checker, node->type);
     return node->type;
 }
 
@@ -1835,6 +1905,10 @@ static Type const* check_field_access(Checker* const checker, Node* const node)
                     report_error(node->position, "%.*s.%.*s was moved out (line %zu)", (int)value->as.leaf.token->length, value->as.leaf.token->text, (int)name->length, name->text, owner->where.line);
                 }
                 node->type = type->fields[index].type;
+                if (reached_read_only(node))
+                {
+                    node->type = read_view(node->type);
+                }
                 narrow(checker, node);
                 return node->type;
             }
@@ -2202,6 +2276,7 @@ static Type const* check_new(Checker* const checker, Node* const node)
     {
         node->failure = builtin.out_of_memory;
     }
+    made_owner(checker, node->type); // after its fields: if one of them fails, the emitted C frees the allocation
     return node->type;
 }
 
@@ -2234,7 +2309,9 @@ static Type const* check_try(Checker* const checker, Node* const node, Type cons
     {
         report_error(node->position, "a defer can't leave its block: no try in it");
     }
+    size_t const made_before = checker->made;
     check_failing(checker, value, expected, "try");
+    require_none_made(made_before, node->position, "try");
     if (checker->fails == NULL)
     {
         report_error(node->position, "try passes %s up, but this function can't fail: say fails, or catch it", describe(value->failure, text));
@@ -2259,6 +2336,9 @@ static Type const* check_catch(Checker* const checker, Node* const node, Type co
     checker->flow = flow_clone(checker->arena, success);
     if (node->as.catch_value.name != NULL)
     {
+        size_t const made_before = checker->made - (owns(value->type) ? 1 : 0); // the value itself isn't made on failure
+        require_none_made(made_before, node->position, "catch's block");
+        checker->made = 0;
         push_scope(checker);
         Symbol* const error = declare(checker, SYMBOL_VARIABLE, node->as.catch_value.name, NULL);
         error->type = value->failure;
@@ -2270,6 +2350,7 @@ static Type const* check_catch(Checker* const checker, Node* const node, Type co
             report_error(node->position, "catch's block must leave (return, break or continue): blocks don't give values yet");
         }
         checker->flow = success;
+        checker->made = made_before + (owns(value->type) ? 1 : 0);
         return node->type;
     }
     if (value->type->kind == TYPE_VOID)
@@ -2508,6 +2589,10 @@ static void use_up(Checker* const checker, Node const* const node, bool const is
                     owner->deferred_scope = checker->scope;
                     break;
                 case DEFER_ON_ERROR:
+                    if (owner->covered)
+                    {
+                        report_error(node->position, "%s is freed by an errdefer already (line %zu)", owner_name(owner, name), owner->where.line);
+                    }
                     owner->covered = true;
                     owner->covered_scope = checker->scope;
                     break;
@@ -2636,7 +2721,12 @@ static void check_exit(Checker* const checker, Scope const* const until, Positio
     for (size_t index = 0; index < flow->owner_count; index++)
     {
         Owner const* const owner = &flow->owners[index];
-        if (!scope_inside(checker, owner->scope, until) || is_used_up(owner) || (on_error && owner->covered) || known_null(checker, owner->symbol))
+        bool const inside = scope_inside(checker, owner->scope, until);
+        if (inside && on_error && owner->covered && owner->state != OWNER_LIVE && owner->state != OWNER_EMPTY)
+        {
+            report_error(position, "%s is used up already (line %zu), and its errdefer would free it again at this %s", owner_name(owner, name), owner->where.line, what);
+        }
+        if (!inside || is_used_up(owner) || (on_error && owner->covered) || known_null(checker, owner->symbol))
         {
             continue;
         }
@@ -3388,6 +3478,7 @@ static void check_defer(Checker* const checker, Node* const node)
 
 static void check_statement(Checker* const checker, Node* const node)
 {
+    checker->made = 0;
     switch (node->kind)
     {
         case NODE_VARIABLE:

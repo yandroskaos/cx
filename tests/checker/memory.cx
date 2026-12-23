@@ -89,8 +89,7 @@ fn main() fails Error
     {
         if failure == too_long
         {
-            free(scratch);
-            return failure;
+            return failure; // the errdefer frees scratch
         }
         free(scratch);
         return;

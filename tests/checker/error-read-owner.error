@@ -1,0 +1,1 @@
+tests/checker/error-read-owner.cx:2:30: error: this can't be written: writing an item needs a [^] slice

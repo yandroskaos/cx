@@ -108,12 +108,34 @@ struct Conversion
 };
 typedef struct Conversion Conversion;
 
+// A defer, to be copied before every way out of its block: a statement, or a line of the emitter's own (new
+// frees what it allocated when a field's try fails)
+struct EmitDefer
+{
+    Node const* body;
+    char const* text;
+    bool on_error;
+};
+typedef struct EmitDefer EmitDefer;
+
+struct EmitScope;
+typedef struct EmitScope EmitScope;
+
+struct EmitScope
+{
+    EmitDefer* defers;
+    size_t count;
+    size_t capacity;
+    EmitScope* outer;
+};
+
 struct EmitLoop;
 typedef struct EmitLoop EmitLoop;
 
 struct EmitLoop
 {
     Token const* label;
+    EmitScope* scope; // the scopes around the loop: a break or a continue runs the defers inside it
     char const* break_label;    // C labels, for goto from an inner loop (or from a continue that must still run
     char const* continue_label; // the step): named when a jump first needs one
     bool continue_needs_goto;
@@ -141,6 +163,12 @@ struct Emitter
     size_t label_capacity;
     size_t temporaries;
     EmitLoop* loops;
+    EmitScope* scopes;
+    Type const* fails;    // what the current function fails with, or null
+    Type const* result;   // and its result
+    Token const** errors; // every error's name, in the order of C's enum (out_of_memory first)
+    size_t error_count;
+    size_t error_capacity;
     bool in_main;
     bool in_static; // a global's initializer: braces, no compound literals
     size_t literal_depth; // inside a struct or array literal: zeros written in full, as gcc asks
@@ -321,12 +349,22 @@ static void line(Emitter* const emitter, char const* const pattern, ...)
 
 // Types
 
+static char const* mark_prefix(TokenKind const mark)
+{
+    switch (mark)
+    {
+        case TOKEN_CARET: return "Mut_";
+        case TOKEN_AT: return "Own_";
+        default: return "Ref_";
+    }
+}
+
 static char const* mangle(Emitter* const emitter, Type const* const type)
 {
     switch (type->kind)
     {
         case TYPE_POINTER:
-            return format(emitter, "%s%s", type->mark == TOKEN_CARET ? "Mut_" : "Ref_", mangle(emitter, type->target));
+            return format(emitter, "%s%s", mark_prefix(type->mark), mangle(emitter, type->target));
         case TYPE_NULLABLE: return format(emitter, "Opt_%s", mangle(emitter, type->target));
         case TYPE_SLICE:
             return format(emitter, "%s%s", type->mark == TOKEN_CARET ? "SliceMut_" : "Slice_", mangle(emitter, type->target));
@@ -360,8 +398,15 @@ static TypeEntry* find_entry(Emitter const* const emitter, Type const* const typ
     return NULL;
 }
 
-static char const* entry_name(Emitter* const emitter, Type const* const type)
+// An owner's slice is a [^]T's in C
+static Type const* c_view(Type const* const type)
 {
+    return type->kind == TYPE_SLICE && type->mark == TOKEN_AT ? slice_type(TOKEN_CARET, type->target) : type;
+}
+
+static char const* entry_name(Emitter* const emitter, Type const* const given)
+{
+    Type const* const type = c_view(given);
     TypeEntry const* const found = find_entry(emitter, type);
     if (found != NULL)
     {
@@ -389,7 +434,9 @@ static char const* c_type(Emitter* const emitter, Type const* const type)
             TypeEntry const* const found = find_entry(emitter, type);
             return found != NULL ? found->name : type->name;
         }
-        case TYPE_POINTER: return format(emitter, "%s%s", c_type(emitter, type->target), type->mark == TOKEN_CARET ? "*" : " const*");
+        case TYPE_POINTER: return format(emitter, "%s%s", c_type(emitter, type->target), type->mark == TOKEN_STAR ? " const*" : "*");
+        case TYPE_ERROR:
+            return type->declaration == NULL ? "cx_error" : c_name(emitter, type->declaration->as.type_declaration.name);
         case TYPE_NULLABLE: return c_type(emitter, type->target);
         case TYPE_SLICE:
         case TYPE_ARRAY:
@@ -620,7 +667,10 @@ static bool has_effect(Node const* const node)
     }
     switch (node->kind)
     {
-        case NODE_CALL: return true;
+        case NODE_CALL:
+        case NODE_NEW:
+        case NODE_TRY:
+        case NODE_CATCH: return true;
         case NODE_UNARY: return has_effect(node->as.unary.operand);
         case NODE_BINARY: return has_effect(node->as.binary.left) || has_effect(node->as.binary.right);
         case NODE_CAST: return has_effect(node->as.cast.value);
@@ -871,7 +921,8 @@ static Emitted emit_cast(Emitter* const emitter, Node const* const node)
     return emitted(format(emitter, "(%s)%s", c_type(emitter, to), wrap(emitter, value, LEVEL_UNARY)), LEVEL_UNARY);
 }
 
-static Emitted emit_call(Emitter* const emitter, Node const* const node)
+// A call; extra, if not null, is one more argument (where a failing function puts its result)
+static Emitted emit_call_with(Emitter* const emitter, Node const* const node, char const* const extra)
 {
     Nodes const* const arguments = &node->as.call.arguments;
     size_t const count = arguments->length + 1;
@@ -899,6 +950,10 @@ static Emitted emit_call(Emitter* const emitter, Node const* const node)
             value = format(emitter, "(%s)%s", c_type(emitter, type), wrap(emitter, results[index + 1], LEVEL_UNARY));
         }
         text_printf(&text, "%s%s", index == 0 ? "" : ", ", value);
+    }
+    if (extra != NULL)
+    {
+        text_printf(&text, "%s%s", arguments->length == 0 ? "" : ", ", extra);
     }
     text_put(&text, ")");
     char const* const result = format(emitter, "%s", text.data);
@@ -1114,6 +1169,13 @@ static Emitted emit_string(Emitter* const emitter, Node const* const node, Type 
     return emitted(compound(emitter, c_type(emitter, type), body), LEVEL_POSTFIX);
 }
 
+static Emitted emit_try(Emitter* const emitter, Node const* const node);
+static Emitted emit_catch(Emitter* const emitter, Node const* const node);
+static Emitted emit_new_value(Emitter* const emitter, Node const* const node);
+static Emitted emit_builtin(Emitter* const emitter, Node const* const node);
+static bool is_builtin(Node const* const call, char const* const name);
+static char const* error_constant(Emitter* const emitter, Token const* const name);
+
 static Emitted emit_raw(Emitter* const emitter, Node const* const node)
 {
     TypeKind const kind = node->type->kind;
@@ -1124,6 +1186,10 @@ static Emitted emit_raw(Emitter* const emitter, Node const* const node)
     switch (node->kind)
     {
         case NODE_NAME:
+            if (node->symbol == NULL)
+            {
+                return emitted(error_constant(emitter, node->as.leaf.token), LEVEL_POSTFIX); // an error's name
+            }
             if (node->symbol->kind == SYMBOL_CONSTANT)
             {
                 return emit_string(emitter, node, node->type); // numbers have their constant
@@ -1134,7 +1200,15 @@ static Emitted emit_raw(Emitter* const emitter, Node const* const node)
         case NODE_UNARY: return emit_unary(emitter, node);
         case NODE_BINARY: return emit_binary(emitter, node);
         case NODE_CAST: return emit_cast(emitter, node);
-        case NODE_CALL: return emit_call(emitter, node);
+        case NODE_CALL:
+            if (node->as.call.callee->kind == NODE_NAME && node->as.call.callee->symbol == NULL)
+            {
+                return emit_builtin(emitter, node);
+            }
+            return emit_call_with(emitter, node, NULL);
+        case NODE_NEW: return emit_new_value(emitter, node);
+        case NODE_TRY: return emit_try(emitter, node);
+        case NODE_CATCH: return emit_catch(emitter, node);
         case NODE_INDEX: return emit_index(emitter, node);
         case NODE_SLICE: return emit_slice(emitter, node);
         case NODE_FIELD_ACCESS: return emit_field_access(emitter, node);
@@ -1171,7 +1245,7 @@ static Emitted emit_value(Emitter* const emitter, Node const* const node)
     Emitted const value = emit_raw(emitter, node);
     Type const* const from = node->converted_from;
     Type const* const to = node->type;
-    if (from == NULL || is_untyped(from) || from->kind == TYPE_NULL || from == to)
+    if (from == NULL || is_untyped(from) || from->kind == TYPE_NULL || from->kind == TYPE_ERROR || from == to)
     {
         return value;
     }
@@ -1179,9 +1253,13 @@ static Emitted emit_value(Emitter* const emitter, Node const* const node)
     {
         return value; // made as the narrower slice already
     }
+    if (from->kind == TYPE_SLICE && strcmp(c_type(emitter, from), c_type(emitter, to)) == 0)
+    {
+        return value; // an owner lent as a [^]: the same in C
+    }
     if (from->kind == TYPE_SLICE)
     {
-        return emitted(format(emitter, "%s(%s)", conversion_name(emitter, from, to), value.text), LEVEL_POSTFIX);
+        return emitted(format(emitter, "%s(%s)", conversion_name(emitter, c_view(from), to), value.text), LEVEL_POSTFIX);
     }
     Type const* const source = unwrap_nullable(from);
     Type const* const target = unwrap_nullable(to);
@@ -1192,6 +1270,458 @@ static Emitted emit_value(Emitter* const emitter, Node const* const node)
         return value;
     }
     return emitted(format(emitter, "(%s)%s", c_type(emitter, target), wrap(emitter, value, LEVEL_UNARY)), LEVEL_UNARY);
+}
+
+static char const* once(Emitter* const emitter, Node const* const node, Emitted const value, char const* const purpose);
+static void flush_prelude(Emitter* const emitter, Text* const prelude);
+
+// Defers and the ways out
+
+static void push_scope(Emitter* const emitter, EmitScope* const scope)
+{
+    *scope = (EmitScope){.defers = NULL, .count = 0, .capacity = 0, .outer = emitter->scopes};
+    emitter->scopes = scope;
+}
+
+static void pop_scope(Emitter* const emitter)
+{
+    EmitScope* const scope = emitter->scopes;
+    emitter->scopes = scope->outer;
+    free(scope->defers);
+}
+
+static void add_defer(Emitter* const emitter, EmitDefer const defer)
+{
+    EmitScope* const scope = emitter->scopes;
+    grow((void**)&scope->defers, &scope->capacity, scope->count, sizeof(EmitDefer));
+    scope->defers[scope->count] = defer;
+    scope->count++;
+}
+
+static bool declares(Node const* const block)
+{
+    for (size_t index = 0; index < block->as.block.statements.length; index++)
+    {
+        if (block->as.block.statements.items[index]->kind == NODE_VARIABLE)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+static void emit_defer_body(Emitter* const emitter, EmitDefer const* const defer)
+{
+    if (defer->text != NULL)
+    {
+        line(emitter, "%s", defer->text);
+        return;
+    }
+    Node const* const body = defer->body;
+    if (body->kind != NODE_BLOCK)
+    {
+        emit_statement(emitter, body);
+        return;
+    }
+    // Its names could meet another copy's in one C block: then it keeps its braces
+    if (declares(body))
+    {
+        emit_statement(emitter, body);
+        return;
+    }
+    for (size_t index = 0; index < body->as.block.statements.length; index++)
+    {
+        emit_statement(emitter, body->as.block.statements.items[index]);
+    }
+}
+
+// The defers of the scopes from here out to until (null: all of them), innermost and latest first; the errdefers
+// too on an error's way out
+static void emit_defers(Emitter* const emitter, EmitScope const* const until, bool const on_error)
+{
+    Text* const prelude = emitter->prelude;
+    for (EmitScope const* scope = emitter->scopes; scope != until; scope = scope->outer)
+    {
+        for (size_t index = scope->count; index > 0; index--)
+        {
+            EmitDefer const* const defer = &scope->defers[index - 1];
+            if (!defer->on_error || on_error)
+            {
+                emit_defer_body(emitter, defer);
+            }
+        }
+    }
+    emitter->prelude = prelude;
+}
+
+static bool has_defers(Emitter const* const emitter, EmitScope const* const until, bool const on_error)
+{
+    for (EmitScope const* scope = emitter->scopes; scope != until; scope = scope->outer)
+    {
+        for (size_t index = 0; index < scope->count; index++)
+        {
+            if (!scope->defers[index].on_error || on_error)
+            {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+// Statements written into the current statement's prelude instead of the output: a try's way out, a catch's block
+static Text redirect(Emitter* const emitter)
+{
+    Text const saved = emitter->out;
+    emitter->out = (Text){0};
+    return saved;
+}
+
+static void restore(Emitter* const emitter, Text const saved, Text* const prelude)
+{
+    Text written = emitter->out;
+    emitter->out = saved;
+    emitter->prelude = prelude;
+    if (written.length > 0)
+    {
+        text_put(prelude, written.data);
+    }
+    text_free(&written);
+}
+
+// return error: through main, the program's end, with its name
+static void emit_error_exit(Emitter* const emitter, char const* const error)
+{
+    emit_defers(emitter, NULL, true);
+    if (emitter->in_main)
+    {
+        line(emitter, "return cx_report(%s);", error);
+        return;
+    }
+    line(emitter, "return %s;", error);
+}
+
+// Errors
+
+static char const* error_constant(Emitter* const emitter, Token const* const name)
+{
+    return format(emitter, "cx_error_%.*s", (int)name->length, name->text);
+}
+
+static void note_errors(Emitter* const emitter, Type const* const type)
+{
+    for (size_t index = 0; type != NULL && index < type->error_count; index++)
+    {
+        Token const* const name = type->error_names[index];
+        bool known = false;
+        for (size_t other = 0; other < emitter->error_count; other++)
+        {
+            Token const* const existing = emitter->errors[other];
+            known = known || (existing->length == name->length && memcmp(existing->text, name->text, name->length) == 0);
+        }
+        if (!known)
+        {
+            grow((void**)&emitter->errors, &emitter->error_capacity, emitter->error_count, sizeof(Token const*));
+            emitter->errors[emitter->error_count] = name;
+            emitter->error_count++;
+        }
+    }
+}
+
+// Calls that can fail, and allocations
+
+// What a failing operation left behind: its value (a variable, or null), the condition it failed on and its error,
+// and what still runs on success only
+struct Failing
+{
+    char const* value;
+    char const* failed;
+    char const* error;
+    Text success;
+};
+typedef struct Failing Failing;
+
+static bool is_builtin(Node const* const call, char const* const name)
+{
+    Node const* const callee = call->as.call.callee;
+    return callee->kind == NODE_NAME && callee->symbol == NULL && is_named(callee->as.leaf.token, name);
+}
+
+static Emitted emit_call_with(Emitter* const emitter, Node const* const node, char const* const extra);
+
+// A new slice of the items: in a variable if a catch's fallback may replace it
+static char const* slice_value(Emitter* const emitter, Type const* const type, char const* const items, char const* const length, bool const reassigned)
+{
+    char const* const body = format(emitter, "{.items = %s, .length = %s}", items, length);
+    if (!reassigned)
+    {
+        return compound(emitter, c_type(emitter, type), body);
+    }
+    char const* const name = temporary(emitter, "slice");
+    prelude_line(emitter, format(emitter, "%s %s = %s;", c_type(emitter, type), name, body));
+    return name;
+}
+
+// What a new or a built-in made, before any conversion its use asked for
+static Type const* made_type(Node const* const node)
+{
+    return node->converted_from != NULL ? node->converted_from : node->type;
+}
+
+// new T { ... }: the allocation first, then the value, so a field's try that fails has only it to free
+static Failing emit_new(Emitter* const emitter, Node const* const node, bool const handled, bool const reassigned)
+{
+    Failing result = {.value = NULL, .failed = NULL, .error = "cx_error_out_of_memory", .success = {0}};
+    Type const* const type = made_type(node);
+    if (node->as.new_value.value == NULL)
+    {
+        // new [n]T: zeros
+        Type const* const item = type->target;
+        Emitted const length = emit_value(emitter, node->as.new_value.length);
+        char const* const count = once(emitter, node->as.new_value.length, length, "length");
+        char const* const items = temporary(emitter, "items");
+        char const* const c_item = c_type(emitter, item);
+        if (handled)
+        {
+            prelude_line(emitter, format(emitter, "%s* const %s = cx_try_allocate_items(%s, sizeof(%s));", c_item, items, count, c_item));
+            result.failed = format(emitter, "%s == NULL", items);
+        }
+        else
+        {
+            prelude_line(emitter, format(emitter, "%s* const %s = cx_allocate_items(%s, sizeof(%s), %s);", c_item, items, count, c_item, where(emitter, node->position)));
+        }
+        result.value = slice_value(emitter, type, items, count, reassigned);
+        return result;
+    }
+    Type const* const target = type->target;
+    char const* const c_target = c_type(emitter, target);
+    char const* const name = temporary(emitter, "new");
+    char const* const constant = reassigned ? "" : " const";
+    if (handled)
+    {
+        prelude_line(emitter, format(emitter, "%s*%s %s = cx_try_allocate(sizeof(%s));", c_target, constant, name, c_target));
+        result.failed = format(emitter, "%s == NULL", name);
+    }
+    else
+    {
+        prelude_line(emitter, format(emitter, "%s*%s %s = cx_allocate(sizeof(%s), %s);", c_target, constant, name, c_target, where(emitter, node->position)));
+    }
+    // The value, on success: its own temporaries go there too
+    Text* const prelude = emitter->prelude;
+    emitter->prelude = &result.success;
+    EmitScope scope = {0};
+    push_scope(emitter, &scope);
+    add_defer(emitter, (EmitDefer){.body = NULL, .text = format(emitter, "cx_free(%s);", name), .on_error = true});
+    Emitted const value = emit_value(emitter, node->as.new_value.value);
+    pop_scope(emitter);
+    prelude_line(emitter, format(emitter, "*%s = %s;", name, value.text));
+    emitter->prelude = prelude;
+    result.value = name;
+    return result;
+}
+
+static char const* item_size(Emitter* const emitter, Type const* const slice)
+{
+    return format(emitter, "sizeof(%s)", c_type(emitter, slice->target));
+}
+
+// resize(items, n) and copy(x); handled, they give NULL when out of memory
+static Failing emit_allocating(Emitter* const emitter, Node const* const node, bool const handled, bool const reassigned)
+{
+    Failing result = {.value = NULL, .failed = NULL, .error = "cx_error_out_of_memory", .success = {0}};
+    Nodes const* const arguments = &node->as.call.arguments;
+    Node const* const first = arguments->items[0];
+    char const* const at = where(emitter, node->position);
+    char const* const prefix = handled ? "cx_try_" : "cx_";
+    char const* const suffix = handled ? "" : format(emitter, ", %s", at);
+    Type const* const type = made_type(node);
+    if (is_builtin(node, "resize"))
+    {
+        Node const* const operands[2] = {first, arguments->items[1]};
+        Emitted results[2] = {0};
+        emit_operands(emitter, operands, 2, results);
+        char const* const old = temporary(emitter, "old");
+        prelude_line(emitter, format(emitter, "%s = %s;", c_declaration(emitter, first->type, true, old), results[0].text));
+        char const* const count = once(emitter, arguments->items[1], results[1], "length");
+        char const* const c_item = c_type(emitter, type->target);
+        char const* const items = temporary(emitter, "items");
+        prelude_line(emitter, format(emitter, "%s* const %s = %sresize(%s.items, %s.length, %s, %s%s);", c_item, items, prefix, old, old, count, item_size(emitter, type), suffix));
+        result.failed = handled ? format(emitter, "%s == NULL", items) : NULL;
+        result.value = slice_value(emitter, type, items, count, reassigned);
+        return result;
+    }
+    // copy: of one item, or of a slice's items
+    Emitted const value = emit_value(emitter, first);
+    Type const* const source = first->converted_from != NULL ? first->converted_from : first->type;
+    if (type->kind == TYPE_POINTER)
+    {
+        char const* const name = temporary(emitter, "copy");
+        char const* const c_target = c_type(emitter, type->target);
+        prelude_line(emitter, format(emitter, "%s*%s %s = %sduplicate(%s, sizeof(%s)%s);", c_target, handled ? "" : " const", name, prefix, value.text, c_target, suffix));
+        result.failed = handled ? format(emitter, "%s == NULL", name) : NULL;
+        result.value = name;
+        return result;
+    }
+    char const* const slice = is_simple(first) ? wrap(emitter, value, LEVEL_POSTFIX) : hoist(emitter, source, value).text;
+    char const* const c_item = c_type(emitter, type->target);
+    char const* const items = temporary(emitter, "items");
+    prelude_line(emitter, format(emitter, "%s* const %s = %sduplicate(%s.items, %s.length * %s%s);", c_item, items, prefix, slice, slice, item_size(emitter, type), suffix));
+    result.failed = handled ? format(emitter, "%s == NULL", items) : NULL;
+    result.value = slice_value(emitter, type, items, format(emitter, "%s.length", slice), reassigned);
+    return result;
+}
+
+// A call to a function that fails: its result through a pointer, its error returned
+static Failing emit_failing_call(Emitter* const emitter, Node const* const node)
+{
+    Failing result = {.value = NULL, .failed = NULL, .error = NULL, .success = {0}};
+    Type const* const function = node->as.call.callee->type;
+    char const* extra = NULL;
+    if (function->result->kind != TYPE_VOID)
+    {
+        char const* const name = temporary(emitter, "value");
+        prelude_line(emitter, format(emitter, "%s = %s;", c_declaration(emitter, function->result, false, name), zero_of(emitter, function->result)));
+        result.value = name;
+        extra = format(emitter, "&%s", name);
+    }
+    Emitted const call = emit_call_with(emitter, node, extra);
+    char const* const error = temporary(emitter, "error");
+    prelude_line(emitter, format(emitter, "%s = %s;", c_declaration(emitter, function->fails, true, error), call.text));
+    result.failed = format(emitter, "%s != cx_success", error);
+    result.error = error;
+    return result;
+}
+
+static Failing emit_failing(Emitter* const emitter, Node const* const node, bool const reassigned)
+{
+    if (node->kind == NODE_NEW)
+    {
+        return emit_new(emitter, node, true, reassigned);
+    }
+    if (is_builtin(node, "resize") || is_builtin(node, "copy"))
+    {
+        return emit_allocating(emitter, node, true, reassigned);
+    }
+    return emit_failing_call(emitter, node);
+}
+
+static void finish_success(Emitter* const emitter, Failing* const failing)
+{
+    if (failing->success.length > 0)
+    {
+        text_put(emitter->prelude, failing->success.data);
+    }
+    text_free(&failing->success);
+}
+
+static Emitted failing_value(Failing const* const failing)
+{
+    return emitted(failing->value, LEVEL_POSTFIX);
+}
+
+// try value: on an error, the defers and the errdefers, and the error goes up
+static Emitted emit_try(Emitter* const emitter, Node const* const node)
+{
+    Failing failing = emit_failing(emitter, node->as.try_value.value, false);
+    Text* const prelude = emitter->prelude;
+    prelude_line(emitter, format(emitter, "if (%s)", failing.failed));
+    prelude_line(emitter, "{");
+    Text const saved = redirect(emitter);
+    emitter->indent++;
+    emit_error_exit(emitter, failing.error);
+    emitter->indent--;
+    restore(emitter, saved, prelude);
+    prelude_line(emitter, "}");
+    finish_success(emitter, &failing);
+    return failing_value(&failing);
+}
+
+// value catch fallback, value catch name { ... } (a block that leaves)
+static Emitted emit_catch(Emitter* const emitter, Node const* const node)
+{
+    Token const* const name = node->as.catch_value.name;
+    Node const* const fallback = node->as.catch_value.fallback;
+    Failing failing = emit_failing(emitter, node->as.catch_value.value, name == NULL);
+    Text* const prelude = emitter->prelude;
+    prelude_line(emitter, format(emitter, "if (%s)", failing.failed));
+    prelude_line(emitter, "{");
+    Text const saved = redirect(emitter);
+    emitter->indent++;
+    if (name != NULL)
+    {
+        Type const* const set = node->as.catch_value.value->failure;
+        line(emitter, "%s = %s;", c_declaration(emitter, set, true, c_name(emitter, name)), failing.error);
+        EmitScope scope = {0};
+        push_scope(emitter, &scope);
+        for (size_t index = 0; index < fallback->as.block.statements.length; index++)
+        {
+            emit_statement(emitter, fallback->as.block.statements.items[index]);
+        }
+        pop_scope(emitter);
+    }
+    else
+    {
+        Text inner = {0};
+        emitter->prelude = &inner;
+        Emitted const value = emit_value(emitter, fallback);
+        flush_prelude(emitter, &inner);
+        line(emitter, "%s = %s;", failing.value, value.text);
+    }
+    emitter->indent--;
+    restore(emitter, saved, prelude);
+    prelude_line(emitter, "}");
+    if (name == NULL && failing.success.length > 0)
+    {
+        // A fallback in place of the value: what builds the value runs only without one
+        prelude_line(emitter, "else");
+        prelude_line(emitter, "{");
+        text_put(prelude, failing.success.data);
+        prelude_line(emitter, "}");
+        text_free(&failing.success);
+        return failing_value(&failing);
+    }
+    finish_success(emitter, &failing);
+    return failing_value(&failing);
+}
+
+static Emitted emit_new_value(Emitter* const emitter, Node const* const node)
+{
+    Failing failing = emit_new(emitter, node, false, false);
+    finish_success(emitter, &failing);
+    return failing_value(&failing);
+}
+
+// free, take, replace; resize and copy when nothing handles them (out of memory stops the program)
+static Emitted emit_builtin(Emitter* const emitter, Node const* const node)
+{
+    Nodes const* const arguments = &node->as.call.arguments;
+    Node const* const first = arguments->items[0];
+    if (is_builtin(node, "resize") || is_builtin(node, "copy"))
+    {
+        Failing failing = emit_allocating(emitter, node, false, false);
+        finish_success(emitter, &failing);
+        return failing_value(&failing);
+    }
+    if (is_builtin(node, "free"))
+    {
+        Emitted const value = emit_value(emitter, first);
+        Type const* const type = first->type->kind == TYPE_NULLABLE ? first->type->target : first->type;
+        if (type->kind == TYPE_SLICE)
+        {
+            return emitted(format(emitter, "cx_free(%s.items)", wrap(emitter, value, LEVEL_POSTFIX)), LEVEL_POSTFIX);
+        }
+        return emitted(format(emitter, "cx_free(%s)", value.text), LEVEL_POSTFIX);
+    }
+    // take(&place), replace(&place, value): the old value out, null or the new one in
+    Node const* const operands[2] = {first, arguments->length > 1 ? arguments->items[1] : NULL};
+    Emitted results[2] = {0};
+    emit_operands(emitter, operands, 2, results);
+    char const* const place = temporary(emitter, "place");
+    prelude_line(emitter, format(emitter, "%s = %s;", c_declaration(emitter, first->type, true, place), results[0].text));
+    char const* const old = temporary(emitter, "old");
+    prelude_line(emitter, format(emitter, "%s = *%s;", c_declaration(emitter, node->type, true, old), place));
+    prelude_line(emitter, format(emitter, "*%s = %s;", place, operands[1] == NULL ? "NULL" : results[1].text));
+    return emitted(old, LEVEL_POSTFIX);
 }
 
 // Statements
@@ -1205,12 +1735,30 @@ static void flush_prelude(Emitter* const emitter, Text* const prelude)
     text_free(prelude);
 }
 
+static bool is_jump(Node const* const node)
+{
+    return node->kind == NODE_RETURN || node->kind == NODE_BREAK || node->kind == NODE_CONTINUE;
+}
+
+// A block's statements, then its defers if its end is reached
 static void emit_block_body(Emitter* const emitter, Node const* const block)
 {
-    for (size_t index = 0; index < block->as.block.statements.length; index++)
+    EmitScope scope = {0};
+    push_scope(emitter, &scope);
+    Nodes const* const statements = &block->as.block.statements;
+    for (size_t index = 0; index < statements->length; index++)
     {
-        emit_statement(emitter, block->as.block.statements.items[index]);
+        emit_statement(emitter, statements->items[index]);
     }
+    if (statements->length == 0 || !is_jump(statements->items[statements->length - 1]))
+    {
+        EmitScope const* const outer = scope.outer;
+        Text prelude = {0};
+        emitter->prelude = &prelude;
+        emit_defers(emitter, outer, false);
+        text_free(&prelude);
+    }
+    pop_scope(emitter);
 }
 
 static void emit_block(Emitter* const emitter, Node const* const block)
@@ -1246,7 +1794,7 @@ static char const* c_label(Emitter* const emitter, char const* const base)
 
 static void enter_loop(Emitter* const emitter, EmitLoop* const loop, Token const* const label, bool const continue_needs_goto)
 {
-    *loop = (EmitLoop){.label = label, .continue_needs_goto = continue_needs_goto, .outer = emitter->loops};
+    *loop = (EmitLoop){.label = label, .scope = emitter->scopes, .continue_needs_goto = continue_needs_goto, .outer = emitter->loops};
     emitter->loops = loop;
 }
 
@@ -1285,6 +1833,10 @@ static void emit_jump(Emitter* const emitter, Node const* const node)
         target = target->outer;
     }
     bool const innermost = target == emitter->loops;
+    Text prelude = {0};
+    emitter->prelude = &prelude;
+    emit_defers(emitter, target->scope, false);
+    text_free(&prelude);
     if (node->kind == NODE_BREAK)
     {
         if (innermost)
@@ -1637,19 +2189,55 @@ static void emit_for(Emitter* const emitter, Node const* const node)
     }
 }
 
+// The plain way out of a function: void, 0 from main, success from a function that fails
+static char const* plain_return(Emitter const* const emitter)
+{
+    if (emitter->in_main)
+    {
+        return "return 0;";
+    }
+    return emitter->fails != NULL ? "return cx_success;" : "return;";
+}
+
 static void emit_return(Emitter* const emitter, Node const* const node)
 {
     Node const* const value_node = node->as.return_statement.value;
-    if (value_node == NULL)
-    {
-        line(emitter, emitter->in_main ? "return 0;" : "return;");
-        return;
-    }
     Text prelude = {0};
     emitter->prelude = &prelude;
-    Emitted const value = emit_value(emitter, value_node);
+    if (value_node == NULL)
+    {
+        emit_defers(emitter, NULL, false);
+        line(emitter, "%s", plain_return(emitter));
+        text_free(&prelude);
+        return;
+    }
+    Emitted value = emit_value(emitter, value_node);
     flush_prelude(emitter, &prelude);
+    emitter->prelude = &prelude;
+    if (value_node->type->kind == TYPE_ERROR)
+    {
+        emit_error_exit(emitter, value.text);
+        text_free(&prelude);
+        return;
+    }
+    if (emitter->fails != NULL && !emitter->in_main)
+    {
+        line(emitter, "*cx_result = %s;", value.text);
+        emit_defers(emitter, NULL, false);
+        line(emitter, "return cx_success;");
+        text_free(&prelude);
+        return;
+    }
+    // The value before the defers run: they may free what it's computed from
+    if (has_defers(emitter, NULL, false) && !value_node->constant.is_known)
+    {
+        char const* const name = temporary(emitter, "result");
+        line(emitter, "%s = %s;", c_declaration(emitter, emitter->result, true, name), value.text);
+        value = emitted(name, LEVEL_POSTFIX);
+    }
+    emit_defers(emitter, NULL, false);
     line(emitter, "return %s;", value.text);
+    text_free(&prelude);
 }
 
 static void emit_statement(Emitter* const emitter, Node const* const node)
@@ -1674,7 +2262,10 @@ static void emit_statement(Emitter* const emitter, Node const* const node)
             emitter->prelude = &prelude;
             Emitted const value = emit_value(emitter, node->as.expression_statement.expression);
             flush_prelude(emitter, &prelude);
-            line(emitter, "%s;", value.text);
+            if (value.text != NULL)
+            {
+                line(emitter, "%s;", value.text);
+            }
             return;
         }
         case NODE_BLOCK:
@@ -1709,6 +2300,9 @@ static void emit_statement(Emitter* const emitter, Node const* const node)
             return;
         case NODE_RETURN:
             emit_return(emitter, node);
+            return;
+        case NODE_DEFER:
+            add_defer(emitter, (EmitDefer){.body = node->as.defer_statement.body, .text = NULL, .on_error = node->as.defer_statement.on_error});
             return;
         default: report_fatal("internal error: the emitter can't emit this statement");
     }
@@ -1752,9 +2346,12 @@ static char const* signature(Emitter* const emitter, Node const* const node)
     }
     Text text = {0};
     bool const exported = node->as.function.is_export;
-    text_printf(&text, "%s%s %s(", exported ? "" : "static ", c_type(emitter, type->result), c_name(emitter, node->as.function.name));
+    // A function that fails returns its error, and its result through a pointer
+    Type const* const returned = type->fails != NULL ? type->fails : type->result;
+    bool const out = type->fails != NULL && type->result->kind != TYPE_VOID;
+    text_printf(&text, "%s%s %s(", exported ? "" : "static ", c_type(emitter, returned), c_name(emitter, node->as.function.name));
     Nodes const* const parameters = &node->as.function.parameters;
-    if (parameters->length == 0)
+    if (parameters->length == 0 && !out)
     {
         text_put(&text, "void");
     }
@@ -1763,6 +2360,10 @@ static char const* signature(Emitter* const emitter, Node const* const node)
         Node const* const parameter = parameters->items[index];
         char const* const name = c_name(emitter, parameter->as.parameter.name);
         text_printf(&text, "%s%s", index == 0 ? "" : ", ", c_declaration(emitter, type->parameters[index], !parameter->as.parameter.is_mutable, name));
+    }
+    if (out)
+    {
+        text_printf(&text, "%s%s* const cx_result", parameters->length == 0 ? "" : ", ", c_type(emitter, type->result));
     }
     text_put(&text, ")");
     char const* const result = format(emitter, "%s", text.data);
@@ -1775,6 +2376,8 @@ static void emit_function(Emitter* const emitter, Node const* const node)
     emitter->temporaries = 0;
     emitter->label_count = 0;
     emitter->in_main = is_main(node);
+    emitter->fails = node->symbol->type->fails;
+    emitter->result = node->symbol->type->result;
     line(emitter, "%s", signature(emitter, node));
     line(emitter, "{");
     emitter->indent++;
@@ -1798,9 +2401,15 @@ static void emit_function(Emitter* const emitter, Node const* const node)
         line(emitter, "%s = {.items = cx_items, .length = (size_t)cx_count};", c_declaration(emitter, type->parameters[0], true, name));
     }
     emit_block_body(emitter, node->as.function.body);
-    if (emitter->in_main && type->result->kind == TYPE_VOID)
+    Nodes const* const statements = &node->as.function.body->as.block.statements;
+    bool const ends_in_return = statements->length > 0 && statements->items[statements->length - 1]->kind == NODE_RETURN;
+    if (emitter->in_main && type->result->kind == TYPE_VOID && !ends_in_return)
     {
         line(emitter, "return 0;");
+    }
+    else if (type->fails != NULL && type->result->kind == TYPE_VOID && !ends_in_return)
+    {
+        line(emitter, "return cx_success;");
     }
     else if (type->result->kind != TYPE_VOID && !has_return(node->as.function.body))
     {
@@ -1809,6 +2418,8 @@ static void emit_function(Emitter* const emitter, Node const* const node)
     emitter->indent--;
     line(emitter, "}");
     emitter->in_main = false;
+    emitter->fails = NULL;
+    emitter->result = NULL;
 }
 
 // The generated types, in the order C needs: slices only need their items declared; arrays and structs need
@@ -1857,6 +2468,59 @@ static void slice_helpers(Emitter* const emitter, Type const* const type, char c
     text_put(helpers, "    return &slice.items[cx_check_index(index, slice.length, where)];\n}\n\n");
     text_printf(helpers, "static inline %s %s_of(%s const items, size_t const length, size_t const start, size_t const end, char const* const where)\n{\n", name, name, pointer);
     text_printf(helpers, "    cx_check_slice(start, end, length, where);\n    return (%s){.items = items + start, .length = end - start};\n}\n\n", name);
+}
+
+// Whether the program has errors: a set, or a function that fails
+static bool emits_errors(Node const* const file)
+{
+    Nodes const* const declarations = &file->as.file.declarations;
+    for (size_t index = 0; index < declarations->length; index++)
+    {
+        Node const* const declaration = declarations->items[index];
+        bool const set = declaration->kind == NODE_TYPE_DECLARATION && declaration->symbol->type->kind == TYPE_ERROR;
+        bool const fails = declaration->kind == NODE_FUNCTION && declaration->symbol->type->fails != NULL;
+        if (set || fails)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// One enum for every error (0 is success), each set a name for it; and for main, what an error is called
+static void emit_errors(Emitter* const emitter, Node const* const file, Text* const result)
+{
+    text_put(result, "enum cx_error\n{\n    cx_success,\n");
+    for (size_t index = 0; index < emitter->error_count; index++)
+    {
+        text_printf(result, "    %s,\n", error_constant(emitter, emitter->errors[index]));
+    }
+    text_put(result, "};\ntypedef enum cx_error cx_error;\n");
+    Nodes const* const declarations = &file->as.file.declarations;
+    bool main_fails = false;
+    for (size_t index = 0; index < declarations->length; index++)
+    {
+        Node const* const declaration = declarations->items[index];
+        if (declaration->kind == NODE_TYPE_DECLARATION && declaration->symbol->type->kind == TYPE_ERROR)
+        {
+            text_printf(result, "typedef cx_error %s;\n", c_name(emitter, declaration->as.type_declaration.name));
+        }
+        if (declaration->kind == NODE_FUNCTION && is_main(declaration) && declaration->symbol->type->fails != NULL)
+        {
+            main_fails = true;
+        }
+    }
+    if (main_fails)
+    {
+        text_put(result, "\nstatic char const* const cx_error_names[] = {\"\"");
+        for (size_t index = 0; index < emitter->error_count; index++)
+        {
+            text_printf(result, ", \"%.*s\"", (int)emitter->errors[index]->length, emitter->errors[index]->text);
+        }
+        text_put(result, "};\n\n// An error out of main: its name, and the program fails\nstatic int cx_report(cx_error const error)\n{\n");
+        text_put(result, "    fflush(stdout);\n    fprintf(stderr, \"error: %s\\n\", cx_error_names[error]);\n    return 1;\n}\n");
+    }
+    text_put(result, "\n");
 }
 
 static char const* assemble(Emitter* const emitter, Node const* const file, char const* const source_path, Text const* const prototypes, Text const* const globals)
@@ -1917,6 +2581,10 @@ static char const* assemble(Emitter* const emitter, Node const* const file, char
         }
     }
     text_put(&result, "\n");
+    if (emitter->error_count > 1 || emits_errors(file))
+    {
+        emit_errors(emitter, file, &result);
+    }
     bool any_forward = false;
     for (size_t index = 0; index < emitter->entry_count; index++)
     {
@@ -1970,6 +2638,20 @@ char* emit(Node const* const file, char const* const source_path, char const* co
         if (declaration->kind == NODE_FUNCTION)
         {
             take(&emitter, c_name(&emitter, declaration->as.function.name));
+        }
+    }
+    // The errors: out_of_memory first, then each set's, in the program's order
+    note_errors(&emitter, builtin.out_of_memory);
+    for (size_t index = 0; index < declarations->length; index++)
+    {
+        Node const* const declaration = declarations->items[index];
+        if (declaration->kind == NODE_TYPE_DECLARATION && declaration->symbol->type->kind == TYPE_ERROR)
+        {
+            note_errors(&emitter, declaration->symbol->type);
+        }
+        if (declaration->kind == NODE_FUNCTION)
+        {
+            note_errors(&emitter, declaration->symbol->type->fails);
         }
     }
     // The structs, in the program's order (each after what it holds)
@@ -2029,5 +2711,6 @@ char* emit(Node const* const file, char const* const source_path, char const* co
     free(emitter.conversions);
     free((void*)emitter.taken);
     free((void*)emitter.labels);
+    free((void*)emitter.errors);
     return result;
 }

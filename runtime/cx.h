@@ -209,4 +209,141 @@ static inline void cx_check_slice(size_t const start, size_t const end, size_t c
     }
 }
 
+// Memory: owners are malloc'd. Built with -DCX_COUNT_ALLOCATIONS, the program counts its live allocations and,
+// at exit, fails if any is left (the tests prove everything is freed). The cx_try_ forms give NULL when out of
+// memory; the others stop the program.
+#ifdef CX_COUNT_ALLOCATIONS
+static size_t cx_live_allocations = 0;
+
+static void cx_report_allocations(void)
+{
+    if (cx_live_allocations != 0)
+    {
+        fflush(stdout);
+        fprintf(stderr, "cx: %zu allocation%s never freed\n", cx_live_allocations, cx_live_allocations == 1 ? "" : "s");
+        fflush(stderr);
+        _Exit(1);
+    }
+}
+
+static inline void cx_counted(int const change)
+{
+    static bool registered = false;
+    if (!registered)
+    {
+        atexit(cx_report_allocations);
+        registered = true;
+    }
+    cx_live_allocations = change > 0 ? cx_live_allocations + 1 : cx_live_allocations - 1;
+}
+#else
+static inline void cx_counted(int const change)
+{
+    (void)change;
+}
+#endif
+
+static inline void* cx_try_allocate(size_t const size)
+{
+    void* const memory = malloc(size == 0 ? 1 : size);
+    if (memory != NULL)
+    {
+        cx_counted(1);
+    }
+    return memory;
+}
+
+static inline void* cx_allocate(size_t const size, char const* const where)
+{
+    void* const memory = cx_try_allocate(size);
+    if (memory == NULL)
+    {
+        cx_fail(where, "out of memory");
+    }
+    return memory;
+}
+
+// count items of size bytes, all zeros (calloc catches count * size overflowing)
+static inline void* cx_try_allocate_items(size_t const count, size_t const size)
+{
+    void* const memory = calloc(count == 0 ? 1 : count, size);
+    if (memory != NULL)
+    {
+        cx_counted(1);
+    }
+    return memory;
+}
+
+static inline void* cx_allocate_items(size_t const count, size_t const size, char const* const where)
+{
+    void* const memory = cx_try_allocate_items(count, size);
+    if (memory == NULL)
+    {
+        cx_fail(where, "out of memory");
+    }
+    return memory;
+}
+
+static inline void cx_free(void* const memory)
+{
+    if (memory != NULL)
+    {
+        cx_counted(-1);
+        free(memory);
+    }
+}
+
+// From old_count items to count, the new ones zeros; out of memory, the old items are freed (resize used them up)
+static inline void* cx_try_resize(void* const items, size_t const old_count, size_t const count, size_t const size)
+{
+    size_t bytes = 0;
+    if (__builtin_mul_overflow(count == 0 ? 1 : count, size, &bytes))
+    {
+        cx_free(items);
+        return NULL;
+    }
+    unsigned char* const memory = realloc(items, bytes);
+    if (memory == NULL)
+    {
+        cx_free(items);
+        return NULL;
+    }
+    if (count > old_count)
+    {
+        memset(memory + old_count * size, 0, (count - old_count) * size);
+    }
+    return memory;
+}
+
+static inline void* cx_resize(void* const items, size_t const old_count, size_t const count, size_t const size, char const* const where)
+{
+    void* const memory = cx_try_resize(items, old_count, count, size);
+    if (memory == NULL)
+    {
+        cx_fail(where, "out of memory");
+    }
+    return memory;
+}
+
+// A new allocation of the same bytes (copy)
+static inline void* cx_try_duplicate(void const* const items, size_t const size)
+{
+    void* const memory = cx_try_allocate(size);
+    if (memory != NULL && size != 0)
+    {
+        memcpy(memory, items, size);
+    }
+    return memory;
+}
+
+static inline void* cx_duplicate(void const* const items, size_t const size, char const* const where)
+{
+    void* const memory = cx_try_duplicate(items, size);
+    if (memory == NULL)
+    {
+        cx_fail(where, "out of memory");
+    }
+    return memory;
+}
+
 #endif

@@ -862,6 +862,33 @@ Taken while writing the path-following pass, then agreed:
 Known gaps: an owner written into a field through a `^` view kept in a local, after the checker knew the field
 empty; a view a call gives back (`fn first(n: *Node) -> *Node`) isn't tied to its owner.
 
+### Emitter details for the second milestone (2026-12-23)
+
+Taken while writing the emitter for errors, owners and defers, then agreed:
+
+1. **One enum for every error**: `cx_success` is 0, then `cx_error_NAME` (`out_of_memory` first, as 1); each named
+   set is a `typedef` of `cx_error`, and a set without a name is `cx_error`.
+2. **`main ... fails` stays C's `main`**: an error out of it is `return cx_report(e);`, a generated function that
+   prints `error: <name>` and returns 1.
+3. **A failing call writes into a temporary**: `R cx_value_N = 0;`, then `E const cx_error_M = f(..., &cx_value_N);`.
+4. **`new` allocates first, then works out its value**: a field's `try` that fails frees the allocation.
+5. **In C an `@T` is a `T*`, and a `[@]T` is a `[^]T`'s struct.**
+6. **`cx.h` allocates**: `cx_allocate`, `cx_try_allocate` (`NULL` when out of memory), their `_items`, `resize` and
+   `duplicate` forms, and `cx_free`. A `try resize` that fails frees the old items (`resize` used them up); a request
+   for 0 bytes asks for 1. With `-DCX_COUNT_ALLOCATIONS` a program that ends with live allocations says how many
+   and exits with 1; every program test is built so.
+7. **A `return` with defers to run computes its value into a temporary first.**
+8. **A defer's block is copied without its braces**, unless it declares a variable.
+9. **A program test has one input**: a failing run of the same program is a copy of it (`fail-wordfreq-long.cx`).
+
+And three checker rules the emitter showed were missing:
+
+10. **An owner an errdefer covers still owns at every error exit**: used up already, the errdefer would free it twice.
+11. **No `try` (or `catch` block that leaves) after an owner made earlier in the same statement** and not yet in a
+    variable: it would be lost. (`new`'s own allocation is freed by the emitted C.)
+12. **What's reached through a `*` is read only**: an owner there is seen as a `*` view (`@T` as `*T`, `[@]T` as
+    `[*]T`, `?@T` as `?*T`).
+
 ## Open
 
 - Implementation: a fallback for overflow checks where there are no gcc/clang builtins (C23's `ckd_add`, or emitted

@@ -1,0 +1,5 @@
+type Box = struct { value: i32; };
+type E = error { bad };
+fn g() fails E { }
+fn consume(b: @Box) { free(b); }
+fn f() fails E { b := new Box { value = 1 }; errdefer free(b); consume(b); try g(); }

@@ -42,5 +42,7 @@ tests in `tests/lexer/`, `make && ./test.sh`), with the lexical details it settl
 (`src/checker.c`, `src/types.c`, `cx --check`, tests in `tests/checker/`), and the emitter (`src/emitter.c`,
 the runtime `runtime/cx.h`, `cx FILE.cx [-o OUT.c]`, `cx --c`; expected C in `tests/emitter/`, programs built and run
 in `tests/programs/`): milestone 1 is done, `wc.cx` runs. Milestone 2 is agreed (`wordfreq`: `?` pointers,
-owners, `defer`, errors); the parser and the checker have it (the path-following pass for narrowing and
-linearity is in `src/checker.c`, tests `tests/checker/memory.cx`, `paths.cx` and an `error-` test per rule); next: its emitter, then `wordfreq`. The rest of `design/SKETCH.md` is still a proposal.
+owners, `defer`, errors) and done: the path-following pass for narrowing and linearity is in `src/checker.c`
+(tests `tests/checker/memory.cx`, `paths.cx` and an `error-` test per rule), the emitter has errors, owners and
+defers (`cx.h` allocates, and counts with `-DCX_COUNT_ALLOCATIONS`, as every program test builds), and
+`tests/programs/wordfreq.cx` runs and frees everything, on success and on error. Next: milestone 3, to agree. The rest of `design/SKETCH.md` is still a proposal.

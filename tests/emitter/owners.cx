@@ -1,0 +1,132 @@
+type Box = struct { value: i32; next: ?@Box; };
+type Error = error { out_of_memory, empty };
+
+fn sum(start: ?*Box) -> i32
+{
+    var total: i32 = 0;
+    var p: ?*Box = start;
+    while p != null
+    {
+        total += p.value;
+        p = p.next;
+    }
+    return total;
+}
+
+fn first(p: ?*Box) -> i32
+{
+    if p == null || p.value == 0
+    {
+        return 0;
+    }
+    return p.value;
+}
+
+fn both(p: ?*Box, q: ?*Box) -> i32
+{
+    if p != null && q != null
+    {
+        return p.value + q.value;
+    }
+    if !(p != null)
+    {
+        return 0;
+    }
+    return p.value;
+}
+
+fn release(b: ?@Box)
+{
+    if b != null
+    {
+        release(take(&b.next));
+        free(b);
+    }
+}
+
+fn consume(b: @Box)
+{
+    release(b);
+}
+
+fn make(value: i32) -> @Box fails Error
+{
+    b := try new Box { value = value, next = null };
+    errdefer free(b);
+    if value == 0
+    {
+        return empty;
+    }
+    b.next = try new Box { value = value - 1, next = null };
+    return b;
+}
+
+fn swap(b: ^Box) -> ?@Box
+{
+    return replace(&b.next, null);
+}
+
+fn shells()
+{
+    b := new Box { value = 1, next = new Box { value = 2, next = null } };
+    n := b.next;
+    b.next = null;
+    release(n);
+    var c := new Box { value = 3, next = null };
+    m := c.next;
+    release(m);
+    free(c);
+    c = new Box { value = 4, .. };
+    consume(c);
+    consume(b);
+}
+
+fn loops(count: i32)
+{
+    b := new Box { value = 1, next = null };
+    loop
+    {
+        if count > 3
+        {
+            consume(b);
+            break;
+        }
+        inner := new Box { value = 2, next = null };
+        defer release(inner);
+        if count > 2
+        {
+            continue;
+        }
+    }
+    var held: ?@Box = null;
+    for i in 0..count
+    {
+        if held != null
+        {
+            release(take(&held));
+        }
+        held = new Box { value = 0, next = null };
+    }
+    release(held);
+    for i in 0..count as rows
+    {
+        for j in 0..count
+        {
+            if j == 2
+            {
+                break rows;
+            }
+        }
+    }
+}
+
+fn buffers() fails Error
+{
+    var bytes := new [16]u8;
+    bytes = try resize(bytes, 32);
+    view: [*]u8 = bytes[0..4];
+    total := view.length;
+    copied := copy(view);
+    defer free(copied);
+    free(bytes);
+}

@@ -1,0 +1,1 @@
+tests/checker/error-errdefer-used.cx:5:76: error: b is used up already (line 5), and its errdefer would free it again at this try (on its error path)

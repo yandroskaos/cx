@@ -258,10 +258,6 @@ file
                 name failure : ReadError
                 name too_long : ReadError
               then: block
-                expression
-                  call : void
-                    callee: name free : void
-                    name scratch : [@]u8
                 return
                   name failure : Error
             expression
