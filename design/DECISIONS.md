@@ -1040,8 +1040,22 @@ tests/programs/calc/parser.cx           // pub fn calculate; pub type Problem = 
 4. **A `pub` function may have a private type in its signature, for now**: it compiles (every type is in the shared
    `cx.h`); a rule waits until it matters.
 
+### Emitter details for the fourth milestone (2026-12-23)
+
+1. **The root module has no `.h`**: nothing uses it, so its `pub` names stay `static`, as in a single file.
+2. **One count of allocations for the program**: the root's `.c` defines it; every other module puts
+   `#define CX_MODULE` before `cx.h`, which then declares it `extern`. Otherwise memory made in one module and freed in
+   another would look leaked.
+3. **Only the root's `.c` has the errors' names** that a failing `main` prints.
+4. **`cx.h` includes every module's extern headers** (types may hold C's, like `FILE`); each `.c` also includes its
+   own, so it shows where `printf` comes from.
+5. **`--c` on a program of several files prints every `.h` and `.c`**, each after a `// file lexer.c` line, without
+   `cx.h` (as for a single file).
+6. **Programs of several files are tested in `tests/programs/NAME/`** (`main.cx`, `main.in`, `main.out`), built into
+   `build/programs/NAME/`.
+
 ## Open
 
 - Implementation: a fallback for overflow checks where there are no gcc/clang builtins (C23's `ckd_add`, or emitted
-  code); generated types (`Slice_T`, closures) in the shared `cx.h` once there are modules (in one file's C for now).
+  code); generated types (`Slice_T`, closures) are in the shared `cx.h` for programs of several modules (in the file's C for one).
 - The rest of SKETCH.md: generics, conversions, uniform calls.

@@ -1,0 +1,18 @@
+// Milestone 4: owners made in one module and freed in another, and a pub global changed from both
+use memory.boxes;
+
+extern "stdio.h"
+{
+    fn printf(format: *c_char, ...) -> c_int;
+}
+
+fn main()
+{
+    let first = boxes.make(20);
+    defer free(first);
+    let second = memory.boxes.make(1);
+    printf("%lld %lld\n", boxes.twice(first) as c_longlong, second.value as c_longlong);
+    free(second);
+    boxes.made += 10;
+    printf("%d made\n", boxes.made as c_int);
+}

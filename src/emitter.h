@@ -5,9 +5,30 @@
 
 #include "arena.h"
 #include "ast.h"
+#include "program.h"
 
 // The C for the file, allocated (free it); source_path names the Cx file in the checks' messages
 char* emit(Node const* const file, char const* const source_path, char const* const strings, Arena* const arena);
+
+// A file of a program's C: its path from the output's folder (lexer.c, numbers/checked.h, cx.h), and its text
+struct Output
+{
+    char* path;
+    char* text;
+};
+typedef struct Output Output;
+
+struct Outputs
+{
+    Output* files;
+    size_t count;
+};
+typedef struct Outputs Outputs;
+
+// The C of a program of several modules: a .c for each, a .h for each but the root (its pub names), and cx.h
+// with the runtime and every type of the program
+Outputs emit_program(Program const* const program, Arena* const arena);
+void outputs_free(Outputs* const outputs);
 
 // runtime/cx.h, built into cx (src/runtime.c is made from it by the Makefile)
 extern char const runtime_header[];

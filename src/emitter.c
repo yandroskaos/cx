@@ -3,6 +3,7 @@
 // the statement. Checks C can't skip call the runtime's helpers with the Cx position; checks the checker settled
 // (a constant index into an array, a constant divisor) leave plain C.
 #include "emitter.h"
+#include "program.h"
 #include "checker.h"
 #include "report.h"
 #include "types.h"
@@ -315,6 +316,45 @@ static char const* c_name(Emitter* const emitter, Token const* const name)
     return keep ? text : format(emitter, "%s_", text);
 }
 
+// A module's path in C: numbers_checked
+static char const* module_prefix(Emitter* const emitter, Module const* const module)
+{
+    char* const text = (char*)format(emitter, "%s", module->name);
+    for (char* at = text; *at != '\0'; at++)
+    {
+        *at = *at == '.' ? '_' : *at;
+    }
+    return text;
+}
+
+// Whether a global is seen by other modules: pub, in a module other than the root (export fn keeps its own name)
+static bool is_shared(Symbol const* const symbol)
+{
+    Node const* const declaration = symbol->declaration;
+    if (declaration == NULL || symbol->is_extern || symbol->module == NULL || symbol->module->is_root)
+    {
+        return false;
+    }
+    bool const function = declaration->kind == NODE_FUNCTION && declaration->as.function.is_public && !declaration->as.function.is_export;
+    return function || (declaration->kind == NODE_VARIABLE && declaration->as.variable.is_public);
+}
+
+// A global's C name: a shared one has its module's path in front (lexer_next); the rest keep theirs
+static char const* global_name(Emitter* const emitter, Symbol const* const symbol)
+{
+    if (is_shared(symbol))
+    {
+        return format(emitter, "%s_%.*s", module_prefix(emitter, symbol->module), (int)symbol->name->length, symbol->name->text);
+    }
+    return c_name(emitter, symbol->name);
+}
+
+// A declared type's C name: a module's other than the root's has its path (lexer_Token)
+static char const* declared_name(Emitter* const emitter, Type const* const type, Token const* const name)
+{
+    return strcmp(type->c_name, type->name) != 0 ? type->c_name : c_name(emitter, name);
+}
+
 static char const* where(Emitter* const emitter, Position const position)
 {
     return format(emitter, "CX_FILE \":%zu:%zu\"", position.line, position.column);
@@ -449,11 +489,11 @@ static char const* c_type(Emitter* const emitter, Type const* const type)
             {
                 return entry_name(emitter, type); // a case's data with fields: a struct of its own
             }
-            return found != NULL ? found->name : type->name;
+            return found != NULL ? found->name : type->c_name;
         }
         case TYPE_POINTER: return format(emitter, "%s%s", c_type(emitter, type->target), type->mark == TOKEN_STAR ? " const*" : "*");
         case TYPE_ERROR:
-            return type->declaration == NULL ? "cx_error" : c_name(emitter, type->declaration->as.type_declaration.name);
+            return type->declaration == NULL ? "cx_error" : declared_name(emitter, type, type->declaration->as.type_declaration.name);
         case TYPE_NULLABLE: return c_type(emitter, type->target);
         case TYPE_SLICE:
         case TYPE_ARRAY:
@@ -1303,7 +1343,7 @@ static Emitted emit_raw(Emitter* const emitter, Node const* const node)
             {
                 return emitted(format(emitter, "*cx_captured->%s", c_name(emitter, node->as.leaf.token)), LEVEL_UNARY);
             }
-            return emitted(c_name(emitter, node->as.leaf.token), LEVEL_POSTFIX);
+            return emitted(node->symbol->is_global ? global_name(emitter, node->symbol) : c_name(emitter, node->as.leaf.token), LEVEL_POSTFIX);
         case NODE_STRING: return emit_string(emitter, node, node->type);
         case NODE_NULL: return emitted("NULL", LEVEL_POSTFIX);
         case NODE_UNARY: return emit_unary(emitter, node);
@@ -2845,8 +2885,8 @@ static char const* signature(Emitter* const emitter, Node const* const node)
     {
         return type->parameter_count == 0 ? "int main(void)" : "int main(int const cx_count, char** const cx_arguments)";
     }
-    char const* const prefix = node->as.function.is_export ? "" : "static ";
-    return function_head(emitter, prefix, type, c_name(emitter, node->as.function.name), &node->as.function.parameters, false);
+    char const* const prefix = node->as.function.is_export || is_shared(node->symbol) ? "" : "static ";
+    return function_head(emitter, prefix, type, global_name(emitter, node->symbol), &node->as.function.parameters, false);
 }
 
 // A function's C head: one that fails returns its error, and its result through a pointer; a closure's takes its
@@ -2906,7 +2946,7 @@ static void emit_function(Emitter* const emitter, Node const* const node)
     emitter->temporaries = 0;
     emitter->label_count = 0;
     emitter->in_main = is_main(node);
-    emitter->function_name = emitter->in_main ? "main" : c_name(emitter, node->as.function.name);
+    emitter->function_name = emitter->in_main ? "main" : global_name(emitter, node->symbol);
     emitter->lambda_count = 0;
     emitter->fails = node->symbol->type->fails;
     emitter->result = node->symbol->type->result;
@@ -3016,15 +3056,33 @@ static void slice_helpers(Emitter* const emitter, Type const* const type, char c
 }
 
 // Whether the program has errors: a set, or a function that fails
-static bool emits_errors(Node const* const file)
+static bool emits_errors(Node const* const* const files, size_t const file_count)
+{
+    for (size_t file = 0; file < file_count; file++)
+    {
+        Nodes const* const declarations = &files[file]->as.file.declarations;
+        for (size_t index = 0; index < declarations->length; index++)
+        {
+            Node const* const declaration = declarations->items[index];
+            bool const set = declaration->kind == NODE_TYPE_DECLARATION && declaration->symbol->type->kind == TYPE_ERROR;
+            bool const fails = declaration->kind == NODE_FUNCTION && declaration->symbol->type->fails != NULL;
+            if (set || fails)
+            {
+                return true;
+            }
+        }
+    }
+    return false;
+}
+
+// Whether main fails: then it needs the errors' names
+static bool main_fails(Node const* const file)
 {
     Nodes const* const declarations = &file->as.file.declarations;
     for (size_t index = 0; index < declarations->length; index++)
     {
         Node const* const declaration = declarations->items[index];
-        bool const set = declaration->kind == NODE_TYPE_DECLARATION && declaration->symbol->type->kind == TYPE_ERROR;
-        bool const fails = declaration->kind == NODE_FUNCTION && declaration->symbol->type->fails != NULL;
-        if (set || fails)
+        if (declaration->kind == NODE_FUNCTION && is_main(declaration) && declaration->symbol->type->fails != NULL)
         {
             return true;
         }
@@ -3032,8 +3090,21 @@ static bool emits_errors(Node const* const file)
     return false;
 }
 
-// One enum for every error (0 is success), each set a name for it; and for main, what an error is called
-static void emit_errors(Emitter* const emitter, Node const* const file, Text* const result)
+// What an error out of main is called, and the report (in the root's C)
+static void emit_report(Emitter* const emitter, Text* const result)
+{
+    text_put(result, "\nstatic char const* const cx_error_names[] = {\"\"");
+    for (size_t index = 0; index < emitter->error_count; index++)
+    {
+        text_printf(result, ", \"%.*s\"", (int)emitter->errors[index]->length, emitter->errors[index]->text);
+    }
+    text_put(result, "};\n\n// An error out of main: its name, and the program fails\nstatic int cx_report(cx_error const error)\n{\n");
+    text_put(result, "    fflush(stdout);\n    fprintf(stderr, \"error: %s\\n\", cx_error_names[error]);\n    return 1;\n}\n");
+}
+
+// One enum for every error (0 is success), each set a name for it; and, with report, what an error out of main
+// is called
+static void emit_errors(Emitter* const emitter, Node const* const* const files, size_t const file_count, bool const report, Text* const result)
 {
     text_put(result, "enum cx_error\n{\n    cx_success,\n");
     for (size_t index = 0; index < emitter->error_count; index++)
@@ -3041,29 +3112,21 @@ static void emit_errors(Emitter* const emitter, Node const* const file, Text* co
         text_printf(result, "    %s,\n", error_constant(emitter, emitter->errors[index]));
     }
     text_put(result, "};\ntypedef enum cx_error cx_error;\n");
-    Nodes const* const declarations = &file->as.file.declarations;
-    bool main_fails = false;
-    for (size_t index = 0; index < declarations->length; index++)
+    for (size_t file = 0; file < file_count; file++)
     {
-        Node const* const declaration = declarations->items[index];
-        if (declaration->kind == NODE_TYPE_DECLARATION && declaration->symbol->type->kind == TYPE_ERROR)
+        Nodes const* const declarations = &files[file]->as.file.declarations;
+        for (size_t index = 0; index < declarations->length; index++)
         {
-            text_printf(result, "typedef cx_error %s;\n", c_name(emitter, declaration->as.type_declaration.name));
-        }
-        if (declaration->kind == NODE_FUNCTION && is_main(declaration) && declaration->symbol->type->fails != NULL)
-        {
-            main_fails = true;
+            Node const* const declaration = declarations->items[index];
+            if (declaration->kind == NODE_TYPE_DECLARATION && declaration->symbol->type->kind == TYPE_ERROR)
+            {
+                text_printf(result, "typedef cx_error %s;\n", c_type(emitter, declaration->symbol->type));
+            }
         }
     }
-    if (main_fails)
+    if (report && main_fails(files[0]))
     {
-        text_put(result, "\nstatic char const* const cx_error_names[] = {\"\"");
-        for (size_t index = 0; index < emitter->error_count; index++)
-        {
-            text_printf(result, ", \"%.*s\"", (int)emitter->errors[index]->length, emitter->errors[index]->text);
-        }
-        text_put(result, "};\n\n// An error out of main: its name, and the program fails\nstatic int cx_report(cx_error const error)\n{\n");
-        text_put(result, "    fflush(stdout);\n    fprintf(stderr, \"error: %s\\n\", cx_error_names[error]);\n    return 1;\n}\n");
+        emit_report(emitter, result);
     }
     text_put(result, "\n");
 }
@@ -3091,7 +3154,10 @@ static void emit_enum(Emitter* const emitter, Node const* const declaration, Tex
     text_printf(result, "};\ntypedef enum %s %s;\n\n", enum_name, enum_name);
 }
 
-static char const* assemble(Emitter* const emitter, Node const* const file, char const* const source_path, Text const* const prototypes, Text const* const globals)
+// The C of the files: opening (for a single file: what it's generated from and cx.h), the extern blocks'
+// headers, the errors, the enums and the generated types in the order C needs, then prototypes, globals, the
+// lambdas and the functions (empty for cx.h's types). report: main's errors' names go here.
+static char const* assemble(Emitter* const emitter, Node const* const* const files, size_t const file_count, char const* const opening, bool const report, Text const* const prototypes, Text const* const globals, Text const* const lifted, Text const* const out)
 {
     Text definitions = {0};
     Text helpers = {0};
@@ -3155,29 +3221,36 @@ static char const* assemble(Emitter* const emitter, Node const* const file, char
         }
     }
     Text result = {0};
-    text_printf(&result, "// Generated by cx from %s: edit that file, not this one.\n#define CX_FILE %s\n#include \"cx.h\"\n", source_path, string_literal(emitter, source_path, strlen(source_path)));
-    Nodes const* const declarations = &file->as.file.declarations;
-    for (size_t index = 0; index < declarations->length; index++)
+    text_put(&result, opening);
+    for (size_t file = 0; file < file_count; file++)
     {
-        Node const* const declaration = declarations->items[index];
-        if (declaration->kind == NODE_EXTERN)
+        Nodes const* const declarations = &files[file]->as.file.declarations;
+        for (size_t index = 0; index < declarations->length; index++)
         {
-            Token const* const header = declaration->as.extern_block.header;
-            text_printf(&result, "#include \"%.*s\"\n", (int)header->string.length, emitter->strings + header->string.offset);
+            Node const* const declaration = declarations->items[index];
+            if (declaration->kind == NODE_EXTERN)
+            {
+                Token const* const header = declaration->as.extern_block.header;
+                text_printf(&result, "#include \"%.*s\"\n", (int)header->string.length, emitter->strings + header->string.offset);
+            }
         }
     }
     text_put(&result, "\n");
-    if (emitter->error_count > 1 || emits_errors(file))
+    if (emitter->error_count > 1 || emits_errors(files, file_count))
     {
-        emit_errors(emitter, file, &result);
+        emit_errors(emitter, files, file_count, report, &result);
     }
     // Enums first: C can't declare them ahead
-    for (size_t index = 0; index < declarations->length; index++)
+    for (size_t file = 0; file < file_count; file++)
     {
-        Node const* const declaration = declarations->items[index];
-        if (declaration->kind == NODE_TYPE_DECLARATION && declaration->symbol->type->kind == TYPE_ENUM)
+        Nodes const* const declarations = &files[file]->as.file.declarations;
+        for (size_t index = 0; index < declarations->length; index++)
         {
-            emit_enum(emitter, declaration, &result);
+            Node const* const declaration = declarations->items[index];
+            if (declaration->kind == NODE_TYPE_DECLARATION && declaration->symbol->type->kind == TYPE_ENUM)
+            {
+                emit_enum(emitter, declaration, &result);
+            }
         }
     }
     bool any_forward = false;
@@ -3191,7 +3264,7 @@ static char const* assemble(Emitter* const emitter, Node const* const file, char
             any_forward = true;
         }
     }
-    Text const* const parts[] = {&functions, &slices, &definitions, &helpers, prototypes, globals, &emitter->lifted};
+    Text const* const parts[] = {&functions, &slices, &definitions, &helpers, prototypes, globals, lifted};
     bool previous = any_forward;
     for (size_t index = 0; index < sizeof parts / sizeof parts[0]; index++)
     {
@@ -3207,11 +3280,11 @@ static char const* assemble(Emitter* const emitter, Node const* const file, char
         // Parts that end in a blank line already have one
         previous = parts[index]->data[parts[index]->length - 2] != '\n';
     }
-    if (previous)
+    if (previous && out->length > 0)
     {
         text_put(&result, "\n");
     }
-    text_put(&result, emitter->out.data == NULL ? "" : emitter->out.data);
+    text_put(&result, out->data == NULL ? "" : out->data);
     text_free(&definitions);
     text_free(&helpers);
     text_free(&functions);
@@ -3219,70 +3292,93 @@ static char const* assemble(Emitter* const emitter, Node const* const file, char
     return result.data;
 }
 
-char* emit(Node const* const file, char const* const source_path, char const* const strings, Arena* const arena)
+// Before any function: the program's names (generated ones keep clear of them), its errors (out_of_memory
+// first, then each set's, in the program's order) and its structs and enums (each after what it holds)
+static void begin(Emitter* const emitter, Node const* const* const files, size_t const file_count)
 {
-    Emitter emitter = {.arena = arena, .strings = strings};
+    for (size_t file = 0; file < file_count; file++)
+    {
+        Nodes const* const declarations = &files[file]->as.file.declarations;
+        for (size_t index = 0; index < declarations->length; index++)
+        {
+            Node const* const declaration = declarations->items[index];
+            if (declaration->kind == NODE_TYPE_DECLARATION)
+            {
+                take(emitter, declared_name(emitter, declaration->symbol->type == NULL ? builtin.void_type : declaration->symbol->type, declaration->as.type_declaration.name));
+            }
+            if (declaration->kind == NODE_FUNCTION)
+            {
+                take(emitter, global_name(emitter, declaration->symbol));
+            }
+        }
+    }
+    note_errors(emitter, builtin.out_of_memory);
+    for (size_t file = 0; file < file_count; file++)
+    {
+        Nodes const* const declarations = &files[file]->as.file.declarations;
+        for (size_t index = 0; index < declarations->length; index++)
+        {
+            Node const* const declaration = declarations->items[index];
+            if (declaration->kind == NODE_TYPE_DECLARATION && declaration->symbol->type->kind == TYPE_ERROR)
+            {
+                note_errors(emitter, declaration->symbol->type);
+            }
+            if (declaration->kind == NODE_FUNCTION)
+            {
+                note_errors(emitter, declaration->symbol->type->fails);
+            }
+        }
+    }
+    for (size_t file = 0; file < file_count; file++)
+    {
+        Nodes const* const declarations = &files[file]->as.file.declarations;
+        for (size_t index = 0; index < declarations->length; index++)
+        {
+            Node const* const declaration = declarations->items[index];
+            TypeKind const declared = declaration->kind == NODE_TYPE_DECLARATION ? declaration->symbol->type->kind : TYPE_VOID;
+            if (declared == TYPE_STRUCT || declared == TYPE_ENUM)
+            {
+                Type const* const type = declaration->symbol->type;
+                grow((void**)&emitter->entries, &emitter->entry_capacity, emitter->entry_count, sizeof(TypeEntry));
+                emitter->entries[emitter->entry_count] = (TypeEntry){.type = type, .name = declared_name(emitter, type, declaration->as.type_declaration.name), .defined = false};
+                emitter->entry_count++;
+            }
+        }
+    }
+}
+
+// A module's prototypes and globals: the shared ones (pub, outside the root) go to its header as well, with
+// extern; its functions go to emitter->out
+static void emit_module(Emitter* const emitter, Node const* const file, Text* const prototypes, Text* const globals, Text* const header)
+{
     Nodes const* const declarations = &file->as.file.declarations;
-    // The program's names first: generated ones keep clear of them
-    for (size_t index = 0; index < declarations->length; index++)
-    {
-        Node const* const declaration = declarations->items[index];
-        if (declaration->kind == NODE_TYPE_DECLARATION)
-        {
-            take(&emitter, c_name(&emitter, declaration->as.type_declaration.name));
-        }
-        if (declaration->kind == NODE_FUNCTION)
-        {
-            take(&emitter, c_name(&emitter, declaration->as.function.name));
-        }
-    }
-    // The errors: out_of_memory first, then each set's, in the program's order
-    note_errors(&emitter, builtin.out_of_memory);
-    for (size_t index = 0; index < declarations->length; index++)
-    {
-        Node const* const declaration = declarations->items[index];
-        if (declaration->kind == NODE_TYPE_DECLARATION && declaration->symbol->type->kind == TYPE_ERROR)
-        {
-            note_errors(&emitter, declaration->symbol->type);
-        }
-        if (declaration->kind == NODE_FUNCTION)
-        {
-            note_errors(&emitter, declaration->symbol->type->fails);
-        }
-    }
-    // The structs, in the program's order (each after what it holds)
-    for (size_t index = 0; index < declarations->length; index++)
-    {
-        Node const* const declaration = declarations->items[index];
-        TypeKind const declared = declaration->kind == NODE_TYPE_DECLARATION ? declaration->symbol->type->kind : TYPE_VOID;
-        if (declared == TYPE_STRUCT || declared == TYPE_ENUM)
-        {
-            Type const* const type = declaration->symbol->type;
-            grow((void**)&emitter.entries, &emitter.entry_capacity, emitter.entry_count, sizeof(TypeEntry));
-            emitter.entries[emitter.entry_count] = (TypeEntry){.type = type, .name = c_name(&emitter, declaration->as.type_declaration.name), .defined = false};
-            emitter.entry_count++;
-        }
-    }
-    Text prototypes = {0};
-    Text globals = {0};
     for (size_t index = 0; index < declarations->length; index++)
     {
         Node const* const declaration = declarations->items[index];
         if (declaration->kind == NODE_FUNCTION && !is_main(declaration))
         {
-            text_printf(&prototypes, "%s;\n", signature(&emitter, declaration));
+            text_printf(is_shared(declaration->symbol) ? header : prototypes, "%s;\n", signature(emitter, declaration));
         }
         if (declaration->kind == NODE_VARIABLE && declaration->symbol->kind == SYMBOL_VARIABLE)
         {
             Symbol const* const symbol = declaration->symbol;
             Text prelude = {0};
-            emitter.prelude = &prelude;
-            emitter.in_static = true;
-            Emitted const value = emit_value(&emitter, declaration->as.variable.value);
-            emitter.in_static = false;
+            emitter->prelude = &prelude;
+            emitter->in_static = true;
+            Emitted const value = emit_value(emitter, declaration->as.variable.value);
+            emitter->in_static = false;
             text_free(&prelude);
-            char const* const name = c_name(&emitter, declaration->as.variable.name);
-            text_printf(&globals, "static %s = %s;\n", c_declaration(&emitter, symbol->type, !symbol->is_mutable, name), value.text);
+            char const* const name = global_name(emitter, symbol);
+            char const* const declared = c_declaration(emitter, symbol->type, !symbol->is_mutable, name);
+            if (is_shared(symbol))
+            {
+                text_printf(header, "extern %s;\n", declared);
+                text_printf(globals, "%s = %s;\n", declared, value.text);
+            }
+            else
+            {
+                text_printf(globals, "static %s = %s;\n", declared, value.text);
+            }
         }
     }
     for (size_t index = 0; index < declarations->length; index++)
@@ -3290,25 +3386,179 @@ char* emit(Node const* const file, char const* const source_path, char const* co
         Node const* const declaration = declarations->items[index];
         if (declaration->kind == NODE_FUNCTION)
         {
-            if (emitter.out.length > 0)
+            if (emitter->out.length > 0)
             {
-                text_put(&emitter.out, "\n");
+                text_put(&emitter->out, "\n");
             }
-            emit_function(&emitter, declaration);
+            emit_function(emitter, declaration);
         }
     }
-    char const* const assembled = assemble(&emitter, file, source_path, &prototypes, &globals);
-    char* const result = allocate(strlen(assembled) + 1);
-    strcpy(result, assembled);
+}
+
+static void finish(Emitter* const emitter)
+{
+    text_free(&emitter->out);
+    text_free(&emitter->lifted);
+    free(emitter->entries);
+    free(emitter->conversions);
+    free((void*)emitter->taken);
+    free((void*)emitter->labels);
+    free((void*)emitter->errors);
+}
+
+static char* copied(char const* const text)
+{
+    char* const result = allocate(strlen(text) + 1);
+    strcpy(result, text);
+    return result;
+}
+
+char* emit(Node const* const file, char const* const source_path, char const* const strings, Arena* const arena)
+{
+    Emitter emitter = {.arena = arena, .strings = strings};
+    begin(&emitter, &file, 1);
+    Text prototypes = {0};
+    Text globals = {0};
+    emit_module(&emitter, file, &prototypes, &globals, &prototypes);
+    char const* const opening = format(&emitter, "// Generated by cx from %s: edit that file, not this one.\n#define CX_FILE %s\n#include \"cx.h\"\n", source_path, string_literal(&emitter, source_path, strlen(source_path)));
+    char const* const assembled = assemble(&emitter, &file, 1, opening, true, &prototypes, &globals, &emitter.lifted, &emitter.out);
+    char* const result = copied(assembled);
     free((void*)assembled);
     text_free(&prototypes);
     text_free(&globals);
-    text_free(&emitter.out);
-    text_free(&emitter.lifted);
-    free(emitter.entries);
-    free(emitter.conversions);
-    free((void*)emitter.taken);
-    free((void*)emitter.labels);
-    free((void*)emitter.errors);
+    finish(&emitter);
     return result;
+}
+
+// ../ for each folder a module is in, so its includes find files from the output's folder
+static char const* up(Emitter* const emitter, Module const* const module)
+{
+    char const* text = "";
+    for (char const* at = module->relative; *at != '\0'; at++)
+    {
+        text = *at == '/' ? format(emitter, "%s../", text) : text;
+    }
+    return text;
+}
+
+static void add_output(Outputs* const outputs, char const* const path, char* const text)
+{
+    outputs->files = reallocate(outputs->files, (outputs->count + 1) * sizeof(Output));
+    outputs->files[outputs->count] = (Output){.path = copied(path), .text = text};
+    outputs->count++;
+}
+
+// What sits between a module's parts: a blank line
+static void put_part(Text* const result, Text const* const part)
+{
+    if (part->length > 0)
+    {
+        text_put(result, "\n");
+        text_put(result, part->data);
+    }
+}
+
+Outputs emit_program(Program const* const program, Arena* const arena)
+{
+    Emitter emitter = {.arena = arena, .strings = program->strings};
+    Node const** const files = allocate(program->count * sizeof(Node const*));
+    for (size_t index = 0; index < program->count; index++)
+    {
+        files[index] = program->modules[index]->file;
+    }
+    begin(&emitter, files, program->count);
+    Outputs outputs = {0};
+    Text* const codes = allocate(program->count * sizeof(Text));
+    for (size_t index = 0; index < program->count; index++)
+    {
+        Module const* const module = program->modules[index];
+        Text prototypes = {0};
+        Text globals = {0};
+        Text header = {0};
+        emit_module(&emitter, module->file, &prototypes, &globals, &header);
+        // The .c: its file, cx.h, its own header and its uses'; the root has main's report
+        char const* const path = string_literal(&emitter, module->path, strlen(module->path));
+        Text code = {0};
+        text_printf(&code, "// Generated by cx from %s: edit that file, not this one.\n", module->path);
+        text_printf(&code, "%s#define CX_FILE %s\n#include \"%scx.h\"\n", module->is_root ? "" : "#define CX_MODULE\n", path, up(&emitter, module));
+        if (!module->is_root)
+        {
+            text_printf(&code, "#include \"%s%s.h\"\n", up(&emitter, module), module->relative);
+        }
+        Nodes const* const declarations = &module->file->as.file.declarations;
+        for (size_t declaration = 0; declaration < declarations->length; declaration++)
+        {
+            Node const* const use = declarations->items[declaration];
+            if (use->kind == NODE_USE)
+            {
+                Module const* const used = program_find(program, use->as.use.path, use->as.use.path_length);
+                text_printf(&code, "#include \"%s%s.h\"\n", up(&emitter, module), used->relative);
+            }
+            if (use->kind == NODE_EXTERN)
+            {
+                Token const* const included = use->as.extern_block.header;
+                text_printf(&code, "#include \"%.*s\"\n", (int)included->string.length, emitter.strings + included->string.offset);
+            }
+        }
+        Text report = {0};
+        if (module->is_root && main_fails(module->file))
+        {
+            emit_report(&emitter, &report);
+            report.length--; // its first blank line is put_part's
+            memmove(report.data, report.data + 1, report.length + 1);
+        }
+        put_part(&code, &report);
+        put_part(&code, &prototypes);
+        put_part(&code, &globals);
+        put_part(&code, &emitter.lifted);
+        put_part(&code, &emitter.out);
+        codes[index] = code;
+        if (!module->is_root)
+        {
+            // The .h: what other modules see
+            char* const guard = (char*)format(&emitter, "CX_%s_H", module_prefix(&emitter, module));
+            for (char* at = guard; *at != '\0'; at++)
+            {
+                *at = (char)(*at >= 'a' && *at <= 'z' ? *at - 'a' + 'A' : *at);
+            }
+            Text text = {0};
+            text_printf(&text, "// Generated by cx from %s: edit that file, not this one.\n#ifndef %s\n#define %s\n\n#include \"%scx.h\"\n", module->path, guard, guard, up(&emitter, module));
+            put_part(&text, &header);
+            text_printf(&text, "\n#endif\n");
+            add_output(&outputs, format(&emitter, "%s.h", module->relative), text.data);
+        }
+        text_free(&report);
+        text_free(&prototypes);
+        text_free(&globals);
+        text_free(&header);
+        text_free(&emitter.lifted);
+        text_free(&emitter.out);
+    }
+    // cx.h: the runtime, then every type of the program (they need every module's functions emitted first)
+    Text empty = {0};
+    char const* const opening = format(&emitter, "%s\n// The program's types, shared by its modules\n#ifndef CX_PROGRAM_H\n#define CX_PROGRAM_H\n\n", runtime_header);
+    char const* const types = assemble(&emitter, files, program->count, opening, false, &empty, &empty, &empty, &empty);
+    Text header = {0};
+    text_put(&header, types);
+    text_put(&header, "#endif\n");
+    free((void*)types);
+    add_output(&outputs, "cx.h", header.data);
+    for (size_t index = 0; index < program->count; index++)
+    {
+        add_output(&outputs, format(&emitter, "%s.c", program->modules[index]->relative), codes[index].data);
+    }
+    free(codes);
+    free(files);
+    finish(&emitter);
+    return outputs;
+}
+
+void outputs_free(Outputs* const outputs)
+{
+    for (size_t index = 0; index < outputs->count; index++)
+    {
+        free(outputs->files[index].path);
+        free(outputs->files[index].text);
+    }
+    free(outputs->files);
 }

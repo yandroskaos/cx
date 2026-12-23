@@ -1,0 +1,15 @@
+// Owners made here are freed in main: one count of allocations for the program
+pub type Box = struct { value: i64; label: [*]u8; };
+
+pub var made: i32 = 0;
+
+pub fn make(value: i64) -> @Box
+{
+    made += 1;
+    return new Box { value = value, label = "box" };
+}
+
+pub fn twice(box: *Box) -> i64
+{
+    return box.value * 2;
+}

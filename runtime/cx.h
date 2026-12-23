@@ -213,7 +213,12 @@ static inline void cx_check_slice(size_t const start, size_t const end, size_t c
 // at exit, fails if any is left (the tests prove everything is freed). The cx_try_ forms give NULL when out of
 // memory; the others stop the program.
 #ifdef CX_COUNT_ALLOCATIONS
-static size_t cx_live_allocations = 0;
+// One count for the program: in a program of several files, the root's (the others define CX_MODULE)
+#ifdef CX_MODULE
+extern size_t cx_live_allocations;
+#else
+size_t cx_live_allocations = 0;
+#endif
 
 static void cx_report_allocations(void)
 {

@@ -15,6 +15,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#ifdef _WIN32
+#include <direct.h>
+#endif
 
 static void print_tokens(Tokens const* const tokens)
 {
@@ -59,6 +63,41 @@ static void write_file(char const* const path, char const* const text)
     {
         report_fatal("can't write %s", path);
     }
+}
+
+// Writes text to path only if the file doesn't hold it already: make then rebuilds only what changed
+static void update_file(char const* const path, char const* const text)
+{
+    size_t length = 0;
+    char* const existing = read_file(path, &length);
+    bool const same = existing != NULL && length == strlen(text) && memcmp(existing, text, length) == 0;
+    free(existing);
+    if (!same)
+    {
+        write_file(path, text);
+    }
+}
+
+// Every folder of path, but its file's, made if it isn't there
+static void make_folders(char const* const path)
+{
+    char* const copy = allocate(strlen(path) + 1);
+    strcpy(copy, path);
+    for (char* at = copy + 1; *at != '\0'; at++)
+    {
+        if (*at == '/' || *at == '\\')
+        {
+            char const separator = *at;
+            *at = '\0';
+#ifdef _WIN32
+            _mkdir(copy);
+#else
+            mkdir(copy, 0777);
+#endif
+            *at = separator;
+        }
+    }
+    free(copy);
 }
 
 // path with its extension (after the last dot of its last part) changed to extension
@@ -163,9 +202,35 @@ int main(int const argc, char** const argv)
                 tree_print(program.modules[index]->file, program.strings);
             }
         }
+        else if (program.count > 1 && mode == MODE_C)
+        {
+            // Every file, each after its name
+            Outputs outputs = emit_program(&program, &arena);
+            for (size_t index = 0; index < outputs.count; index++)
+            {
+                if (strcmp(outputs.files[index].path, "cx.h") != 0)
+                {
+                    printf("%s// file %s\n", index == 0 ? "" : "\n", outputs.files[index].path);
+                    fputs(outputs.files[index].text, stdout);
+                }
+            }
+            outputs_free(&outputs);
+        }
         else if (program.count > 1)
         {
-            report_fatal("the C of a program of several modules isn't written yet (milestone 4's emitter)");
+            // -o DIR, or the root's folder: the files keep the modules' folders
+            Outputs outputs = emit_program(&program, &arena);
+            char const* const folder = output_path != NULL ? output_path : program.directory;
+            for (size_t index = 0; index < outputs.count; index++)
+            {
+                char* const path = allocate(strlen(folder) + strlen(outputs.files[index].path) + 2);
+                bool const separate = folder[0] != '\0' && folder[strlen(folder) - 1] != '/' && folder[strlen(folder) - 1] != '\\';
+                sprintf(path, "%s%s%s", folder, separate ? "/" : "", outputs.files[index].path);
+                make_folders(path);
+                update_file(path, outputs.files[index].text);
+                free(path);
+            }
+            outputs_free(&outputs);
         }
         else
         {
@@ -186,8 +251,8 @@ int main(int const argc, char** const argv)
                 char* const header = allocate(strlen(directory) + sizeof "cx.h");
                 strcpy(header, directory);
                 strcat(header, "cx.h");
-                write_file(path, c);
-                write_file(header, runtime_header);
+                update_file(path, c);
+                update_file(header, runtime_header);
                 free(header);
                 free(directory);
                 free(path);

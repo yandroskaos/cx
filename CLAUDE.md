@@ -48,6 +48,7 @@ defers (`cx.h` allocates, and counts with `-DCX_COUNT_ALLOCATIONS`, as every pro
 `tests/programs/wordfreq.cx` runs and frees everything, on success and on error. Milestone 3 is agreed (`calc`: sum types and
 `match`, blocks giving values, lambdas, `-> never`, `unsafe`; modules are milestone 4) and done: parser, checker and
 emitter (tests `sums.cx` and `lambdas.cx` in each), and `tests/programs/calc.cx` runs (with `sums.cx` for owners in
-cases, `adopt`, `leak` and `never`). Milestone 4 is agreed (modules: `calc` split into files);
-its parser and checker are written (`src/program.c` loads the modules; `tests/parser/modules.cx`, and
-`tests/modules/NAME/` for programs of several files: `calc`, `cycle`, the errors); next: its emitter. The rest of `design/SKETCH.md` is still a proposal.
+cases, `adopt`, `leak` and `never`). Milestone 4 is agreed (modules: `calc` split into files)
+and done: `src/program.c` loads the modules, the checker gives each its globals, and the emitter writes a `.c`
+and a `.h` per module and every type in `cx.h` (tests in `tests/modules/NAME/`; `tests/programs/calc/` and
+`store/` build and run). Next: agree on milestone 5 (porting fun-lang's lexer). The rest of `design/SKETCH.md` is still a proposal.
