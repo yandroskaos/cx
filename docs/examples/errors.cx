@@ -1,0 +1,29 @@
+type ReadError = error { too_long, empty };
+
+fn check(word: [*]u8) -> usize fails ReadError
+{
+    if word.length == 0
+    {
+        return empty;
+    }
+    if word.length > 64
+    {
+        return too_long;
+    }
+    return word.length;
+}
+
+fn total(words: [*][*]u8) -> usize fails ReadError
+{
+    var sum: usize = 0;
+    for word in words
+    {
+        sum += try check(word);
+    }
+    return sum;
+}
+
+fn safe(word: [*]u8) -> usize
+{
+    return check(word) catch 0;
+}

@@ -1,0 +1,17 @@
+type Node = struct
+{
+    word: [@]u8;
+    count: i32;
+    left: ?@Node;
+    right: ?@Node;
+};
+
+fn leaf(word: [*]u8) -> @Node
+{
+    return new Node { word = copy(word), count = 1, .. };
+}
+
+fn forget(tree: ?@Node)
+{
+    free(tree);
+}

@@ -1,0 +1,13 @@
+extern "stdio.h"
+{
+    type FILE;
+    let stdout: ^FILE;
+    fn fputs(text: *c_char, stream: ^FILE) -> c_int;
+}
+
+fn main()
+{
+    let buffer = new [4096]u8;
+    defer free(buffer);
+    fputs("hello\n", stdout);
+}

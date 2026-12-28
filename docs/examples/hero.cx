@@ -1,0 +1,9 @@
+fn average(values: [*]i64) -> i64
+{
+    var total: i64 = 0;
+    for value in values
+    {
+        total += value;
+    }
+    return total / values.length as i64;
+}

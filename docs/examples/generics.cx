@@ -1,0 +1,22 @@
+type Vector<T> = struct { items: [@]T; length: usize; };
+
+fn push<T>(vector: ^Vector<T>, item: T)
+{
+    if vector.length == vector.items.length
+    {
+        let size: usize = if vector.length == 0 { 4 } else { vector.length * 2 };
+        resize(&vector.items, size);
+    }
+    vector.items[vector.length] = item;
+    vector.length += 1;
+}
+
+fn squares(count: i64) -> Vector<i64>
+{
+    var result = Vector<i64> { items = [], length = 0 };
+    for index in 0..count
+    {
+        push(&result, index * index);
+    }
+    return result;
+}

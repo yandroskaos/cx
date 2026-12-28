@@ -1,0 +1,11 @@
+type Shape = enum { circle: f64; square: f64; point; };
+
+fn area(shape: Shape) -> f64
+{
+    return match shape
+    {
+        circle { 3.14159 * shape.circle * shape.circle }
+        square { shape.square * shape.square }
+        point { 0.0 }
+    };
+}

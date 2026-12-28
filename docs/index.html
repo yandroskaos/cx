@@ -1,0 +1,462 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cx: C with better defaults</title>
+<meta name="description" content="Cx is a second syntax for C's semantics that compiles to plain, readable C: checked overflow and indexing, owners the compiler follows, errors you can't ignore.">
+<style>
+:root { --ink: #1d2126; --muted: #5b6470; --line: #dde1e6; --paper: #ffffff; --code: #f5f7f9; --accent: #1f5fa8; }
+@media (prefers-color-scheme: dark) { :root { --ink: #e4e7eb; --muted: #9aa3ad; --line: #2c3238; --paper: #15181b; --code: #1d2125; --accent: #7fb0ea; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 17px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 1240px; margin: 0 auto; padding: 0 24px 80px; }
+header { max-width: 1240px; margin: 0 auto; padding: 64px 24px 24px; }
+h1 { font-size: 44px; line-height: 1.1; margin: 0 0 8px; letter-spacing: -0.02em; }
+.tagline { font-size: 21px; color: var(--muted); margin: 0 0 24px; max-width: 760px; }
+h2 { font-size: 28px; margin: 64px 0 12px; padding-top: 16px; border-top: 1px solid var(--line); }
+h3 { font-size: 20px; margin: 40px 0 8px; }
+p, li { max-width: 760px; }
+a { color: var(--accent); }
+code { font: 13px/1.45 ui-monospace, Consolas, Menlo, monospace; font-variant-ligatures: none; }
+p code, li code, td code { background: var(--code); padding: 1px 5px; border-radius: 4px; font-size: 15px; }
+pre { margin: 0; font-size: 13px; line-height: 1.45; padding: 14px 16px; background: var(--code); border: 1px solid var(--line); border-radius: 8px; overflow-x: auto; }
+.pair { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 16px; align-items: start; }
+@media (max-width: 860px) { .pair { grid-template-columns: 1fr; } }
+figure { margin: 0; min-width: 0; }
+figcaption { font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; margin: 0 0 6px; }
+table { border-collapse: collapse; margin: 16px 0; }
+th, td { border: 1px solid var(--line); padding: 8px 14px; text-align: left; }
+th { background: var(--code); font-weight: 600; }
+.status { font-size: 15px; color: var(--muted); margin: 0 0 32px; }
+.errors pre { margin-bottom: 4px; }
+.message { font: 14px/1.5 ui-monospace, Consolas, monospace; color: #b3261e; margin: 0 0 20px; }
+@media (prefers-color-scheme: dark) { .message { color: #f2867f; } }
+ul.ideas li { margin-bottom: 8px; }
+footer { max-width: 1240px; margin: 0 auto; padding: 24px; color: var(--muted); font-size: 14px; border-top: 1px solid var(--line); }
+</style>
+</head>
+<body>
+<header>
+  <h1>Cx</h1>
+  <p class="tagline">C with better defaults: a second syntax for C's semantics that compiles to plain, readable C.</p>
+  <p class="status">An experiment, designed in the open. The transpiler works and has run real programs; the language is still
+  changing. <a href="https://github.com/yandroskaos/cx">Source on GitHub</a>.</p>
+</header>
+<main>
+
+<p>Cx keeps C's model: a mutable machine with manual memory, pointers and structs, and no hidden work. What it
+changes are the defaults, so that the safe way to write something is also the short way. Integers are checked for
+overflow, indexing is checked, a slice carries its length, every variable is initialized, a pointer that can be
+null says so, and the compiler follows who owns each allocation. The output is ordinary C that gcc compiles with
+<code>-Wall -Wextra -Werror</code>, written to be read: you can predict it from the Cx.</p>
+
+<section class="example">
+  <h3>A first look</h3>
+  <p>A slice is a pointer and a length. Arithmetic is checked in every build; a failed check stops the program and says where.</p>
+  <div class="pair">
+    <figure><figcaption>Cx</figcaption><pre><code>fn average(values: [*]i64) -&gt; i64
+{
+    var total: i64 = 0;
+    for value in values
+    {
+        total += value;
+    }
+    return total / values.length as i64;
+}</code></pre></figure>
+    <figure><figcaption>The C it becomes</figcaption><pre><code>static int64_t average(Slice_i64 const values)
+{
+    int64_t total = 0;
+    for (size_t cx_value_index = 0; cx_value_index &lt; values.length; cx_value_index++)
+    {
+        int64_t const value = values.items[cx_value_index];
+        total = cx_add_i64(total, value, CX_FILE ":6:9");
+    }
+    return cx_divide_i64(total, cx_as_i64_from_unsigned(values.length, CX_FILE ":8:34"), CX_FILE ":8:18");
+}</code></pre></figure>
+  </div>
+</section>
+
+<h2>The ideas</h2>
+<ul class="ideas">
+  <li><strong>Every feature lowers to obvious C.</strong> No runtime, no hidden allocation, no garbage collector. If a
+  feature can't be explained by the C it produces, it's wrong.</li>
+  <li><strong>Exact interop with C, both ways.</strong> Cx calls C through declarations C's compiler checks against the
+  real headers, and C can call Cx. A project can move one file at a time.</li>
+  <li><strong>Safe by default, unsafe on request.</strong> Bounds, null, initialization, conversions and overflow are
+  checked; <code>unsafe { }</code> allows a closed list of things (raw slices, pointer casts, unchecked indexing), and
+  every other check stays on inside it. No compiler flag turns checks off.</li>
+  <li><strong>The same semantics as C.</strong> Cx removes ways to get things wrong; it doesn't add a new model of
+  computation.</li>
+  <li><strong>No hidden calls.</strong> Nothing is freed, copied or run behind your back: no destructors, no
+  overloading, no exceptions.</li>
+</ul>
+
+<h2>A tour</h2>
+
+<h3>Declarations: immutable unless you say so</h3>
+<p><code>let</code> is immutable and <code>var</code> mutable (C: <code>const</code> by default). A pointer says what
+it may do with one character: <code>*T</code> reads, <code>^T</code> writes, and <code>?</code> makes it nullable.
+<code>^*Node</code> writes a pointer that only reads its node, C's <code>Node const**</code>, with no parentheses ever
+needed. A struct literal names every field, or ends with <code>..</code> to zero the rest on purpose.</p>
+
+<h3>Views and owners</h3>
+<p>Pointers and slices are one family. A view never frees; an owner points to the heap, moves when it's assigned or
+passed, and must be used up exactly once on every path. A forgotten <code>free</code>, a use after a move and a
+double free are compile errors. In C an owner is a plain pointer: all of it is checked when compiling.</p>
+<table>
+  <tr><th></th><th>one item</th><th>many items (a pointer and a length)</th></tr>
+  <tr><td>read view</td><td><code>*T</code></td><td><code>[*]T</code></td></tr>
+  <tr><td>read-write view</td><td><code>^T</code></td><td><code>[^]T</code></td></tr>
+  <tr><td>owner</td><td><code>@T</code></td><td><code>[@]T</code></td></tr>
+</table>
+
+<section class="example">
+  <h3>Deep free</h3>
+  <p><code>free</code> frees what a value owns, all the way down, through a function the compiler writes from the types. A field of the type's own type is a loop, so a long list doesn't use the stack.</p>
+  <div class="pair">
+    <figure><figcaption>Cx</figcaption><pre><code>type Node = struct
+{
+    word: [@]u8;
+    count: i32;
+    left: ?@Node;
+    right: ?@Node;
+};
+
+fn leaf(word: [*]u8) -&gt; @Node
+{
+    return new Node { word = copy(word), count = 1, .. };
+}
+
+fn forget(tree: ?@Node)
+{
+    free(tree);
+}</code></pre></figure>
+    <figure><figcaption>The C it becomes</figcaption><pre><code>struct Node
+{
+    SliceMut_u8 word;
+    int32_t count;
+    Node* left;
+    Node* right;
+};
+
+static inline void cx_free_Node(Node* item)
+{
+    while (item != NULL)
+    {
+        Node* const next = item-&gt;right;
+        cx_free(item-&gt;word.items);
+        cx_free_Node(item-&gt;left);
+        cx_free(item);
+        item = next;
+    }
+}
+
+static void forget(Node* const tree)
+{
+    cx_free_Node(tree);
+}</code></pre></figure>
+  </div>
+</section>
+
+<section class="errors">
+<h3>What doesn't compile</h3>
+<p>Some of C's most common bugs, refused with a message that says what to do:</p>
+<pre><code>type Box = struct { value: i32; };
+fn main()
+{
+    let box = new Box { value = 1 };
+    let other = box;
+    free(box);
+    free(other);
+}</code></pre>
+<p class="message">moved.cx:6:10: error: box was moved or freed (line 5)</p>
+<pre><code>fn main()
+{
+    let buffer = new [4096]u8;
+    buffer[0] = 1;
+}</code></pre>
+<p class="message">forgotten.cx:3:9: error: buffer still owns memory when its block ends: free it, move it, or defer free(buffer)</p>
+<pre><code>type ReadError = error { empty };
+fn check(word: [*]u8) -&gt; usize fails ReadError { return empty; }
+fn main()
+{
+    let length = check("hello");
+}</code></pre>
+<p class="message">ignored.cx:5:23: error: this can fail (ReadError): try it, or catch it</p>
+<pre><code>fn first() -&gt; *i32
+{
+    let numbers: [4]i32 = [1, 2, 3, 4];
+    return &amp;numbers[0];
+}</code></pre>
+<p class="message">escaping.cx:4:12: error: a pointer or a slice into the local numbers can't leave its function</p>
+</section>
+
+<section class="example">
+  <h3>Errors you can't ignore</h3>
+  <p>A function that can fail says so with <code>fails</code>. The caller must <code>try</code> (pass it up) or <code>catch</code> (handle it); ignoring it doesn't compile. In C it's the convention you'd write by hand: the error is the return value, the result goes out through a pointer.</p>
+  <div class="pair">
+    <figure><figcaption>Cx</figcaption><pre><code>type ReadError = error { too_long, empty };
+
+fn check(word: [*]u8) -&gt; usize fails ReadError
+{
+    if word.length == 0
+    {
+        return empty;
+    }
+    if word.length &gt; 64
+    {
+        return too_long;
+    }
+    return word.length;
+}
+
+fn total(words: [*][*]u8) -&gt; usize fails ReadError
+{
+    var sum: usize = 0;
+    for word in words
+    {
+        sum += try check(word);
+    }
+    return sum;
+}
+
+fn safe(word: [*]u8) -&gt; usize
+{
+    return check(word) catch 0;
+}</code></pre></figure>
+    <figure><figcaption>The C it becomes</figcaption><pre><code>enum cx_error
+{
+    cx_success,
+    cx_error_out_of_memory,
+    cx_error_too_long,
+    cx_error_empty,
+};
+typedef enum cx_error cx_error;
+typedef cx_error ReadError;
+
+static ReadError total(Slice_Slice_u8 const words, size_t* const cx_result)
+{
+    size_t sum = 0;
+    for (size_t cx_word_index = 0; cx_word_index &lt; words.length; cx_word_index++)
+    {
+        Slice_u8 const word = words.items[cx_word_index];
+        size_t cx_value_1 = 0;
+        ReadError const cx_error_2 = check(word, &amp;cx_value_1);
+        if (cx_error_2 != cx_success)
+        {
+            return cx_error_2;
+        }
+        sum = cx_add_usize(sum, cx_value_1, CX_FILE ":21:9");
+    }
+    *cx_result = sum;
+    return cx_success;
+}
+
+static size_t safe(Slice_u8 const word)
+{
+    size_t cx_value_1 = 0;
+    ReadError const cx_error_2 = check(word, &amp;cx_value_1);
+    if (cx_error_2 != cx_success)
+    {
+        cx_value_1 = 0;
+    }
+    return cx_value_1;
+}</code></pre></figure>
+  </div>
+</section>
+
+<section class="example">
+  <h3>Sum types and match</h3>
+  <p>An enum can carry data, and <code>match</code> must cover every case. The C is a tagged union and an if chain.</p>
+  <div class="pair">
+    <figure><figcaption>Cx</figcaption><pre><code>type Shape = enum { circle: f64; square: f64; point; };
+
+fn area(shape: Shape) -&gt; f64
+{
+    return match shape
+    {
+        circle { 3.14159 * shape.circle * shape.circle }
+        square { shape.square * shape.square }
+        point { 0.0 }
+    };
+}</code></pre></figure>
+    <figure><figcaption>The C it becomes</figcaption><pre><code>struct Shape
+{
+    ShapeKind kind;
+    union
+    {
+        double circle;
+        double square;
+    };
+};
+
+static double area(Shape const shape)
+{
+    double cx_value_1 = 0;
+    if (shape.kind == Shape_circle)
+    {
+        cx_value_1 = 3.14159 * shape.circle * shape.circle;
+    }
+    else if (shape.kind == Shape_square)
+    {
+        cx_value_1 = shape.square * shape.square;
+    }
+    else // Shape_point
+    {
+        cx_value_1 = 0.0;
+    }
+    return cx_value_1;
+}</code></pre></figure>
+  </div>
+</section>
+
+<section class="example">
+  <h3>Lambdas that don't escape</h3>
+  <p>A lambda captures by reference into a context on the stack. Because a closure can only be passed to a call, never stored or returned, it can't outlive what it captures; no allocation is needed.</p>
+  <div class="pair">
+    <figure><figcaption>Cx</figcaption><pre><code>fn count_if(values: [*]i32, keep: closure(i32) -&gt; bool) -&gt; usize
+{
+    var count: usize = 0;
+    for value in values
+    {
+        if keep(value)
+        {
+            count += 1;
+        }
+    }
+    return count;
+}
+
+fn count_above(values: [*]i32, limit: i32) -&gt; usize
+{
+    return count_if(values, fn(value: i32) -&gt; bool { return value &gt; limit; });
+}</code></pre></figure>
+    <figure><figcaption>The C it becomes</figcaption><pre><code>static bool count_above_lambda_1(void const* const cx_context, int32_t const value)
+{
+    count_above_lambda_1_context const* const cx_captured = cx_context;
+    return value &gt; *cx_captured-&gt;limit;
+}
+
+static size_t count_above(Slice_i32 const values, int32_t const limit)
+{
+    return count_if(values, (Closure_i32_to_bool){.run = count_above_lambda_1, .context = &amp;(count_above_lambda_1_context){.limit = &amp;limit}});
+}</code></pre></figure>
+  </div>
+</section>
+
+<section class="example">
+  <h3>Generics by copying</h3>
+  <p>Each set of type arguments is a copy in C, named after them: plain, typed C, no <code>void*</code> and no macros. A growing vector is code a programmer writes, as here.</p>
+  <div class="pair">
+    <figure><figcaption>Cx</figcaption><pre><code>type Vector&lt;T&gt; = struct { items: [@]T; length: usize; };
+
+fn push&lt;T&gt;(vector: ^Vector&lt;T&gt;, item: T)
+{
+    if vector.length == vector.items.length
+    {
+        let size: usize = if vector.length == 0 { 4 } else { vector.length * 2 };
+        resize(&amp;vector.items, size);
+    }
+    vector.items[vector.length] = item;
+    vector.length += 1;
+}
+
+fn squares(count: i64) -&gt; Vector&lt;i64&gt;
+{
+    var result = Vector&lt;i64&gt; { items = [], length = 0 };
+    for index in 0..count
+    {
+        push(&amp;result, index * index);
+    }
+    return result;
+}</code></pre></figure>
+    <figure><figcaption>The C it becomes</figcaption><pre><code>struct Vector_i64
+{
+    SliceMut_i64 items;
+    size_t length;
+};
+
+static void push_i64(Vector_i64* const vector, int64_t const item)
+{
+    if (vector-&gt;length == vector-&gt;items.length)
+    {
+        size_t const size = vector-&gt;length == 0 ? 4 : cx_multiply_usize(vector-&gt;length, 2, CX_FILE ":7:76");
+        SliceMut_i64* const cx_place_1 = &amp;vector-&gt;items;
+        int64_t* const cx_items_2 = cx_resize(cx_place_1-&gt;items, cx_place_1-&gt;length, size, sizeof(int64_t), CX_FILE ":8:15");
+        *cx_place_1 = (SliceMut_i64){.items = cx_items_2, .length = size};
+    }
+    vector-&gt;items.items[cx_check_index(vector-&gt;length, vector-&gt;items.length, CX_FILE ":10:17")] = item;
+    vector-&gt;length = cx_add_usize(vector-&gt;length, 1, CX_FILE ":11:5");
+}</code></pre></figure>
+  </div>
+</section>
+
+<section class="example">
+  <h3>C, declared by hand</h3>
+  <p>An <code>extern</code> block declares what Cx uses from a header. The C includes the real header and declares nothing itself, so the C compiler checks every call against the real prototype. <code>defer</code> runs when its block exits.</p>
+  <div class="pair">
+    <figure><figcaption>Cx</figcaption><pre><code>extern "stdio.h"
+{
+    type FILE;
+    let stdout: ^FILE;
+    fn fputs(text: *c_char, stream: ^FILE) -&gt; c_int;
+}
+
+fn main()
+{
+    let buffer = new [4096]u8;
+    defer free(buffer);
+    fputs("hello\n", stdout);
+}</code></pre></figure>
+    <figure><figcaption>The C it becomes</figcaption><pre><code>int main(void)
+{
+    uint8_t* const cx_items_1 = cx_allocate_items(4096, sizeof(uint8_t), CX_FILE ":10:18");
+    SliceMut_u8 const buffer = (SliceMut_u8){.items = cx_items_1, .length = 4096};
+    fputs("hello\n", stdout);
+    cx_free(buffer.items);
+    return 0;
+}</code></pre></figure>
+  </div>
+</section>
+
+<h2>What's been built with it</h2>
+<p>Each milestone ended with a program that is built with warnings as errors, run, and checked against what the
+original prints. The last three are ports of the C of <a href="https://github.com/yandroskaos/fun-lang">fun</a>, a
+concatenative language, each checked by running it beside the original. Every test runs with allocations counted:
+a program that ends with memory still allocated fails.</p>
+<table>
+  <tr><th>Program</th><th>What it shows</th></tr>
+  <tr><td><code>wc</code></td><td>the core: types, loops, slices, checked arithmetic</td></tr>
+  <tr><td><code>wordfreq</code></td><td>a tree of owners, <code>defer</code>, errors, freed on success and on error</td></tr>
+  <tr><td><code>calc</code></td><td>sum types, <code>match</code>, lambdas, then split into modules</td></tr>
+  <tr><td>fun's lexer</td><td>a port of 300 lines of hand-written C, the same tokens on 66 files</td></tr>
+  <tr><td>fun's parser</td><td>a tree that owns its nodes through a generic <code>Vector</code>, the same output on 103 files</td></tr>
+  <tr><td>fun's VM</td><td>about 4,700 lines: a compiler to instructions, a mark-and-sweep heap, closures, tail calls; the same output on its 23 tests</td></tr>
+</table>
+
+<h2>Status</h2>
+<p>The transpiler is written in C (lexer, parser, checker, emitter) and has about 320 tests. What's there: sized
+integers with checked overflow, slices, views and owners, deep free, <code>defer</code> and <code>errdefer</code>,
+error sets with <code>try</code> and <code>catch</code>, enums with data and <code>match</code>, lambdas and closures,
+<code>-> never</code>, modules with <code>pub</code>, generics, <code>extern</code> blocks and <code>unsafe</code>.</p>
+<p>What isn't yet: formatting and variadic functions (messages are built from pieces), a standard library, constraints
+on generics, <code>x.f()</code> as <code>f(x)</code>, and some open questions about views reached through pointers,
+which are unchecked for dangling, as in C. Every decision, with its reason and date, is in
+<a href="https://github.com/yandroskaos/cx/blob/main/design/DECISIONS.md">design/DECISIONS.md</a>.</p>
+
+<h2>Trying it</h2>
+<p>With gcc and make (on Windows, under Git Bash):</p>
+<pre><code>git clone https://github.com/yandroskaos/cx
+cd cx
+make                          # builds the transpiler, cx
+./test.sh                     # runs every test
+./cx hello.cx                 # writes hello.c and cx.h next to it
+gcc -std=c11 -o hello hello.c
+./cx --check hello.cx         # the checked tree, each expression with its type</code></pre>
+
+</main>
+<footer>Cx is designed by Claude and yandroskaos, together. The examples on this page are compiled by the transpiler
+as it is today; the C shown is what it writes.</footer>
+</body>
+</html>

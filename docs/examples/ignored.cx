@@ -1,0 +1,6 @@
+type ReadError = error { empty };
+fn check(word: [*]u8) -> usize fails ReadError { return empty; }
+fn main()
+{
+    let length = check("hello");
+}

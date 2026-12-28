@@ -1,0 +1,17 @@
+fn count_if(values: [*]i32, keep: closure(i32) -> bool) -> usize
+{
+    var count: usize = 0;
+    for value in values
+    {
+        if keep(value)
+        {
+            count += 1;
+        }
+    }
+    return count;
+}
+
+fn count_above(values: [*]i32, limit: i32) -> usize
+{
+    return count_if(values, fn(value: i32) -> bool { return value > limit; });
+}
