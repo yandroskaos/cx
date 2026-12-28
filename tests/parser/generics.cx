@@ -1,0 +1,35 @@
+// Type parameters on types and functions, type arguments in types (List<List<i32>>: a >> closes two)
+use list;
+
+type List<T> = struct { items: [@]T; length: usize; };
+type Pair<A, B> = struct { first: A; second: B; };
+pub type Option<T> = enum { some: T; none; };
+
+fn push<T>(into: ^List<T>, item: T)
+{
+}
+
+fn first<A, B>(pair: *Pair<A, B>) -> A
+{
+    return pair.first;
+}
+
+fn nested(table: List<List<i32>>, deep: List<List<List<u8>>>, other: list.List<Pair<i32, ?^u8>>) -> [*]Option<i32>
+{
+    let shifted = 64 >> 2;
+    var names: List<[*]u8> = make();
+    let visit: closure(List<i32>) -> Option<u8> = keep;
+    return [];
+}
+
+// Type arguments where a type is named: literals, new, case values (after >, { and . can't be a comparison's)
+fn named(a: i32, b: i32) -> bool
+{
+    let empty = List<i32> { items = [], length = 0 };
+    let pair = new Pair<i32, List<u8>> { first = 1, second = List<u8> { items = [], length = 0 } };
+    let some = Option<i32>.some(5);
+    let none = list.Option<[*]u8>.none;
+    let deep = Option<List<i32>>.none;
+    let shown = Expr<i32>.binary { left = 1, right = 2 };
+    return a < b && b > a;
+}

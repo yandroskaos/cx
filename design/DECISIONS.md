@@ -1142,6 +1142,41 @@ fun-lang's 23 parser tests (`tests/*.fun` and their `.out`, the `error-` ones to
 5. **Later**: an error site takes two lines (`report(...); return syntax;`), as an error set isn't a value's type yet;
    and the lexer is still a copy of funlex's, until libraries outside the root's folder.
 
+### The seventh milestone (2026-12-28)
+
+Generics, so a list that grows is code a programmer writes once: `funparse` gets its own `list.cx` (`List<T>`,
+`make`, `push`, `pop`, `last`, `items`, `free`, in plain Cx), and `ast.add` becomes `list.push(&parent.children, child)`:
+the port's one `unsafe` goes. With generic tests in the parser, checker and emitter.
+
+1. **Generics by copying**: `type List<T> = struct { ... }`, `fn push<T>(list: ^List<T>, item: T)`, used as `List<i32>`;
+   each set of type arguments is a copy in C (as C++'s templates, Zig). Why: plain, readable C; no `void*`, no macros.
+2. **Type arguments are written wherever a type is named, and only calls infer them**: in types, struct literals
+   (`List<i32> { ... }`), `new List<i32> { ... }` and case values (`Option<i32>.some(5)`, `Expr<T>.binary { ... }`), a
+   generic type is written whole; a call to a generic function infers them from its arguments and the type expected
+   (`let names: List<Token> = list.make();`). Why: what's written there is the type; after a `>`, `{` and `.` can't
+   continue a comparison, but `f<i32>(x)` would read as one. (First decided as types only; revised the same day.)
+   When nothing tells `T`, the call is an error that says to give a type (a typed `let`, `as` on an argument, or a
+   `fn` type for a generic function as a value). An explicit form (`make::<i32>()`: Cx has no `::`) only if real
+   code needs it.
+3. **Each copy is checked with its types; no constraints for now**: an error says where the copy is used ("in
+   push<f64>, used at main.cx:3:5: ..."). Why: the least design that works; constraints when real code shows which.
+4. **C names**: a copy is named with its arguments (`List_i32`, `list_push_lexer_Token`); generic types are in `cx.h`;
+   a generic function's copies are written in the module that declares it (the whole program says which), with
+   prototypes in its header for the other modules.
+5. **A list's spare room is zeros, as `resize` gives**: its items are a type zeros are a value of (a list of nodes holds
+   `?^Node`, as the port's children do).
+6. **Later**: a standard library (`List<T>` among others), constraints, `x.f()` as `f(x)`, owners as a list's items,
+   maps; fun-lang's VM as milestone 8.
+
+### Parser details for the seventh milestone (2026-12-28)
+
+1. **A `>>` that closes type arguments closes two** (as C++11 splits it): the parser keeps its second `>` as the next
+   token. `>=` and `>>=` aren't split: `List<i32>= x` needs a space.
+2. **Type parameters are names, with commas, one at least; an extern declaration has none** (C has no generics).
+3. **In an expression, a name with `<` is a type only when its `>` is followed by `{` (a literal) or `.name` (a
+   case)**, and what's between could be type arguments; otherwise it's a comparison (`a < b && b > a`).
+4. **Until the checker is written, generics are "not yet (milestone 7)"**: refused, not misread.
+
 ## Open
 
 - Implementation: a fallback for overflow checks where there are no gcc/clang builtins (C23's `ckd_add`, or emitted

@@ -1,0 +1,140 @@
+file
+  use list
+  type List<T>
+    struct
+      field items
+        slice [@]
+          type name T
+      field length
+        type name usize
+  type Pair<A, B>
+    struct
+      field first
+        type name A
+      field second
+        type name B
+  type Option<T> pub
+    enum
+      case some
+        type: type name T
+      case none
+  fn push<T>
+    parameter into
+      pointer ^
+        type name List
+          type name T
+    parameter item
+      type name T
+    body: block
+  fn first<A, B>
+    parameter pair
+      pointer *
+        type name Pair
+          type name A
+          type name B
+    result: type name A
+    body: block
+      return
+        field access .first
+          name pair
+  fn nested
+    parameter table
+      type name List
+        type name List
+          type name i32
+    parameter deep
+      type name List
+        type name List
+          type name List
+            type name u8
+    parameter other
+      type name list.List
+        type name Pair
+          type name i32
+          nullable
+            pointer ^
+              type name u8
+    result: slice [*]
+      type name Option
+        type name i32
+    body: block
+      let shifted
+        value: binary >>
+          integer 64
+          integer 2
+      var names
+        type: type name List
+          slice [*]
+            type name u8
+        value: call
+          callee: name make
+      let visit
+        type: closure type
+          parameter
+            type name List
+              type name i32
+          result: type name Option
+            type name u8
+        value: name keep
+      return
+        array literal
+  fn named
+    parameter a
+      type name i32
+    parameter b
+      type name i32
+    result: type name bool
+    body: block
+      let empty
+        value: struct literal List<...>
+          type argument: type name i32
+          value items
+            array literal
+          value length
+            integer 0
+      let pair
+        value: new
+          struct literal Pair<...>
+            type argument: type name i32
+            type argument: type name List
+              type name u8
+            value first
+              integer 1
+            value second
+              struct literal List<...>
+                type argument: type name u8
+                value items
+                  array literal
+                value length
+                  integer 0
+      let some
+        value: call
+          callee: field access .some
+            type name Option
+              type name i32
+          integer 5
+      let none
+        value: field access .none
+          type name list.Option
+            slice [*]
+              type name u8
+      let deep
+        value: field access .none
+          type name Option
+            type name List
+              type name i32
+      let shown
+        value: struct literal Expr<...>.binary
+          type argument: type name i32
+          value left
+            integer 1
+          value right
+            integer 2
+      return
+        binary &&
+          binary <
+            name a
+            name b
+          binary >
+            name b
+            name a

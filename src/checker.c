@@ -1042,6 +1042,10 @@ static Type const* resolve_type(Checker* const checker, Node* const node)
         {
             Token const* const name = node->as.type_name.name;
             size_t const module_count = node->as.type_name.module_count;
+            if (node->as.type_name.arguments.length > 0)
+            {
+                not_yet(node->position, "type arguments", 7);
+            }
             Type const* const builtin_found = module_count == 0 ? builtin_type(name->text, name->length) : NULL;
             if (builtin_found != NULL)
             {
@@ -2713,6 +2717,10 @@ static bool zero_is_valid(Checker* const checker, Type const* const type)
 
 static Type const* check_struct_literal(Checker* const checker, Node* const node)
 {
+    if (node->as.struct_literal.arguments.length > 0)
+    {
+        not_yet(node->position, "type arguments", 7);
+    }
     // Its path: the modules (the longest that's used here), the type, maybe a case
     Token const** const path = node->as.struct_literal.path;
     size_t const length = node->as.struct_literal.path_length;
@@ -4978,6 +4986,10 @@ static void collect(Checker* const checker, Node* const declaration, bool const 
     {
         case NODE_TYPE_DECLARATION:
         {
+            if (declaration->as.type_declaration.generic_count > 0)
+            {
+                not_yet(declaration->position, "generic types", 7);
+            }
             Symbol* const symbol = declare(checker, SYMBOL_TYPE, declaration->as.type_declaration.name, declaration);
             symbol->is_extern = in_extern;
             Node const* const type = declaration->as.type_declaration.type;
@@ -5007,6 +5019,10 @@ static void collect(Checker* const checker, Node* const declaration, bool const 
         }
         case NODE_FUNCTION:
         {
+            if (declaration->as.function.generic_count > 0)
+            {
+                not_yet(declaration->position, "generic functions", 7);
+            }
             Symbol* const symbol = declare(checker, SYMBOL_FUNCTION, declaration->as.function.name, declaration);
             symbol->is_extern = in_extern;
             if (!checker->module->is_root && !in_extern && is_named(declaration->as.function.name, "main"))

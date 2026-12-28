@@ -1,0 +1,1 @@
+tests/parser/error-generic-closing.cx:1:17: error: expected '>' after the type arguments, found ')'

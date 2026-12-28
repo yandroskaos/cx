@@ -1,0 +1,4 @@
+extern "x.h"
+{
+    fn f<T>(a: T);
+}

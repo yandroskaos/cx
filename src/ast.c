@@ -81,6 +81,17 @@ static void print_name(Token const* const token)
 
 static void print_node(Node const* const node, size_t const depth, char const* const label, char const* const strings);
 
+// <T, U>
+static void print_generics(Token const* const* const names, size_t const count)
+{
+    for (size_t index = 0; index < count; index++)
+    {
+        fputs(index == 0 ? "<" : ", ", stdout);
+        print_name(names[index]);
+    }
+    fputs(count > 0 ? ">" : "", stdout);
+}
+
 static void describe_checked(Node const* const node, char* const buffer, size_t const size)
 {
     char type[160] = {0};
@@ -172,6 +183,7 @@ static void print_node(Node const* const node, size_t const depth, char const* c
         case NODE_TYPE_DECLARATION:
             fputs("type ", stdout);
             print_name(node->as.type_declaration.name);
+            print_generics(node->as.type_declaration.generics, node->as.type_declaration.generic_count);
             if (node->as.type_declaration.type == NULL)
             {
                 puts(" opaque");
@@ -185,6 +197,7 @@ static void print_node(Node const* const node, size_t const depth, char const* c
         case NODE_FUNCTION:
             fputs("fn ", stdout);
             print_name(node->as.function.name);
+            print_generics(node->as.function.generics, node->as.function.generic_count);
             fputs(node->as.function.is_public ? " pub" : "", stdout);
             fputs(node->as.function.is_export ? " export" : "", stdout);
             fputs(node->as.function.is_unsafe ? " unsafe" : "", stdout);
@@ -233,6 +246,7 @@ static void print_node(Node const* const node, size_t const depth, char const* c
             }
             print_name(node->as.type_name.name);
             putchar('\n');
+            print_children(&node->as.type_name.arguments, inner, strings);
             return;
         case NODE_POINTER_TYPE:
             printf("pointer %s\n", token_kind_name(node->as.pointer_type.mark));
@@ -473,9 +487,17 @@ static void print_node(Node const* const node, size_t const depth, char const* c
                     putchar('.');
                 }
                 print_name(node->as.struct_literal.path[index]);
+                if (index + 1 == node->as.struct_literal.generic_at)
+                {
+                    fputs("<...>", stdout);
+                }
             }
             fputs(node->as.struct_literal.zero_rest ? " .." : "", stdout);
             puts(parentheses);
+            for (size_t index = 0; index < node->as.struct_literal.arguments.length; index++)
+            {
+                print_child(node->as.struct_literal.arguments.items[index], inner, "type argument", strings);
+            }
             print_children(&node->as.struct_literal.fields, inner, strings);
             return;
         case NODE_FIELD_VALUE:

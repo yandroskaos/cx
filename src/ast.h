@@ -127,10 +127,14 @@ struct Node
             Token const* name;
             Node* type; // null for an opaque extern type
             bool is_public;
+            Token const** generics; // type List<T> = ...: its type parameters
+            size_t generic_count;
         } type_declaration;
         struct
         {
             Token const* name;
+            Token const** generics; // fn push<T>(...): its type parameters
+            size_t generic_count;
             Nodes parameters;
             Node* result; // null: returns nothing
             Node* fails;  // null: can't fail
@@ -172,6 +176,7 @@ struct Node
             Token const* name;
             Token const** modules; // lexer.Token: the modules' names before it
             size_t module_count;
+            Nodes arguments; // List<i32>: its type arguments
         } type_name;
         struct
         {
@@ -344,6 +349,8 @@ struct Node
         {
             Token const** path; // the names before {: Type, module.Type, Type.case, module.Type.case
             size_t path_length;
+            Nodes arguments;    // List<i32> { ... }: the type arguments, after the path's first generic_at names
+            size_t generic_at;
             Token const* type_name; // the checker's reading of the path: the type's name
             Token const* case_name; // and an enum's case whose data has fields (Expr.binary { ... })
             Nodes fields;           // field values

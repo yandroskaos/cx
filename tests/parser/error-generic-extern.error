@@ -1,0 +1,1 @@
+tests/parser/error-generic-extern.cx:3:9: error: C has no generics: an extern declaration has no type parameters

@@ -56,5 +56,6 @@ and a `.h` per module and every type in `cx.h` (tests in `tests/modules/NAME/`; 
 the original prints (on its prelude, `edges.in`, and all 66 `.fun` files of fun-lang); what the port found is in
 DECISIONS.md. Milestone 6 is agreed and done: fun-lang's parser, ported
 (`tests/programs/funparse/`), prints what fun-parse prints (on fun's parser tests and design sketches, and every
-`.fun` file of fun-lang); `equal` is written, and extern opaque types are one type across modules. Next: agree on
-milestone 7. The rest of `design/SKETCH.md` is still a proposal.
+`.fun` file of fun-lang); `equal` is written, and extern opaque types are one type across modules. Milestone 7 is agreed
+(generics by copying; `List<T>` written in `funparse`); its parser is written (`tests/parser/generics.cx`);
+next: its checker. The rest of `design/SKETCH.md` is still a proposal.

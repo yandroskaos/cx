@@ -16,6 +16,8 @@ struct Parser
     bool in_head;      // the head of an if, while or for: no struct literal
     bool in_loop_head; // the head of a loop: as is the label, not a cast
     Node* value;       // a block's last expression, written without ;: its value
+    bool is_split;     // List<List<i32>>: the >> is half taken, and the current token is split, its second >
+    Token split;
 };
 typedef struct Parser Parser;
 
@@ -43,7 +45,7 @@ static void leave_brackets(Parser* const parser, Context const saved)
 
 static Token const* current(Parser const* const parser)
 {
-    return &parser->tokens->items[parser->position];
+    return parser->is_split ? &parser->split : &parser->tokens->items[parser->position];
 }
 
 static TokenKind current_kind(Parser const* const parser)
@@ -54,6 +56,10 @@ static TokenKind current_kind(Parser const* const parser)
 // The kind offset tokens ahead (the last token is always TOKEN_END)
 static TokenKind peek_kind(Parser const* const parser, size_t const offset)
 {
+    if (offset == 0)
+    {
+        return current_kind(parser);
+    }
     size_t const index = parser->position + offset;
     if (index >= parser->tokens->length)
     {
@@ -69,6 +75,7 @@ static Token const* advance(Parser* const parser)
     {
         parser->position++;
     }
+    parser->is_split = false;
     return token;
 }
 
@@ -262,6 +269,57 @@ static bool is_mark(TokenKind const kind)
     return kind == TOKEN_STAR || kind == TOKEN_CARET || kind == TOKEN_AT;
 }
 
+// The > that ends type parameters or arguments; half of a >>, which closes two (as C++11 splits it)
+static void expect_closing(Parser* const parser, char const* const where)
+{
+    if (check(parser, TOKEN_SHIFT_RIGHT))
+    {
+        parser->split = *current(parser);
+        parser->split.kind = TOKEN_GREATER;
+        parser->split.text++;
+        parser->split.length = 1;
+        parser->split.position.column++;
+        parser->is_split = true;
+        return;
+    }
+    expect(parser, TOKEN_GREATER, where);
+}
+
+// <T, U> after a declaration's name: its type parameters
+static Token const** parse_generics(Parser* const parser, size_t* const count, bool const in_extern)
+{
+    *count = 0;
+    if (!check(parser, TOKEN_LESS))
+    {
+        return NULL;
+    }
+    if (in_extern)
+    {
+        report_error(current(parser)->position, "C has no generics: an extern declaration has no type parameters");
+    }
+    advance(parser);
+    Token const** names = NULL;
+    size_t capacity = 0;
+    do
+    {
+        if (*count == capacity)
+        {
+            size_t const grown = capacity == 0 ? 4 : capacity * 2;
+            Token const** const larger = arena_allocate(parser->arena, grown * sizeof(Token const*));
+            for (size_t index = 0; index < *count; index++)
+            {
+                larger[index] = names[index];
+            }
+            names = larger;
+            capacity = grown;
+        }
+        names[*count] = expect_name(parser, "for a type parameter");
+        *count += 1;
+    } while (accept(parser, TOKEN_COMMA));
+    expect_closing(parser, "after the type parameters");
+    return names;
+}
+
 static Node* parse_type(Parser* const parser)
 {
     Token const* const token = current(parser);
@@ -337,6 +395,15 @@ static Node* parse_type(Parser* const parser)
                 }
                 node->as.type_name.modules = modules;
                 node->as.type_name.module_count = count;
+            }
+            // List<i32>: type arguments
+            if (accept(parser, TOKEN_LESS))
+            {
+                do
+                {
+                    nodes_push(parser->arena, &node->as.type_name.arguments, parse_type(parser));
+                } while (accept(parser, TOKEN_COMMA));
+                expect_closing(parser, "after the type arguments");
             }
             return node;
         }
@@ -428,40 +495,144 @@ static void check_no_increment(Parser const* const parser, Token const* const fi
 }
 
 // Whether a struct literal starts here: Name { or Name.Name... {, outside a head
+// At <, offset tokens ahead: the offset just past the > that closes it (a >> closes two), or 0 if it doesn't
+// close as type arguments would (a token no type has comes first)
+static size_t past_arguments(Parser const* const parser, size_t offset)
+{
+    int depth = 0;
+    for (;; offset++)
+    {
+        switch (peek_kind(parser, offset))
+        {
+            case TOKEN_LESS: depth++; break;
+            case TOKEN_GREATER: depth--; break;
+            case TOKEN_SHIFT_RIGHT: depth -= 2; break;
+            case TOKEN_SEMICOLON:
+            case TOKEN_LEFT_BRACE:
+            case TOKEN_RIGHT_BRACE:
+            case TOKEN_ASSIGN:
+            case TOKEN_AND:
+            case TOKEN_OR:
+            case TOKEN_END: return 0;
+            default: break;
+        }
+        if (depth < 0)
+        {
+            return 0;
+        }
+        if (depth == 0)
+        {
+            return offset + 1;
+        }
+    }
+}
+
+// A path from the current name: a.b.T, maybe with type arguments after one of its names (List<i32>,
+// lexer.List<i32>.case). Where it ends, whether it has arguments, and whether names follow them.
+struct Path
+{
+    size_t end;
+    bool generic;
+    bool named_after; // Option<i32>.some: a name after the arguments
+};
+typedef struct Path Path;
+
+static Path scan_path(Parser const* const parser)
+{
+    Path path = {.end = 1, .generic = false, .named_after = false};
+    while (true)
+    {
+        if (!path.generic && peek_kind(parser, path.end) == TOKEN_LESS)
+        {
+            size_t const end = past_arguments(parser, path.end);
+            if (end == 0)
+            {
+                return path;
+            }
+            path.end = end;
+            path.generic = true;
+        }
+        else if (peek_kind(parser, path.end) == TOKEN_DOT && peek_kind(parser, path.end + 1) == TOKEN_IDENTIFIER)
+        {
+            path.end += 2;
+            path.named_after = path.generic;
+        }
+        else
+        {
+            return path;
+        }
+    }
+}
+
+// Whether a struct literal starts here: Name { or Name.Name... {, maybe with type arguments (List<i32> { ...),
+// outside a head. After a >, { can only be a literal's: a bare { } isn't an expression.
 static bool at_struct_literal(Parser const* const parser)
 {
     if (parser->in_head || !check(parser, TOKEN_IDENTIFIER))
     {
         return false;
     }
-    size_t offset = 1;
-    while (peek_kind(parser, offset) == TOKEN_DOT && peek_kind(parser, offset + 1) == TOKEN_IDENTIFIER)
+    Path const path = scan_path(parser);
+    if (path.generic && peek_kind(parser, path.end) != TOKEN_LEFT_BRACE)
     {
-        offset += 2;
+        // a < b > c: not type arguments; the plain path before it decides
+        size_t offset = 1;
+        while (peek_kind(parser, offset) == TOKEN_DOT && peek_kind(parser, offset + 1) == TOKEN_IDENTIFIER)
+        {
+            offset += 2;
+        }
+        return peek_kind(parser, offset) == TOKEN_LEFT_BRACE;
     }
-    return peek_kind(parser, offset) == TOKEN_LEFT_BRACE;
+    return peek_kind(parser, path.end) == TOKEN_LEFT_BRACE;
+}
+
+// Option<i32>.some, lexer.List<i32>.make: a type with its arguments, then a name (a case), in an expression.
+// After a >, . can't follow a comparison, so it's a type.
+static bool at_generic_value(Parser const* const parser)
+{
+    if (!check(parser, TOKEN_IDENTIFIER))
+    {
+        return false;
+    }
+    Path const path = scan_path(parser);
+    return path.generic && path.named_after;
 }
 
 // Type { ... }, and its qualified forms: module.Type { }, Type.case { }, module.Type.case { }
 static Node* parse_struct_literal(Parser* const parser)
 {
     Node* const node = new_node(parser, NODE_STRUCT_LITERAL, current(parser)->position);
-    size_t const first = parser->position;
-    size_t length = 1;
-    advance(parser);
-    while (accept(parser, TOKEN_DOT))
+    Token const** path = NULL;
+    size_t length = 0;
+    size_t capacity = 0;
+    do
     {
-        advance(parser);
+        if (length == capacity)
+        {
+            capacity = capacity == 0 ? 4 : capacity * 2;
+            Token const** const larger = arena_allocate(parser->arena, capacity * sizeof(Token const*));
+            for (size_t index = 0; index < length; index++)
+            {
+                larger[index] = path[index];
+            }
+            path = larger;
+        }
+        path[length] = expect_name(parser, "in the literal's type");
         length++;
-    }
-    Token const** const path = arena_allocate(parser->arena, length * sizeof(Token const*));
-    for (size_t index = 0; index < length; index++)
-    {
-        path[index] = &parser->tokens->items[first + index * 2];
-    }
+        if (node->as.struct_literal.arguments.length == 0 && accept(parser, TOKEN_LESS))
+        {
+            // List<i32> { ... }: the type with its arguments
+            node->as.struct_literal.generic_at = length;
+            do
+            {
+                nodes_push(parser->arena, &node->as.struct_literal.arguments, parse_type(parser));
+            } while (accept(parser, TOKEN_COMMA));
+            expect_closing(parser, "after the type arguments");
+        }
+    } while (accept(parser, TOKEN_DOT));
     node->as.struct_literal.path = path;
     node->as.struct_literal.path_length = length;
-    advance(parser);
+    expect(parser, TOKEN_LEFT_BRACE, "after the literal's type");
     Context const saved = enter_brackets(parser);
     while (!check(parser, TOKEN_RIGHT_BRACE))
     {
@@ -522,6 +693,10 @@ static Node* parse_primary(Parser* const parser)
             if (at_struct_literal(parser))
             {
                 return parse_struct_literal(parser);
+            }
+            if (at_generic_value(parser))
+            {
+                return parse_type(parser); // Option<i32>: the type, whose case follows (.some)
             }
             return parse_leaf(parser, NODE_NAME);
         case TOKEN_INTEGER: return parse_leaf(parser, NODE_INTEGER);
@@ -852,7 +1027,8 @@ static Node* parse_function(Parser* const parser, bool const is_public, bool con
     node->as.function.is_export = is_export;
     node->as.function.is_unsafe = is_unsafe;
     node->as.function.name = expect_name(parser, "after fn");
-    expect(parser, TOKEN_LEFT_PARENTHESIS, "after the function's name");
+    node->as.function.generics = parse_generics(parser, &node->as.function.generic_count, in_extern);
+    expect(parser, TOKEN_LEFT_PARENTHESIS, node->as.function.generic_count > 0 ? "after the type parameters" : "after the function's name");
     while (!check(parser, TOKEN_RIGHT_PARENTHESIS))
     {
         if (check(parser, TOKEN_ELLIPSIS))
@@ -896,6 +1072,7 @@ static Node* parse_type_declaration(Parser* const parser, bool const is_public, 
     Node* const node = new_node(parser, NODE_TYPE_DECLARATION, advance(parser)->position);
     node->as.type_declaration.is_public = is_public;
     node->as.type_declaration.name = expect_name(parser, "after type");
+    node->as.type_declaration.generics = parse_generics(parser, &node->as.type_declaration.generic_count, in_extern);
     if (in_extern && accept(parser, TOKEN_SEMICOLON))
     {
         return node;
