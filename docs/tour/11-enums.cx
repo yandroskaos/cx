@@ -1,0 +1,24 @@
+// A plain enum is a C enum; one with data is a tagged union. match must cover every case, and inside an arm the
+// value's data can be read; is checks one case.
+type Color = enum { red; green; blue; };
+type Token = enum { number: i64; word: [*]u8; end; };
+
+fn warm(color: Color) -> bool
+{
+    return color == Color.red;
+}
+
+fn weight(token: Token) -> i64
+{
+    return match token
+    {
+        number { token.number }
+        word { token.word.length as i64 }
+        end { 0 }
+    };
+}
+
+fn is_end(token: Token) -> bool
+{
+    return token is end;
+}

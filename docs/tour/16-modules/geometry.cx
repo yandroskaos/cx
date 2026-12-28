@@ -1,0 +1,12 @@
+pub type Rectangle = struct { width: i64; height: i64; };
+
+pub fn area(rectangle: Rectangle) -> i64
+{
+    return product(rectangle.width, rectangle.height);
+}
+
+// Private: static in C, with its own name
+fn product(a: i64, b: i64) -> i64
+{
+    return a * b;
+}

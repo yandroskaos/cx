@@ -1,0 +1,18 @@
+// main takes the program's arguments as slices, and may fail: an error that leaves it prints its name and the
+// program exits with 1
+extern "stdio.h"
+{
+    fn printf(format: *c_char, ...) -> c_int;
+}
+
+type Usage = error { no_name };
+
+fn main(arguments: [*][*]u8) fails Usage
+{
+    if arguments.length < 2
+    {
+        return no_name;
+    }
+    let name = arguments[1];
+    printf("hello, %.*s\n", name.length as c_int, name.items);
+}

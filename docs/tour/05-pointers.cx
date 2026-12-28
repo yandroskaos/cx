@@ -1,0 +1,23 @@
+// *T reads, ^T writes; ? makes a pointer nullable, and a check narrows it. . reaches through pointers.
+type Point = struct { x: i64; y: i64; };
+
+fn move_by(point: ^Point, dx: i64)
+{
+    point.x += dx;
+}
+
+fn length_squared(point: ?*Point) -> i64
+{
+    if point == null
+    {
+        return 0;
+    }
+    return point.x * point.x + point.y * point.y;
+}
+
+fn origin() -> Point
+{
+    var point = Point { x = 3, y = 4 };
+    move_by(&point, -3);
+    return point;
+}

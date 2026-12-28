@@ -65,5 +65,6 @@ fields are `?@T`, and an owner written where one may be is checked when the prog
 instead); `tests/programs/deep.cx`. Milestone 7 is done: generics are emitted as copies (`tests/emitter/generics.cx`),
 and `funparse` owns its tree through its own `Vector<?@Node>`, with no `unsafe` left. Milestone 8 is agreed (porting fun-lang's VM, `tests/programs/funvm/`; owning globals as places);
 and done: fun-lang's VM runs in Cx, printing what fun's VM prints on its 23 tests and tic-tac-toe, freeing
-everything (owning structs as items, `Vector<Clause>`); what it found is in DECISIONS.md. A page presents Cx to C programmers: `docs/index.html`, on GitHub Pages; `node docs/build.js` rebuilds it
-from `docs/examples/` with `./cx`, so its C is what the transpiler writes. Next: agree on milestone 9. The rest of `design/SKETCH.md` is still a proposal.
+everything (owning structs as items, `Vector<Clause>`); what it found is in DECISIONS.md. A page presents Cx to C programmers: `docs/index.html` and a full tour, `docs/tour.html`, on GitHub Pages
+(pablo-bravo.com/cx); `node docs/build.js` rebuilds both from `docs/examples/` and `docs/tour/` with `./cx`, so their C
+is what the transpiler writes. Next: agree on milestone 9. The rest of `design/SKETCH.md` is still a proposal.

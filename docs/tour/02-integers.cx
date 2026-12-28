@@ -1,0 +1,8 @@
+// Sized integers, checked in every build. A literal has no type until it's used; as converts, checked too.
+fn mix(small: u8, big: i64) -> i32
+{
+    let sum = big + 1;             // i64: checked, it stops the program on overflow
+    let wrapped: u8 = small +% 200; // +% wraps on purpose
+    let narrow = sum as i32;       // checked: it must fit
+    return narrow + wrapped as i32;
+}

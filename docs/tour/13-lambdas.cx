@@ -1,0 +1,25 @@
+// A lambda captures by reference. A closure can only be passed to a call, never stored or returned, so its context
+// lives on the stack. A named fn fits where a closure is expected.
+fn each(values: [*]i64, visit: closure(i64))
+{
+    for value in values
+    {
+        visit(value);
+    }
+}
+
+fn total(values: [*]i64) -> i64
+{
+    var sum: i64 = 0;
+    each(values, fn(value: i64) { sum += value; });
+    return sum;
+}
+
+fn ignore(value: i64)
+{
+}
+
+fn walk(values: [*]i64)
+{
+    each(values, ignore);
+}

@@ -1,0 +1,30 @@
+// C is declared by hand in extern blocks: the C compiler checks every call against the real header. A declaration
+// says what C can't: * or ^, nullable or not, view or owner. export fn is for C callers.
+extern "string.h"
+{
+    fn strlen(text: *c_char) -> usize;
+}
+extern "stdlib.h"
+{
+    fn getenv(name: *c_char) -> ?*c_char;
+}
+
+fn home_length() -> usize
+{
+    let home = getenv("HOME");
+    if home == null
+    {
+        return 0;
+    }
+    return strlen(home);
+}
+
+export fn checksum(data: [*]u8) -> u32
+{
+    var sum: u32 = 0;
+    for byte in data
+    {
+        sum = sum +% byte as u32;
+    }
+    return sum;
+}

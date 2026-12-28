@@ -1,0 +1,1335 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cx: the tour</title>
+<meta name="description" content="A tour of Cx, C with better defaults: every part of the language, each with the C it becomes.">
+<style>
+:root { --ink: #1d2126; --muted: #5b6470; --line: #dde1e6; --paper: #ffffff; --code: #f5f7f9; --accent: #1f5fa8; }
+@media (prefers-color-scheme: dark) { :root { --ink: #e4e7eb; --muted: #9aa3ad; --line: #2c3238; --paper: #15181b; --code: #1d2125; --accent: #7fb0ea; } }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 17px/1.6 system-ui, -apple-system, "Segoe UI", sans-serif; }
+main { max-width: 1240px; margin: 0 auto; padding: 0 24px 80px; }
+header { max-width: 1240px; margin: 0 auto; padding: 64px 24px 24px; }
+h1 { font-size: 44px; line-height: 1.1; margin: 0 0 8px; letter-spacing: -0.02em; }
+.tagline { font-size: 21px; color: var(--muted); margin: 0 0 24px; max-width: 760px; }
+h2 { font-size: 28px; margin: 64px 0 12px; padding-top: 16px; border-top: 1px solid var(--line); }
+h3 { font-size: 20px; margin: 40px 0 8px; }
+p, li { max-width: 760px; }
+a { color: var(--accent); }
+code { font: 13px/1.45 ui-monospace, Consolas, Menlo, monospace; font-variant-ligatures: none; }
+p code, li code, td code { background: var(--code); padding: 1px 5px; border-radius: 4px; font-size: 15px; }
+pre { margin: 0; font-size: 13px; line-height: 1.45; padding: 14px 16px; background: var(--code); border: 1px solid var(--line); border-radius: 8px; overflow-x: auto; }
+.pair { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 3fr); gap: 16px; align-items: start; }
+@media (max-width: 860px) { .pair { grid-template-columns: 1fr; } }
+figure { margin: 0; min-width: 0; }
+figcaption { font-size: 13px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.06em; margin: 0 0 6px; }
+table { border-collapse: collapse; margin: 16px 0; }
+th, td { border: 1px solid var(--line); padding: 8px 14px; text-align: left; }
+th { background: var(--code); font-weight: 600; }
+.status { font-size: 15px; color: var(--muted); margin: 0 0 32px; }
+.errors pre { margin-bottom: 4px; }
+.message { font: 14px/1.5 ui-monospace, Consolas, monospace; color: #b3261e; margin: 0 0 20px; }
+@media (prefers-color-scheme: dark) { .message { color: #f2867f; } }
+ul.ideas li { margin-bottom: 8px; }
+footer { max-width: 1240px; margin: 0 auto; padding: 24px; color: var(--muted); font-size: 14px; border-top: 1px solid var(--line); }
+</style>
+<style>
+.layout { max-width: 1240px; margin: 0 auto; padding: 0 24px; display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 32px; }
+nav.contents { position: sticky; top: 16px; align-self: start; font-size: 15px; padding-top: 24px; max-height: calc(100vh - 32px); overflow-y: auto; }
+nav.contents ol { padding-left: 20px; margin: 0; }
+nav.contents li { margin: 4px 0; }
+nav.contents a { color: var(--ink); text-decoration: none; }
+nav.contents a:hover { color: var(--accent); }
+.layout main { padding: 0 0 80px; max-width: none; margin: 0; }
+@media (max-width: 960px) { .layout { grid-template-columns: 1fr; } nav.contents { position: static; max-height: none; } }
+</style>
+</head>
+<body>
+<header>
+  <h1><a href="index.html" style="color: inherit; text-decoration: none">Cx</a>: the tour</h1>
+  <p class="tagline">Every part of the language, in the order you'd learn it, each with the C it becomes.</p>
+  <p class="status">Each example is compiled by the transpiler as it is today; the C shown is what it writes, without the lines every
+  file has (includes, forward declarations, prototypes, slice helpers). <a href="index.html">Back to the overview</a>.</p>
+</header>
+<div class="layout">
+<nav class="contents"><ol>
+<li><a href="#hello">A program</a></li>
+<li><a href="#integers">Integers and arithmetic</a></li>
+<li><a href="#declarations">Declarations</a></li>
+<li><a href="#control">Control flow</a></li>
+<li><a href="#pointers">Pointers</a></li>
+<li><a href="#structs">Structs and literals</a></li>
+<li><a href="#slices">Arrays and slices</a></li>
+<li><a href="#owners">Owners</a></li>
+<li><a href="#deep">Owners inside owners</a></li>
+<li><a href="#errors">Errors</a></li>
+<li><a href="#enums">Enums and match</a></li>
+<li><a href="#blocks">Blocks that give values</a></li>
+<li><a href="#lambdas">Lambdas and closures</a></li>
+<li><a href="#never">Functions that don't return</a></li>
+<li><a href="#generics">Generics</a></li>
+<li><a href="#modules">Modules</a></li>
+<li><a href="#interop">C interop</a></li>
+<li><a href="#unsafe">Unsafe</a></li>
+<li><a href="#main">main</a></li>
+<li><a href="#left-out">What's left out</a></li>
+</ol></nav>
+<main>
+
+<section class="example" id="hello">
+  <h2>A program</h2>
+  <p>A program is a set of declarations: functions, types, globals, and blocks that declare what's taken from C.
+ <code>main</code> needs no arguments and returns nothing here; the C is the <code>main</code> you'd write. There's no
+ preprocessor: <code>printf</code> comes from an <code>extern</code> block, which includes the real <code>stdio.h</code>.</p>
+  <div class="pair">
+    <figure><figcaption>Cx</figcaption><pre><code>extern "stdio.h"
+{
+    fn printf(format: *c_char, ...) -&gt; c_int;
+}
+
+fn main()
+{
+    let name: *c_char = "world";
+    printf("hello, %s\n", name);
+}</code></pre></figure>
+    <figure><figcaption>The C it becomes</figcaption><pre><code>int main(void)
+{
+    char const* const name = "world";
+    printf("hello, %s\n", name);
+    return 0;
+}</code></pre></figure>
+  </div>
+</section>
+
+<section class="example" id="integers">
+  <h2>Integers and arithmetic</h2>
+  <p>Integers are sized: <code>i8</code> to <code>i64</code>, <code>u8</code> to <code>u64</code>, <code>isize</code> and <code>usize</code>, plus <code>c_int</code>, <code>c_char</code> and the rest for C's own types.
+ Arithmetic is checked in every build: an overflow stops the program and says where, through a small inline function
+ that uses the compiler's builtins. <code>+%</code>, <code>-%</code> and <code>*%</code> wrap on purpose. Nothing converts on its own: <code>as</code> converts, and is
+ checked when the value might not fit. A literal has no type until it's used, so <code>200</code> is a <code>u8</code> here.</p>
+  <div class="pair">
+    <figure><figcaption>Cx</figcaption><pre><code>fn mix(small: u8, big: i64) -&gt; i32
+{
+    let sum = big + 1;             // i64: checked, it stops the program on overflow
+    let wrapped: u8 = small +% 200; // +% wraps on purpose
+    let narrow = sum as i32;       // checked: it must fit
+    return narrow + wrapped as i32;
+}</code></pre></figure>
+    <figure><figcaption>The C it becomes</figcaption><pre><code>static int32_t mix(uint8_t const small, int64_t const big)
+{
+    int64_t const sum = cx_add_i64(big, 1, CX_FILE ":4:19");
+    uint8_t const wrapped = cx_add_wrapping_u8(small, 200);
+    int32_t const narrow = cx_as_i32_from_signed(sum, CX_FILE ":6:22");
+    return cx_add_i32(narrow, (int32_t)wrapped, CX_FILE ":7:19");
+}</code></pre></figure>
+  </div>
+</section>
+
+<section class="example" id="declarations">
+  <h2>Declarations</h2>
+  <p><code>let</code> is immutable and <code>var</code> mutable, so C's <code>const</code> is the default. A variable is always initialized.
+ Types can be left out where the value tells them. A <code>let</code> given a constant expression is a constant: like a literal, it
+ takes its type where it's used, so <code>limit</code> works as an <code>i64</code> here and could index a slice elsewhere. Globals start from
+ constant values, as C's statics do; what needs computing goes at the start of <code>main</code>.</p>
+  <div class="pair">
+    <figure><figcaption>Cx</figcaption><pre><code>let limit = 100;
+var calls: usize = 0;
+
+fn clamp(value: i64) -&gt; i64
+{
+    calls += 1;
+    let high: i64 = limit;
+    var result = value;
+    if result &gt; high
+    {
+        result = high;
+    }
+    return result;
+}</code></pre></figure>
+    <figure><figcaption>The C it becomes</figcaption><pre><code>static size_t calls = 0;
+
+static int64_t clamp(int64_t const value)
+{
+    calls = cx_add_usize(calls, 1, CX_FILE ":8:5");
+    int64_t const high = 100;
+    int64_t result = value;
+    if (result &gt; high)
+    {
+        result = high;
+    }
+    return result;
+}</code></pre></figure>
+  </div>
+</section>
+
+<section class="example" id="control">
+  <h2>Control flow</h2>
+  <p><code>if</code> is an expression when it gives a value, a C <code>?:</code> when both arms are plain values. <code>for</code> walks a range, which is half open,
+ or a slice; <code>reversed</code> walks it backwards. <code>while</code> and <code>loop</code> are the other loops. A loop can be named with <code>as</code>, and
+ <code>break outer</code> leaves it, through a <code>goto</code> in the C. There is no <code>++</code>, no <code>goto</code> and no comma operator.</p>
+  <div class="pair">
+    <figure><figcaption>Cx</figcaption><pre><code>fn sign(value: i64) -&gt; i64
+{
+    return if value &gt; 0 { 1 } else if value &lt; 0 { -1 } else { 0 };
+}
+
+fn first_pair(values: [*]i64, target: i64) -&gt; usize
+{
+    var found: usize = values.length;
+    for i in 0..values.length as outer
+    {
+        for j in i + 1..values.length
+        {
+            if values[i] + values[j] == target
+            {
+                found = i;
+                break outer;
+            }
+        }
+    }
+    return found;
+}
+
+fn countdown(from: i32) -&gt; i32
+{
+    var steps: i32 = 0;
+    for value in 0..from reversed
+    {
+        steps += value;
+    }
+    while steps &gt; 100
+    {
+        steps -= 100;
+    }
+    return steps;
+}</code></pre></figure>
+    <figure><figcaption>The C it becomes</figcaption><pre><code>static int64_t sign(int64_t const value)
+{
+    int64_t cx_value_1 = 0;
+    if (value &gt; 0)
+    {
+        cx_value_1 = 1;
+    }
+    else if (value &lt; 0)
+    {
+        cx_value_1 = -1;
+    }
+    else
+    {
+        cx_value_1 = 0;
+    }
+    return cx_value_1;
+}
+
+static size_t first_pair(Slice_i64 const values, int64_t const target)
+{
+    size_t found = values.length;
+    {
+        size_t const cx_end_1 = values.length;
+        for (size_t i = 0; i &lt; cx_end_1; i++)
+        {
+            {
+                size_t const cx_start_2 = cx_add_usize(i, 1, CX_FILE ":12:20");
+                size_t const cx_end_3 = values.length;
+                for (size_t j = cx_start_2; j &lt; cx_end_3; j++)
+                {
+                    if (cx_add_i64(values.items[cx_check_index(i, values.length, CX_FILE ":14:22")], values.items[cx_check_index(j, values.length, CX_FILE ":14:34")], CX_FILE ":14:26") == target)
+                    {
+                        found = i;
+                        goto outer_break;
+                    }
+                }
+            }
+        }
+        outer_break:;
+    }
+    return found;
+}
+
+static int32_t countdown(int32_t const from)
+{
+    int32_t steps = 0;
+    for (int32_t value = from; value-- &gt; 0;)
+    {
+        steps = cx_add_i32(steps, value, CX_FILE ":29:9");
+    }
+    while (steps &gt; 100)
+    {
+        steps = cx_subtract_i32(steps, 100, CX_FILE ":33:9");
+    }
+    return steps;
+}</code></pre></figure>
+  </div>
+</section>
+
+<section class="example" id="pointers">
+  <h2>Pointers</h2>
+  <p>A pointer says with one character what it can do: <code>*T</code> reads and <code>^T</code> writes. Neither can be null; <code>?*T</code> and <code>?^T</code> can,
+ and a check (<code>== null</code> with an early return, <code>!= null</code>, <code>&amp;&amp;</code>) narrows them on the paths where it holds. <code>.</code> reaches through a
+ pointer, C's <code>-&gt;</code>. <code>&amp;x</code> takes <code>x</code>'s mutability: a <code>^</code> for a <code>var</code>, a <code>*</code> for a <code>let</code>. There's no pointer arithmetic: memory is
+ walked with slices.</p>
+  <div class="pair">
+    <figure><figcaption>Cx</figcaption><pre><code>type Point = struct { x: i64; y: i64; };
+
+fn move_by(point: ^Point, dx: i64)
+{
+    point.x += dx;
+}
+
+fn length_squared(point: ?*Point) -&gt; i64
+{
+    if point == null
+    {
+        return 0;
+    }
+    return point.x * point.x + point.y * point.y;
+}
+
+fn origin() -&gt; Point
+{
+    var point = Point { x = 3, y = 4 };
+    move_by(&amp;point, -3);
+    return point;
+}</code></pre></figure>
+    <figure><figcaption>The C it becomes</figcaption><pre><code>struct Point
+{
+    int64_t x;
+    int64_t y;
+};
+
+static void move_by(Point* const point, int64_t const dx)
+{
+    point-&gt;x = cx_add_i64(point-&gt;x, dx, CX_FILE ":6:5");
+}
+
+static int64_t length_squared(Point const* const point)
+{
+    if (point == NULL)
+    {
+        return 0;
+    }
+    return cx_add_i64(cx_multiply_i64(point-&gt;x, point-&gt;x, CX_FILE ":15:20"), cx_multiply_i64(point-&gt;y, point-&gt;y, CX_FILE ":15:40"), CX_FILE ":15:30");
+}
+
+static Point origin(void)
+{
+    Point point = {.x = 3, .y = 4};
+    move_by(&amp;point, -3);
+    return point;
+}</code></pre></figure>
+  </div>
+</section>
+
+<section class="example" id="structs">
+  <h2>Structs and literals</h2>
+  <p>Structs are C's. A literal names every field, so adding a field can't leave one silently zero; <code>..</code> zeroes the rest on
+ purpose, and only when zero is a valid value for each of them (numbers, <code>bool</code>, <code>?</code> pointers, empty slices). Fields have no
+ mutability of their own: they're part of whichever variable holds the struct.</p>
+  <div class="pair">
+    <figure><figcaption>Cx</figcaption><pre><code>type Config = struct
+{
+    width: i32;
+    height: i32;
+    title: [*]u8;
+    verbose: bool;
+};
+
+fn defaults() -&gt; Config
+{
+    return Config { width = 640, height = 480, .. };
+}
+
+fn named(title: [*]u8) -&gt; Config
+{
+    var config = defaults();
+    config.title = title;
+    return config;
+}</code></pre></figure>
+    <figure><figcaption>The C it becomes</figcaption><pre><code>struct Config
+{
+    int32_t width;
+    int32_t height;
+    Slice_u8 title;
+    bool verbose;
+};
+
+static Config defaults(void)
+{
+    return (Config){.width = 640, .height = 480};
+}
+
+static Config named(Slice_u8 const title)
+{
+    Config config = defaults();
+    config.title = title;
+    return config;
+}</code></pre></figure>
+  </div>
+</section>
+
+<section class="example" id="slices">
+  <h2>Arrays and slices</h2>
+  <p><code>[N]T</code> is an array, a value: assigning copies it. <code>[*]T</code> is a slice that reads and <code>[^]T</code> one that writes: a pointer and a length,
+ passed by value, one small struct per item type. Indexing is checked against the length; slicing takes a half-open
+ range (<code>s[a..b]</code>, <code>s[a..]</code>, <code>s[..]</code>) and is checked once. A loop over a slice needs no checks. <code>==</code> isn't defined on slices: <code>equal</code>
+ compares their contents. A string literal is a <code>[*]u8</code>, or a <code>*c_char</code> where C wants one.</p>
+  <div class="pair">
+    <figure><figcaption>Cx</figcaption><pre><code>fn sum(values: [*]i64) -&gt; i64
+{
+    var total: i64 = 0;
+    for value in values
+    {
+        total += value;
+    }
+    return total;
+}
+
+fn middle() -&gt; i64
+{
+    let numbers: [5]i64 = [1, 2, 3, 4, 5];
+    let inner = numbers[1..4];        // [*]i64: 2, 3 and 4
+    return sum(inner) + numbers[0];
+}
+
+fn same(word: [*]u8) -&gt; bool
+{
+    return equal(word, "cx");
+}</code></pre></figure>
+    <figure><figcaption>The C it becomes</figcaption><pre><code>struct Slice_i64
+{
+    int64_t const* items;
+    size_t length;
+};
+
+struct Slice_u8
+{
+    uint8_t const* items;
+    size_t length;
+};
+
+struct Array5_i64
+{
+    int64_t items[5];
+};
+
+static int64_t sum(Slice_i64 const values)
+{
+    int64_t total = 0;
+    for (size_t cx_value_index = 0; cx_value_index &lt; values.length; cx_value_index++)
+    {
+        int64_t const value = values.items[cx_value_index];
+        total = cx_add_i64(total, value, CX_FILE ":7:9");
+    }
+    return total;
+}
+
+static int64_t middle(void)
+{
+    Array5_i64 const numbers = {.items = {1, 2, 3, 4, 5}};
+    Slice_i64 const inner = {.items = numbers.items + 1, .length = 3};
+    return cx_add_i64(sum(inner), numbers.items[0], CX_FILE ":16:23");
+}
+
+static bool same(Slice_u8 const word)
+{
+    Slice_u8 const cx_value_1 = (Slice_u8){.items = (uint8_t const*)"cx", .length = 2};
+    return cx_equal(word.items, word.length, cx_value_1.items, cx_value_1.length, sizeof *word.items);
+}</code></pre></figure>
+  </div>
+</section>
+
+<section class="example" id="owners">
+  <h2>Owners</h2>
+  <p>Memory from the heap comes as an owner: <code>@T</code> for one item, <code>[@]T</code> for many. <code>new</code> makes one, always initialized (<code>new [n]T</code>
+ gives zeros). An owner moves when it's assigned, passed to an owner parameter or returned, and the old name can't be used
+ after. Every owner must be used up exactly once on every path, by <code>free</code>, a move or a return: a forgotten free, a use after
+ a move and a double free don't compile. An owner is lent where a view is expected, and stays usable. <code>defer</code> runs when its
+ block exits; in the C it's copied before every way out. <code>for ^item</code> walks a slice through pointers to its items.</p>
+  <div class="pair">
+    <figure><figcaption>Cx</figcaption><pre><code>type Box = struct { value: i64; };
+
+fn make(value: i64) -&gt; @Box
+{
+    return new Box { value = value };
+}
+
+fn total(count: usize) -&gt; i64
+{
+    let buffer = new [count]i64;    // zeros
+    defer free(buffer);
+    for ^item in buffer
+    {
+        *item = 2;
+    }
+    let box = make(40);
+    let result = box.value + buffer[0];
+    free(box);
+    return result;
+}</code></pre></figure>
+    <figure><figcaption>The C it becomes</figcaption><pre><code>struct Box
+{
+    int64_t value;
+};
+
+static Box* make(int64_t const value)
+{
+    Box* const cx_new_1 = cx_allocate(sizeof(Box), CX_FILE ":7:12");
+    *cx_new_1 = (Box){.value = value};
+    return cx_new_1;
+}
+
+static int64_t total(size_t const count)
+{
+    int64_t* const cx_items_1 = cx_allocate_items(count, sizeof(int64_t), CX_FILE ":12:18");
+    SliceMut_i64 const buffer = (SliceMut_i64){.items = cx_items_1, .length = count};
+    for (size_t cx_item_index = 0; cx_item_index &lt; buffer.length; cx_item_index++)
+    {
+        int64_t* const item = &amp;buffer.items[cx_item_index];
+        *item = 2;
+    }
+    Box* const box = make(40);
+    int64_t const result = cx_add_i64(box-&gt;value, buffer.items[cx_check_index(0, buffer.length, CX_FILE ":19:36")], CX_FILE ":19:28");
+    cx_free(box);
+    int64_t const cx_result_2 = result;
+    cx_free(buffer.items);
+    return cx_result_2;
+}</code></pre></figure>
+  </div>
+</section>
+
+<section class="example" id="deep">
+  <h2>Owners inside owners</h2>
+  <p>A field or a slice item that owns is <code>?@T</code> or <code>[@]T</code>, so every place an owner is kept can be empty. Moving an owner out of a
+ field or an item leaves it empty (<code>null</code>, <code>[]</code>), even through a view, as C++'s move does. <code>free</code> is deep: it frees what a value owns,
+ all the way down, through a function the compiler writes from the types; a field of the type's own type is a loop. Writing an
+ owner where one might still be is checked when the program runs (nothing is freed for you), and
+ <code>resize(&amp;place, n)</code> grows a buffer where it is.</p>
+  <div class="pair">
+    <figure><figcaption>Cx</figcaption><pre><code>type Node = struct
+{
+    value: i64;
+    next: ?@Node;
+};
+
+type Stack = struct
+{
+    top: ?@Node;
+    size: usize;
+};
+
+fn push(stack: ^Stack, value: i64)
+{
+    stack.top = new Node { value = value, next = stack.top };   // the old top moves into the new node
+    stack.size += 1;
+}
+
+fn pop(stack: ^Stack) -&gt; i64
+{
+    let node = stack.top;                // moved out: stack.top is null now
+    if node == null
+    {
+        return 0;
+    }
+    stack.top = node.next;
+    stack.size -= 1;
+    let value = node.value;
+    free(node);
+    return value;
+}
+
+fn clear(stack: ^Stack)
+{
+    free(stack.top);                     // every node, in a loop
+    stack.size = 0;
+}</code></pre></figure>
+    <figure><figcaption>The C it becomes</figcaption><pre><code>struct Node
+{
+    int64_t value;
+    Node* next;
+};
+
+struct Stack
+{
+    Node* top;
+    size_t size;
+};
+
+// A Node and what it owns, freed
+static inline void cx_free_Node(Node* item)
+{
+    while (item != NULL)
+    {
+        Node* const next = item-&gt;next;
+        cx_free(item);
+        item = next;
+    }
+}
+
+static void push(Stack* const stack, int64_t const value)
+{
+    Node* const cx_new_1 = cx_allocate(sizeof(Node), CX_FILE ":17:17");
+    Node* const cx_moved_2 = stack-&gt;top;
+    stack-&gt;top = NULL;
+    *cx_new_1 = (Node){.value = value, .next = cx_moved_2};
+    stack-&gt;top = cx_new_1;
+    stack-&gt;size = cx_add_usize(stack-&gt;size, 1, CX_FILE ":18:5");
+}
+
+static int64_t pop(Stack* const stack)
+{
+    Node* const cx_moved_1 = stack-&gt;top;
+    stack-&gt;top = NULL;
+    Node* const node = cx_moved_1;
+    if (node == NULL)
+    {
+        return 0;
+    }
+    Node* const cx_moved_2 = node-&gt;next;
+    node-&gt;next = NULL;
+    stack-&gt;top = cx_moved_2;
+    stack-&gt;size = cx_subtract_usize(stack-&gt;size, 1, CX_FILE ":29:5");
+    int64_t const value = node-&gt;value;
+    cx_free_Node(node);
+    return value;
+}
+
+static void clear(Stack* const stack)
+{
+    Node* const cx_moved_1 = stack-&gt;top;
+    stack-&gt;top = NULL;
+    cx_free_Node(cx_moved_1);
+    stack-&gt;size = 0;
+}</code></pre></figure>
+  </div>
+</section>
+
+<section class="example" id="errors">
+  <h2>Errors</h2>
+  <p>An error set is a list of names, and one can include another. In C every name is one number for the whole program, so
+ errors pass up between functions with different sets for free. A function that can fail says <code>fails E</code>; in C the error is
+ the return value and the result goes out through a pointer. The caller must <code>try</code> it (pass the error up, running the
+ block's defers) or <code>catch</code> it (a value instead, or a block); ignoring it doesn't compile. <code>errdefer</code> runs only when the block is
+ left with an error. Running out of memory is <code>out_of_memory</code>, for <code>try new</code>; a plain <code>new</code> stops the program instead.</p>
+  <div class="pair">
+    <figure><figcaption>Cx</figcaption><pre><code>type ParseError = error { empty, not_a_digit };
+type LoadError = error { ..ParseError, out_of_memory };
+type Parsed = struct { value: i64; };
+
+fn digit(character: u8) -&gt; i64 fails ParseError
+{
+    if character &lt; '0' || character &gt; '9'
+    {
+        return not_a_digit;
+    }
+    return (character - '0') as i64;
+}
+
+fn number(text: [*]u8) -&gt; i64 fails ParseError
+{
+    if text.length == 0
+    {
+        return empty;
+    }
+    var value: i64 = 0;
+    for character in text
+    {
+        value = value * 10 + try digit(character);
+    }
+    return value;
+}
+
+fn load(text: [*]u8) -&gt; @Parsed fails LoadError
+{
+    let result = try new Parsed { value = 0 };
+    errdefer free(result);
+    result.value = try number(text);
+    return result;
+}
+
+fn or_zero(text: [*]u8) -&gt; i64
+{
+    return number(text) catch 0;
+}</code></pre></figure>
+    <figure><figcaption>The C it becomes</figcaption><pre><code>enum cx_error
+{
+    cx_success,
+    cx_error_out_of_memory,
+    cx_error_empty,
+    cx_error_not_a_digit,
+};
+typedef enum cx_error cx_error;
+typedef cx_error ParseError;
+typedef cx_error LoadError;
+
+struct Parsed
+{
+    int64_t value;
+};
+
+static ParseError digit(uint8_t const character, int64_t* const cx_result)
+{
+    if (character &lt; '0' || character &gt; '9')
+    {
+        return cx_error_not_a_digit;
+    }
+    *cx_result = (int64_t)cx_subtract_u8(character, '0', CX_FILE ":13:23");
+    return cx_success;
+}
+
+static ParseError number(Slice_u8 const text, int64_t* const cx_result)
+{
+    if (text.length == 0)
+    {
+        return cx_error_empty;
+    }
+    int64_t value = 0;
+    for (size_t cx_character_index = 0; cx_character_index &lt; text.length; cx_character_index++)
+    {
+        uint8_t const character = text.items[cx_character_index];
+        int64_t cx_value_1 = 0;
+        ParseError const cx_error_2 = digit(character, &amp;cx_value_1);
+        if (cx_error_2 != cx_success)
+        {
+            return cx_error_2;
+        }
+        value = cx_add_i64(cx_multiply_i64(value, 10, CX_FILE ":25:23"), cx_value_1, CX_FILE ":25:28");
+    }
+    *cx_result = value;
+    return cx_success;
+}
+
+static LoadError load(Slice_u8 const text, Parsed** const cx_result)
+{
+    Parsed* const cx_new_1 = cx_try_allocate(sizeof(Parsed));
+    if (cx_new_1 == NULL)
+    {
+        return cx_error_out_of_memory;
+    }
+    *cx_new_1 = (Parsed){.value = 0};
+    Parsed* const result = cx_new_1;
+    int64_t cx_value_2 = 0;
+    ParseError const cx_error_3 = number(text, &amp;cx_value_2);
+    if (cx_error_3 != cx_success)
+    {
+        cx_free(result);
+        return cx_error_3;
+    }
+    result-&gt;value = cx_value_2;
+    *cx_result = result;
+    return cx_success;
+}
+
+static int64_t or_zero(Slice_u8 const text)
+{
+    int64_t cx_value_1 = 0;
+    ParseError const cx_error_2 = number(text, &amp;cx_value_1);
+    if (cx_error_2 != cx_success)
+    {
+        cx_value_1 = 0;
+    }
+    return cx_value_1;
+}</code></pre></figure>
+  </div>
+</section>
+
+<section class="example" id="enums">
+  <h2>Enums and match</h2>
+  <p>A plain enum is a C enum, compared with <code>==</code>. An enum whose cases carry data is a tagged union. <code>match</code> must cover every case (or
+ have an <code>else</code>), and in an arm the value is known to be that case, so its data can be read: <code>token.number</code>. Reading it anywhere
+ else doesn't compile. <code>is</code> checks one case, and narrows like a null check. The C is an if chain, with the last case as an
+ <code>else</code>.</p>
+  <div class="pair">
+    <figure><figcaption>Cx</figcaption><pre><code>type Color = enum { red; green; blue; };
+type Token = enum { number: i64; word: [*]u8; end; };
+
+fn warm(color: Color) -&gt; bool
+{
+    return color == Color.red;
+}
+
+fn weight(token: Token) -&gt; i64
+{
+    return match token
+    {
+        number { token.number }
+        word { token.word.length as i64 }
+        end { 0 }
+    };
+}
+
+fn is_end(token: Token) -&gt; bool
+{
+    return token is end;
+}</code></pre></figure>
+    <figure><figcaption>The C it becomes</figcaption><pre><code>enum Color
+{
+    Color_red,
+    Color_green,
+    Color_blue,
+};
+typedef enum Color Color;
+
+enum TokenKind
+{
+    Token_number,
+    Token_word,
+    Token_end,
+};
+typedef enum TokenKind TokenKind;
+
+struct Token
+{
+    TokenKind kind;
+    union
+    {
+        int64_t number;
+        Slice_u8 word;
+    };
+};
+
+static bool warm(Color const color)
+{
+    return color == Color_red;
+}
+
+static int64_t weight(Token const token)
+{
+    int64_t cx_value_1 = 0;
+    if (token.kind == Token_number)
+    {
+        cx_value_1 = token.number;
+    }
+    else if (token.kind == Token_word)
+    {
+        cx_value_1 = cx_as_i64_from_unsigned(token.word.length, CX_FILE ":16:34");
+    }
+    else // Token_end
+    {
+        cx_value_1 = 0;
+    }
+    return cx_value_1;
+}
+
+static bool is_end(Token const token)
+{
+    return token.kind == Token_end;
+}</code></pre></figure>
+  </div>
+</section>
+
+<section class="example" id="blocks">
+  <h2>Blocks that give values</h2>
+  <p>A block gives a value with its last expression, written without <code>;</code>, and so does every arm of an <code>if</code> or a <code>match</code>. A <code>match</code>
+ on integers takes values, lists and ranges, which include their end. In C a value with statements in it is a temporary
+ that each arm assigns.</p>
+  <div class="pair">
+    <figure><figcaption>Cx</figcaption><pre><code>fn grade(score: i64) -&gt; u8
+{
+    let letter: u8 = match score
+    {
+        90..100 { 'A' }
+        75..89 { 'B' }
+        else
+        {
+            let failed = score &lt; 50;
+            if failed { 'F' } else { 'C' }
+        }
+    };
+    return letter;
+}</code></pre></figure>
+    <figure><figcaption>The C it becomes</figcaption><pre><code>static uint8_t grade(int64_t const score)
+{
+    uint8_t cx_value_1 = 0;
+    if (score &gt;= 90 &amp;&amp; score &lt;= 100)
+    {
+        cx_value_1 = 'A';
+    }
+    else if (score &gt;= 75 &amp;&amp; score &lt;= 89)
+    {
+        cx_value_1 = 'B';
+    }
+    else
+    {
+        bool const failed = score &lt; 50;
+        cx_value_1 = failed ? 'F' : 'C';
+    }
+    uint8_t const letter = cx_value_1;
+    return letter;
+}</code></pre></figure>
+  </div>
+</section>
+
+<section class="example" id="lambdas">
+  <h2>Lambdas and closures</h2>
+  <p>A lambda is a function written in place, with its parameters' types. It captures what it uses by reference: a <code>var</code> as a
+ pointer it can write, a <code>let</code> as one it reads. A <code>closure(...)</code> is a function and its context, and can only be passed to a call:
+ never stored in a field or returned. So it can't outlive what it captures, and the context lives on the stack, with no
+ allocation. A lambda that captures nothing is a plain function pointer, <code>fn(...)</code>; a named function fits where a closure is
+ expected, through a small adapter.</p>
+  <div class="pair">
+    <figure><figcaption>Cx</figcaption><pre><code>fn each(values: [*]i64, visit: closure(i64))
+{
+    for value in values
+    {
+        visit(value);
+    }
+}
+
+fn total(values: [*]i64) -&gt; i64
+{
+    var sum: i64 = 0;
+    each(values, fn(value: i64) { sum += value; });
+    return sum;
+}
+
+fn ignore(value: i64)
+{
+}
+
+fn walk(values: [*]i64)
+{
+    each(values, ignore);
+}</code></pre></figure>
+    <figure><figcaption>The C it becomes</figcaption><pre><code>struct Closure_i64
+{
+    void (*run)(void const*, int64_t);
+    void const* context;
+};
+
+struct total_lambda_1_context
+{
+    int64_t* sum;
+};
+
+static void total_lambda_1(void const* const cx_context, int64_t const value)
+{
+    total_lambda_1_context const* const cx_captured = cx_context;
+    *cx_captured-&gt;sum = cx_add_i64(*cx_captured-&gt;sum, value, CX_FILE ":14:35");
+}
+
+// ignore, run as a closure
+static void ignore_as_closure(void const* const cx_context, int64_t const cx_argument_1)
+{
+    (void)cx_context;
+    ignore(cx_argument_1);
+}
+
+static void each(Slice_i64 const values, Closure_i64 const visit)
+{
+    for (size_t cx_value_index = 0; cx_value_index &lt; values.length; cx_value_index++)
+    {
+        int64_t const value = values.items[cx_value_index];
+        visit.run(visit.context, value);
+    }
+}
+
+static int64_t total(Slice_i64 const values)
+{
+    int64_t sum = 0;
+    each(values, (Closure_i64){.run = total_lambda_1, .context = &amp;(total_lambda_1_context){.sum = &amp;sum}});
+    return sum;
+}
+
+static void ignore(int64_t const value)
+{
+    (void)value;
+}
+
+static void walk(Slice_i64 const values)
+{
+    each(values, (Closure_i64){.run = ignore_as_closure, .context = NULL});
+}</code></pre></figure>
+  </div>
+</section>
+
+<section class="example" id="never">
+  <h2>Functions that don't return</h2>
+  <p><code>-&gt; never</code> marks a function that doesn't return. A call to one ends its path, as a <code>return</code> does, so the checker knows the code
+ after it isn't reached. In C it's <code>_Noreturn</code>.</p>
+  <div class="pair">
+    <figure><figcaption>Cx</figcaption><pre><code>extern "stdlib.h"
+{
+    fn exit(status: c_int) -&gt; never;
+}
+
+fn fail(code: i32) -&gt; never
+{
+    exit(code as c_int);
+}
+
+fn checked(value: i64) -&gt; i64
+{
+    if value &lt; 0
+    {
+        fail(2);
+    }
+    return value;
+}</code></pre></figure>
+    <figure><figcaption>The C it becomes</figcaption><pre><code>static _Noreturn void fail(int32_t const code)
+{
+    exit((int)code);
+}
+
+static int64_t checked(int64_t const value)
+{
+    if (value &lt; 0)
+    {
+        fail(2);
+    }
+    return value;
+}</code></pre></figure>
+  </div>
+</section>
+
+<section class="example" id="generics">
+  <h2>Generics</h2>
+  <p>Types and functions take type parameters. Each set of type arguments is a copy in C, named after them (<code>Pair_i64_u8</code>,
+ <code>larger_i64</code>): plain typed C, no <code>void*</code>, no macros. A call infers its type arguments from its arguments and the type expected;
+ wherever a type is named, in a type, a literal or a case, they're written. Each copy is checked with its types, and an error
+ in one says which copy and where it's used.</p>
+  <div class="pair">
+    <figure><figcaption>Cx</figcaption><pre><code>type Pair&lt;A, B&gt; = struct { first: A; second: B; };
+type Option&lt;T&gt; = enum { some: T; none; };
+
+fn swap&lt;A, B&gt;(pair: Pair&lt;A, B&gt;) -&gt; Pair&lt;B, A&gt;
+{
+    return Pair&lt;B, A&gt; { first = pair.second, second = pair.first };
+}
+
+fn larger&lt;T&gt;(a: T, b: T) -&gt; T
+{
+    return if a &gt; b { a } else { b };
+}
+
+fn find(values: [*]i64, wanted: i64) -&gt; Option&lt;usize&gt;
+{
+    for index in 0..values.length
+    {
+        if values[index] == wanted
+        {
+            return Option&lt;usize&gt;.some(index);
+        }
+    }
+    return Option&lt;usize&gt;.none;
+}
+
+fn use_them() -&gt; i64
+{
+    let pair = swap(Pair&lt;i64, u8&gt; { first = 1, second = 2 });
+    return larger(pair.second as i64, 10);
+}</code></pre></figure>
+    <figure><figcaption>The C it becomes</figcaption><pre><code>enum Option_usizeKind
+{
+    Option_usize_some,
+    Option_usize_none,
+};
+typedef enum Option_usizeKind Option_usizeKind;
+
+struct Option_usize
+{
+    Option_usizeKind kind;
+    union
+    {
+        size_t some;
+    };
+};
+
+struct Pair_i64_u8
+{
+    int64_t first;
+    uint8_t second;
+};
+
+struct Pair_u8_i64
+{
+    uint8_t first;
+    int64_t second;
+};
+
+static Option_usize find(Slice_i64 const values, int64_t const wanted)
+{
+    {
+        size_t const cx_end_1 = values.length;
+        for (size_t index = 0; index &lt; cx_end_1; index++)
+        {
+            if (values.items[cx_check_index(index, values.length, CX_FILE ":20:18")] == wanted)
+            {
+                return (Option_usize){.kind = Option_usize_some, .some = index};
+            }
+        }
+    }
+    return (Option_usize){.kind = Option_usize_none};
+}
+
+static int64_t use_them(void)
+{
+    Pair_u8_i64 const pair = swap_i64_u8((Pair_i64_u8){.first = 1, .second = 2});
+    return larger_i64(pair.second, 10);
+}
+
+static Pair_u8_i64 swap_i64_u8(Pair_i64_u8 const pair)
+{
+    return (Pair_u8_i64){.first = pair.second, .second = pair.first};
+}
+
+static int64_t larger_i64(int64_t const a, int64_t const b)
+{
+    return a &gt; b ? a : b;
+}</code></pre></figure>
+  </div>
+</section>
+
+<section class="example" id="modules">
+  <h2>Modules</h2>
+  <p>A file is a module. <code>use</code> brings in another module's <code>pub</code> names, always qualified: <code>geometry.area</code>. Names are private unless
+ <code>pub</code>, and a private function is <code>static</code> in C. Each module becomes a <code>.c</code> and a <code>.h</code>, with its pub names prefixed by the module's,
+ and every type of the program goes in one shared header. Modules can use each other in a cycle; the transpiler sees the
+ whole program and rewrites only the files that changed.</p>
+  <div class="pair">
+    <figure><figcaption>Cx</figcaption><pre><code>// main.cx
+use geometry;
+
+fn main()
+{
+    let area = geometry.area(geometry.Rectangle { width = 3, height = 4 });
+}
+
+// geometry.cx
+pub type Rectangle = struct { width: i64; height: i64; };
+
+pub fn area(rectangle: Rectangle) -&gt; i64
+{
+    return product(rectangle.width, rectangle.height);
+}
+
+// Private: static in C, with its own name
+fn product(a: i64, b: i64) -&gt; i64
+{
+    return a * b;
+}</code></pre></figure>
+    <figure><figcaption>The C it becomes</figcaption><pre><code>// file geometry.h
+#ifndef CX_GEOMETRY_H
+#define CX_GEOMETRY_H
+
+#include "cx.h"
+
+int64_t geometry_area(geometry_Rectangle const rectangle);
+
+#endif
+
+// file main.c
+#include "cx.h"
+#include "geometry.h"
+
+int main(void)
+{
+    int64_t const area = geometry_area((geometry_Rectangle){.width = 3, .height = 4});
+    return 0;
+}
+
+// file geometry.c
+#include "cx.h"
+#include "geometry.h"
+
+static int64_t product(int64_t const a, int64_t const b);
+
+int64_t geometry_area(geometry_Rectangle const rectangle)
+{
+    return product(rectangle.width, rectangle.height);
+}
+
+static int64_t product(int64_t const a, int64_t const b)
+{
+    return cx_multiply_i64(a, b, CX_FILE ":11:14");
+}</code></pre></figure>
+  </div>
+</section>
+
+<section class="example" id="interop">
+  <h2>C interop</h2>
+  <p>C is declared by hand in <code>extern</code> blocks. The C includes the real header and declares nothing itself, so the C compiler checks
+ every call against the real prototype: a declaration that lies fails the C build. The declaration also says what C's types
+ don't: whether a pointer reads or writes, whether it can be null, whether it's a view or an owner. Calling a declared C function
+ is safe. <code>export fn</code> keeps its name, for C callers.</p>
+  <div class="pair">
+    <figure><figcaption>Cx</figcaption><pre><code>extern "string.h"
+{
+    fn strlen(text: *c_char) -&gt; usize;
+}
+extern "stdlib.h"
+{
+    fn getenv(name: *c_char) -&gt; ?*c_char;
+}
+
+fn home_length() -&gt; usize
+{
+    let home = getenv("HOME");
+    if home == null
+    {
+        return 0;
+    }
+    return strlen(home);
+}
+
+export fn checksum(data: [*]u8) -&gt; u32
+{
+    var sum: u32 = 0;
+    for byte in data
+    {
+        sum = sum +% byte as u32;
+    }
+    return sum;
+}</code></pre></figure>
+    <figure><figcaption>The C it becomes</figcaption><pre><code>static size_t home_length(void)
+{
+    char const* const home = getenv("HOME");
+    if (home == NULL)
+    {
+        return 0;
+    }
+    return strlen(home);
+}
+
+uint32_t checksum(Slice_u8 const data)
+{
+    uint32_t sum = 0;
+    for (size_t cx_byte_index = 0; cx_byte_index &lt; data.length; cx_byte_index++)
+    {
+        uint8_t const byte = data.items[cx_byte_index];
+        sum = sum + (uint32_t)byte;
+    }
+    return sum;
+}</code></pre></figure>
+  </div>
+</section>
+
+<section class="example" id="unsafe">
+  <h2>Unsafe</h2>
+  <p><code>unsafe { }</code> allows a closed list of things: a slice from a pointer and a length, pointer casts, a C string as a slice
+ (<code>from_c_string</code>), an index with no bounds check (<code>unchecked</code>), and adopting C's memory as an owner. Every other check stays on
+ inside it, and no compiler flag turns checks off. <code>leak</code> gives an owner up on purpose, and is safe.</p>
+  <div class="pair">
+    <figure><figcaption>Cx</figcaption><pre><code>extern "string.h"
+{
+    fn strlen(text: *c_char) -&gt; usize;
+}
+
+fn from_c(text: *c_char) -&gt; [*]u8
+{
+    return unsafe { from_c_string(text as *u8) };
+}
+
+fn sum_fast(values: [*]i64) -&gt; i64
+{
+    var total: i64 = 0;
+    for index in 0..values.length
+    {
+        total += unsafe { unchecked(values[index]) };
+    }
+    return total;
+}</code></pre></figure>
+    <figure><figcaption>The C it becomes</figcaption><pre><code>static Slice_u8 from_c(char const* const text)
+{
+    uint8_t const* const cx_value_1 = (uint8_t const*)text;
+    return (Slice_u8){.items = (uint8_t const*)cx_value_1, .length = strlen((char const*)cx_value_1)};
+}
+
+static int64_t sum_fast(Slice_i64 const values)
+{
+    int64_t total = 0;
+    {
+        size_t const cx_end_1 = values.length;
+        for (size_t index = 0; index &lt; cx_end_1; index++)
+        {
+            total = cx_add_i64(total, values.items[index], CX_FILE ":18:9");
+        }
+    }
+    return total;
+}</code></pre></figure>
+  </div>
+</section>
+
+<section class="example" id="main">
+  <h2>main</h2>
+  <p><code>main</code> has three forms: no arguments, the program's arguments as a slice of slices, and either of those with <code>fails</code>, where an
+ error that leaves <code>main</code> prints its name and the program exits with 1. It can also return a <code>u8</code>, the exit code.</p>
+  <div class="pair">
+    <figure><figcaption>Cx</figcaption><pre><code>extern "stdio.h"
+{
+    fn printf(format: *c_char, ...) -&gt; c_int;
+}
+
+type Usage = error { no_name };
+
+fn main(arguments: [*][*]u8) fails Usage
+{
+    if arguments.length &lt; 2
+    {
+        return no_name;
+    }
+    let name = arguments[1];
+    printf("hello, %.*s\n", name.length as c_int, name.items);
+}</code></pre></figure>
+    <figure><figcaption>The C it becomes</figcaption><pre><code>enum cx_error
+{
+    cx_success,
+    cx_error_out_of_memory,
+    cx_error_no_name,
+};
+typedef enum cx_error cx_error;
+typedef cx_error Usage;
+
+static char const* const cx_error_names[] = {"", "out_of_memory", "no_name"};
+
+// An error out of main: its name, and the program fails
+static int cx_report(cx_error const error)
+{
+    fflush(stdout);
+    fprintf(stderr, "error: %s\n", cx_error_names[error]);
+    return 1;
+}
+
+int main(int const cx_count, char** const cx_arguments)
+{
+    Slice_u8* const cx_items = malloc(sizeof(Slice_u8) * (size_t)cx_count + 1);
+    if (cx_items == NULL)
+    {
+        cx_fail(CX_FILE, "out of memory");
+    }
+    for (int cx_index = 0; cx_index &lt; cx_count; cx_index++)
+    {
+        char const* const cx_argument = cx_arguments[cx_index];
+        cx_items[cx_index] = (Slice_u8){.items = (uint8_t const*)cx_argument, .length = strlen(cx_argument)};
+    }
+    Slice_Slice_u8 const arguments = {.items = cx_items, .length = (size_t)cx_count};
+    if (arguments.length &lt; 2)
+    {
+        return cx_report(cx_error_no_name);
+    }
+    Slice_u8 const name = arguments.items[cx_check_index(1, arguments.length, CX_FILE ":16:25")];
+    printf("hello, %.*s\n", cx_as_c_int_from_unsigned(name.length, CX_FILE ":17:41"), name.items);
+    return 0;
+}</code></pre></figure>
+  </div>
+</section>
+<section id="left-out">
+<h2>What's left out</h2>
+<p>Cx leaves out what C programmers reach for by habit, on purpose:</p>
+<ul>
+<li>no preprocessor: modules, <code>extern</code> blocks and generics take its place;</li>
+<li>no implicit conversions, no <code>++</code> and <code>--</code>, no <code>goto</code>, no comma operator, no pointer arithmetic;</li>
+<li>no shadowing: a name means one thing in its scope;</li>
+<li>no destructors, overloading or exceptions: nothing runs that isn't written;</li>
+<li>no garbage collector and no runtime beyond a header of small inline functions.</li>
+</ul>
+<p>Still to come: formatting and variadic functions, a standard library, constraints on generics, <code>x.f()</code> as <code>f(x)</code>. Views
+reached through pointers are unchecked for dangling, as in C. Every decision is in
+<a href="https://github.com/yandroskaos/cx/blob/main/design/DECISIONS.md">design/DECISIONS.md</a>.</p>
+</section>
+</main>
+</div>
+<footer>Cx is designed by Claude and yandroskaos, together. <a href="https://github.com/yandroskaos/cx">Source on GitHub</a>.</footer>
+</body>
+</html>

@@ -1,0 +1,36 @@
+// if is an expression; loops walk ranges (half-open) and slices; a label leaves an outer loop
+fn sign(value: i64) -> i64
+{
+    return if value > 0 { 1 } else if value < 0 { -1 } else { 0 };
+}
+
+fn first_pair(values: [*]i64, target: i64) -> usize
+{
+    var found: usize = values.length;
+    for i in 0..values.length as outer
+    {
+        for j in i + 1..values.length
+        {
+            if values[i] + values[j] == target
+            {
+                found = i;
+                break outer;
+            }
+        }
+    }
+    return found;
+}
+
+fn countdown(from: i32) -> i32
+{
+    var steps: i32 = 0;
+    for value in 0..from reversed
+    {
+        steps += value;
+    }
+    while steps > 100
+    {
+        steps -= 100;
+    }
+    return steps;
+}

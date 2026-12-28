@@ -1,0 +1,41 @@
+// An error set names what can go wrong; fails says a function can. try passes an error up, catch handles it, and
+// errdefer runs only when the block is left with an error.
+type ParseError = error { empty, not_a_digit };
+type LoadError = error { ..ParseError, out_of_memory };
+type Parsed = struct { value: i64; };
+
+fn digit(character: u8) -> i64 fails ParseError
+{
+    if character < '0' || character > '9'
+    {
+        return not_a_digit;
+    }
+    return (character - '0') as i64;
+}
+
+fn number(text: [*]u8) -> i64 fails ParseError
+{
+    if text.length == 0
+    {
+        return empty;
+    }
+    var value: i64 = 0;
+    for character in text
+    {
+        value = value * 10 + try digit(character);
+    }
+    return value;
+}
+
+fn load(text: [*]u8) -> @Parsed fails LoadError
+{
+    let result = try new Parsed { value = 0 };
+    errdefer free(result);
+    result.value = try number(text);
+    return result;
+}
+
+fn or_zero(text: [*]u8) -> i64
+{
+    return number(text) catch 0;
+}

@@ -1,0 +1,39 @@
+// free is deep: it frees what a value owns, all the way down. Moving an owner out of a field leaves it empty, and
+// resize(&place, n) grows a buffer where it is.
+type Node = struct
+{
+    value: i64;
+    next: ?@Node;
+};
+
+type Stack = struct
+{
+    top: ?@Node;
+    size: usize;
+};
+
+fn push(stack: ^Stack, value: i64)
+{
+    stack.top = new Node { value = value, next = stack.top };   // the old top moves into the new node
+    stack.size += 1;
+}
+
+fn pop(stack: ^Stack) -> i64
+{
+    let node = stack.top;                // moved out: stack.top is null now
+    if node == null
+    {
+        return 0;
+    }
+    stack.top = node.next;
+    stack.size -= 1;
+    let value = node.value;
+    free(node);
+    return value;
+}
+
+fn clear(stack: ^Stack)
+{
+    free(stack.top);                     // every node, in a loop
+    stack.size = 0;
+}

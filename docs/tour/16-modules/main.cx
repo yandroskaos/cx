@@ -1,0 +1,7 @@
+// A file is a module. use brings in a module's pub names, always qualified; in C they get the module's name.
+use geometry;
+
+fn main()
+{
+    let area = geometry.area(geometry.Rectangle { width = 3, height = 4 });
+}

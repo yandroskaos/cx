@@ -1,0 +1,20 @@
+// A struct literal names every field, or ends with .. to zero the rest on purpose
+type Config = struct
+{
+    width: i32;
+    height: i32;
+    title: [*]u8;
+    verbose: bool;
+};
+
+fn defaults() -> Config
+{
+    return Config { width = 640, height = 480, .. };
+}
+
+fn named(title: [*]u8) -> Config
+{
+    var config = defaults();
+    config.title = title;
+    return config;
+}

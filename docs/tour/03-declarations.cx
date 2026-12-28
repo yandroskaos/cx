@@ -1,0 +1,16 @@
+// let is immutable, var mutable; types can be left to inference. A let given a constant is a constant: it takes
+// its type where it's used.
+let limit = 100;
+var calls: usize = 0;
+
+fn clamp(value: i64) -> i64
+{
+    calls += 1;
+    let high: i64 = limit;
+    var result = value;
+    if result > high
+    {
+        result = high;
+    }
+    return result;
+}

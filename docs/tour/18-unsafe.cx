@@ -1,0 +1,21 @@
+// unsafe allows a closed list: a slice from a pointer and a length, pointer casts, a C string as a slice, an index
+// with no check, adopting C's memory as an owner. Every other check stays on inside it.
+extern "string.h"
+{
+    fn strlen(text: *c_char) -> usize;
+}
+
+fn from_c(text: *c_char) -> [*]u8
+{
+    return unsafe { from_c_string(text as *u8) };
+}
+
+fn sum_fast(values: [*]i64) -> i64
+{
+    var total: i64 = 0;
+    for index in 0..values.length
+    {
+        total += unsafe { unchecked(values[index]) };
+    }
+    return total;
+}

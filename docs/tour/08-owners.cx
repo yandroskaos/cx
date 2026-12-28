@@ -1,0 +1,22 @@
+// An owner (@T, [@]T) is the only way to the heap. It moves when assigned or passed, and must be used up once on
+// every path: freed, moved, or returned. defer frees it whatever way the block is left.
+type Box = struct { value: i64; };
+
+fn make(value: i64) -> @Box
+{
+    return new Box { value = value };
+}
+
+fn total(count: usize) -> i64
+{
+    let buffer = new [count]i64;    // zeros
+    defer free(buffer);
+    for ^item in buffer
+    {
+        *item = 2;
+    }
+    let box = make(40);
+    let result = box.value + buffer[0];
+    free(box);
+    return result;
+}

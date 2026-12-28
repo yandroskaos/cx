@@ -1,0 +1,32 @@
+// Generics by copying: each set of type arguments is a copy in C, named after them. A call infers them from its
+// arguments and the type expected; types and literals write them.
+type Pair<A, B> = struct { first: A; second: B; };
+type Option<T> = enum { some: T; none; };
+
+fn swap<A, B>(pair: Pair<A, B>) -> Pair<B, A>
+{
+    return Pair<B, A> { first = pair.second, second = pair.first };
+}
+
+fn larger<T>(a: T, b: T) -> T
+{
+    return if a > b { a } else { b };
+}
+
+fn find(values: [*]i64, wanted: i64) -> Option<usize>
+{
+    for index in 0..values.length
+    {
+        if values[index] == wanted
+        {
+            return Option<usize>.some(index);
+        }
+    }
+    return Option<usize>.none;
+}
+
+fn use_them() -> i64
+{
+    let pair = swap(Pair<i64, u8> { first = 1, second = 2 });
+    return larger(pair.second as i64, 10);
+}

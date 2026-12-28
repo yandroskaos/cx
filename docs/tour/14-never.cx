@@ -1,0 +1,19 @@
+// -> never: a function that doesn't return. A call to one ends a path, as return does.
+extern "stdlib.h"
+{
+    fn exit(status: c_int) -> never;
+}
+
+fn fail(code: i32) -> never
+{
+    exit(code as c_int);
+}
+
+fn checked(value: i64) -> i64
+{
+    if value < 0
+    {
+        fail(2);
+    }
+    return value;
+}

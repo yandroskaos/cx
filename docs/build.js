@@ -7,6 +7,7 @@ const examples='docs/examples/';
 // The C cx writes for an example, or the message it stops with
 function transpile(name){try{return execFileSync('./cx',['--c',examples+name+'.cx'],{encoding:'utf8',stdio:['ignore','pipe','pipe']});}catch(e){return e.stderr.toString();}}
 const generated={};
+function transpileFile(path){try{return execFileSync('./cx',['--c',path],{encoding:'utf8',stdio:['ignore','pipe','pipe']});}catch(e){return e.stderr.toString();}}
 const message=name=>transpile(name).trim().replace(examples,'');
 const esc=s=>s.replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;');
 const cx=f=>fs.readFileSync(examples+f+'.cx','utf8').replace(/\r/g,'').trimEnd();
@@ -26,14 +27,7 @@ const pair=(title,text,left,right)=>`
   </div>
 </section>`;
 const errors=['moved','forgotten','ignored','escaping'].map(e=>({src:cx(e),msg:message(e)}));
-const html=`<!DOCTYPE html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Cx: C with better defaults</title>
-<meta name="description" content="Cx is a second syntax for C's semantics that compiles to plain, readable C: checked overflow and indexing, owners the compiler follows, errors you can't ignore.">
-<style>
+const style=`<style>
 :root { --ink: #1d2126; --muted: #5b6470; --line: #dde1e6; --paper: #ffffff; --code: #f5f7f9; --accent: #1f5fa8; }
 @media (prefers-color-scheme: dark) { :root { --ink: #e4e7eb; --muted: #9aa3ad; --line: #2c3238; --paper: #15181b; --code: #1d2125; --accent: #7fb0ea; } }
 * { box-sizing: border-box; }
@@ -62,14 +56,22 @@ th { background: var(--code); font-weight: 600; }
 @media (prefers-color-scheme: dark) { .message { color: #f2867f; } }
 ul.ideas li { margin-bottom: 8px; }
 footer { max-width: 1240px; margin: 0 auto; padding: 24px; color: var(--muted); font-size: 14px; border-top: 1px solid var(--line); }
-</style>
+</style>`;
+const html=`<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cx: C with better defaults</title>
+<meta name="description" content="Cx is a second syntax for C's semantics that compiles to plain, readable C: checked overflow and indexing, owners the compiler follows, errors you can't ignore.">
+${style}
 </head>
 <body>
 <header>
   <h1>Cx</h1>
   <p class="tagline">C with better defaults: a second syntax for C's semantics that compiles to plain, readable C.</p>
   <p class="status">An experiment, designed in the open. The transpiler works and has run real programs; the language is still
-  changing. <a href="https://github.com/yandroskaos/cx">Source on GitHub</a>.</p>
+  changing. <a href="tour.html">The full tour</a> · <a href="https://github.com/yandroskaos/cx">Source on GitHub</a>.</p>
 </header>
 <main>
 
@@ -96,6 +98,7 @@ ${pair('A first look','<p>A slice is a pointer and a length. Arithmetic is check
 </ul>
 
 <h2>A tour</h2>
+<p>A few highlights; <a href="tour.html">the full tour</a> walks through the whole language, each part with the C it becomes.</p>
 
 <h3>Declarations: immutable unless you say so</h3>
 <p><code>let</code> is immutable and <code>var</code> mutable (C: <code>const</code> by default). A pointer says what
@@ -168,4 +171,174 @@ as it is today; the C shown is what it writes.</footer>
 </html>
 `;
 fs.writeFileSync('docs/index.html',html);
+// The tour: docs/tour.html, a section per part of the language, each with an example from docs/tour and its C
+const tourDir='docs/tour/';
+function essential(c,keepSlices){
+  const chunks=c.replace(/\r/g,'').split(/\n\n+/);
+  return chunks.filter(chunk=>{
+    const lines=chunk.split('\n').filter(l=>l.length>0);
+    if(lines.length===0)return false;
+    if(lines.every(l=>l.startsWith('//')||l.startsWith('#')))return false;
+    if(lines.every(l=>/^typedef struct (\w+) \1;$/.test(l)))return false;
+    if(lines.every(l=>l.endsWith(';')&&l.includes('(')&&!l.startsWith('typedef')))return false;
+    if(/^static inline .*_(at|of)\(/.test(lines[0])||/^static inline \w+ \w+_from_\w+\(/.test(lines[0]))return false;
+    if(!keepSlices&&/^struct (Slice|SliceMut)_\w+$/.test(lines[0]))return false;
+    return true;
+  }).map(chunk=>chunk.split('\n').filter(l=>!/^typedef struct (\w+) \1;$/.test(l)).join('\n').trim()).filter(c=>c.length).join('\n\n');
+}
+// An example's Cx without its opening comment (the section's text says it)
+function tourCx(path){return fs.readFileSync(path,'utf8').replace(/\r/g,'').replace(/^(\/\/[^\n]*\n)+/,'').trimEnd();}
+function tourPath(name){return fs.existsSync(tourDir+name)&&fs.statSync(tourDir+name).isDirectory()?tourDir+name+'/main.cx':tourDir+name+'.cx';}
+const sections=[
+ {id:'hello',title:'A program',file:'01-hello',text:`<p>A program is a set of declarations: functions, types, globals, and blocks that declare what's taken from C.
+ <code>main</code> needs no arguments and returns nothing here; the C is the <code>main</code> you'd write. There's no
+ preprocessor: <code>printf</code> comes from an <code>extern</code> block, which includes the real <code>stdio.h</code>.</p>`},
+ {id:'integers',title:'Integers and arithmetic',file:'02-integers',text:`<p>Integers are sized: <code>i8</code> to <code>i64</code>, <code>u8</code> to <code>u64</code>, <code>isize</code> and <code>usize</code>, plus <code>c_int</code>, <code>c_char</code> and the rest for C's own types.
+ Arithmetic is checked in every build: an overflow stops the program and says where, through a small inline function
+ that uses the compiler's builtins. <code>+%</code>, <code>-%</code> and <code>*%</code> wrap on purpose. Nothing converts on its own: <code>as</code> converts, and is
+ checked when the value might not fit. A literal has no type until it's used, so <code>200</code> is a <code>u8</code> here.</p>`},
+ {id:'declarations',title:'Declarations',file:'03-declarations',text:`<p><code>let</code> is immutable and <code>var</code> mutable, so C's <code>const</code> is the default. A variable is always initialized.
+ Types can be left out where the value tells them. A <code>let</code> given a constant expression is a constant: like a literal, it
+ takes its type where it's used, so <code>limit</code> works as an <code>i64</code> here and could index a slice elsewhere. Globals start from
+ constant values, as C's statics do; what needs computing goes at the start of <code>main</code>.</p>`},
+ {id:'control',title:'Control flow',file:'04-control',text:`<p><code>if</code> is an expression when it gives a value, a C <code>?:</code> when both arms are plain values. <code>for</code> walks a range, which is half open,
+ or a slice; <code>reversed</code> walks it backwards. <code>while</code> and <code>loop</code> are the other loops. A loop can be named with <code>as</code>, and
+ <code>break outer</code> leaves it, through a <code>goto</code> in the C. There is no <code>++</code>, no <code>goto</code> and no comma operator.</p>`},
+ {id:'pointers',title:'Pointers',file:'05-pointers',text:`<p>A pointer says with one character what it can do: <code>*T</code> reads and <code>^T</code> writes. Neither can be null; <code>?*T</code> and <code>?^T</code> can,
+ and a check (<code>== null</code> with an early return, <code>!= null</code>, <code>&amp;&amp;</code>) narrows them on the paths where it holds. <code>.</code> reaches through a
+ pointer, C's <code>-&gt;</code>. <code>&amp;x</code> takes <code>x</code>'s mutability: a <code>^</code> for a <code>var</code>, a <code>*</code> for a <code>let</code>. There's no pointer arithmetic: memory is
+ walked with slices.</p>`},
+ {id:'structs',title:'Structs and literals',file:'06-structs',text:`<p>Structs are C's. A literal names every field, so adding a field can't leave one silently zero; <code>..</code> zeroes the rest on
+ purpose, and only when zero is a valid value for each of them (numbers, <code>bool</code>, <code>?</code> pointers, empty slices). Fields have no
+ mutability of their own: they're part of whichever variable holds the struct.</p>`},
+ {id:'slices',title:'Arrays and slices',file:'07-slices',keepSlices:true,text:`<p><code>[N]T</code> is an array, a value: assigning copies it. <code>[*]T</code> is a slice that reads and <code>[^]T</code> one that writes: a pointer and a length,
+ passed by value, one small struct per item type. Indexing is checked against the length; slicing takes a half-open
+ range (<code>s[a..b]</code>, <code>s[a..]</code>, <code>s[..]</code>) and is checked once. A loop over a slice needs no checks. <code>==</code> isn't defined on slices: <code>equal</code>
+ compares their contents. A string literal is a <code>[*]u8</code>, or a <code>*c_char</code> where C wants one.</p>`},
+ {id:'owners',title:'Owners',file:'08-owners',text:`<p>Memory from the heap comes as an owner: <code>@T</code> for one item, <code>[@]T</code> for many. <code>new</code> makes one, always initialized (<code>new [n]T</code>
+ gives zeros). An owner moves when it's assigned, passed to an owner parameter or returned, and the old name can't be used
+ after. Every owner must be used up exactly once on every path, by <code>free</code>, a move or a return: a forgotten free, a use after
+ a move and a double free don't compile. An owner is lent where a view is expected, and stays usable. <code>defer</code> runs when its
+ block exits; in the C it's copied before every way out. <code>for ^item</code> walks a slice through pointers to its items.</p>`},
+ {id:'deep',title:'Owners inside owners',file:'09-deep',text:`<p>A field or a slice item that owns is <code>?@T</code> or <code>[@]T</code>, so every place an owner is kept can be empty. Moving an owner out of a
+ field or an item leaves it empty (<code>null</code>, <code>[]</code>), even through a view, as C++'s move does. <code>free</code> is deep: it frees what a value owns,
+ all the way down, through a function the compiler writes from the types; a field of the type's own type is a loop. Writing an
+ owner where one might still be is checked when the program runs (nothing is freed for you), and
+ <code>resize(&amp;place, n)</code> grows a buffer where it is.</p>`},
+ {id:'errors',title:'Errors',file:'10-errors',text:`<p>An error set is a list of names, and one can include another. In C every name is one number for the whole program, so
+ errors pass up between functions with different sets for free. A function that can fail says <code>fails E</code>; in C the error is
+ the return value and the result goes out through a pointer. The caller must <code>try</code> it (pass the error up, running the
+ block's defers) or <code>catch</code> it (a value instead, or a block); ignoring it doesn't compile. <code>errdefer</code> runs only when the block is
+ left with an error. Running out of memory is <code>out_of_memory</code>, for <code>try new</code>; a plain <code>new</code> stops the program instead.</p>`},
+ {id:'enums',title:'Enums and match',file:'11-enums',text:`<p>A plain enum is a C enum, compared with <code>==</code>. An enum whose cases carry data is a tagged union. <code>match</code> must cover every case (or
+ have an <code>else</code>), and in an arm the value is known to be that case, so its data can be read: <code>token.number</code>. Reading it anywhere
+ else doesn't compile. <code>is</code> checks one case, and narrows like a null check. The C is an if chain, with the last case as an
+ <code>else</code>.</p>`},
+ {id:'blocks',title:'Blocks that give values',file:'12-blocks',text:`<p>A block gives a value with its last expression, written without <code>;</code>, and so does every arm of an <code>if</code> or a <code>match</code>. A <code>match</code>
+ on integers takes values, lists and ranges, which include their end. In C a value with statements in it is a temporary
+ that each arm assigns.</p>`},
+ {id:'lambdas',title:'Lambdas and closures',file:'13-lambdas',text:`<p>A lambda is a function written in place, with its parameters' types. It captures what it uses by reference: a <code>var</code> as a
+ pointer it can write, a <code>let</code> as one it reads. A <code>closure(...)</code> is a function and its context, and can only be passed to a call:
+ never stored in a field or returned. So it can't outlive what it captures, and the context lives on the stack, with no
+ allocation. A lambda that captures nothing is a plain function pointer, <code>fn(...)</code>; a named function fits where a closure is
+ expected, through a small adapter.</p>`},
+ {id:'never',title:'Functions that don\'t return',file:'14-never',text:`<p><code>-&gt; never</code> marks a function that doesn't return. A call to one ends its path, as a <code>return</code> does, so the checker knows the code
+ after it isn't reached. In C it's <code>_Noreturn</code>.</p>`},
+ {id:'generics',title:'Generics',file:'15-generics',text:`<p>Types and functions take type parameters. Each set of type arguments is a copy in C, named after them (<code>Pair_i64_u8</code>,
+ <code>larger_i64</code>): plain typed C, no <code>void*</code>, no macros. A call infers its type arguments from its arguments and the type expected;
+ wherever a type is named, in a type, a literal or a case, they're written. Each copy is checked with its types, and an error
+ in one says which copy and where it's used.</p>`},
+ {id:'modules',title:'Modules',file:'16-modules',text:`<p>A file is a module. <code>use</code> brings in another module's <code>pub</code> names, always qualified: <code>geometry.area</code>. Names are private unless
+ <code>pub</code>, and a private function is <code>static</code> in C. Each module becomes a <code>.c</code> and a <code>.h</code>, with its pub names prefixed by the module's,
+ and every type of the program goes in one shared header. Modules can use each other in a cycle; the transpiler sees the
+ whole program and rewrites only the files that changed.</p>`},
+ {id:'interop',title:'C interop',file:'17-interop',text:`<p>C is declared by hand in <code>extern</code> blocks. The C includes the real header and declares nothing itself, so the C compiler checks
+ every call against the real prototype: a declaration that lies fails the C build. The declaration also says what C's types
+ don't: whether a pointer reads or writes, whether it can be null, whether it's a view or an owner. Calling a declared C function
+ is safe. <code>export fn</code> keeps its name, for C callers.</p>`},
+ {id:'unsafe',title:'Unsafe',file:'18-unsafe',text:`<p><code>unsafe { }</code> allows a closed list of things: a slice from a pointer and a length, pointer casts, a C string as a slice
+ (<code>from_c_string</code>), an index with no bounds check (<code>unchecked</code>), and adopting C's memory as an owner. Every other check stays on
+ inside it, and no compiler flag turns checks off. <code>leak</code> gives an owner up on purpose, and is safe.</p>`},
+ {id:'main',title:'main',file:'19-main',text:`<p><code>main</code> has three forms: no arguments, the program's arguments as a slice of slices, and either of those with <code>fails</code>, where an
+ error that leaves <code>main</code> prints its name and the program exits with 1. It can also return a <code>u8</code>, the exit code.</p>`},
+];
+const leftOut=`<p>Cx leaves out what C programmers reach for by habit, on purpose:</p>
+<ul>
+<li>no preprocessor: modules, <code>extern</code> blocks and generics take its place;</li>
+<li>no implicit conversions, no <code>++</code> and <code>--</code>, no <code>goto</code>, no comma operator, no pointer arithmetic;</li>
+<li>no shadowing: a name means one thing in its scope;</li>
+<li>no destructors, overloading or exceptions: nothing runs that isn't written;</li>
+<li>no garbage collector and no runtime beyond a header of small inline functions.</li>
+</ul>
+<p>Still to come: formatting and variadic functions, a standard library, constraints on generics, <code>x.f()</code> as <code>f(x)</code>. Views
+reached through pointers are unchecked for dangling, as in C. Every decision is in
+<a href="https://github.com/yandroskaos/cx/blob/main/design/DECISIONS.md">design/DECISIONS.md</a>.</p>`;
+function tourSection(s){
+  const path=tourPath(s.file);
+  const isModule=path.endsWith('/main.cx');
+  let left=tourCx(path);
+  let right;
+  if(isModule){
+    const dir=tourDir+s.file+'/';
+    left='// main.cx\n'+left+'\n\n// geometry.cx\n'+tourCx(dir+'geometry.cx');
+    right=transpileFile(path).replace(/\r/g,'').split('\n').filter(l=>!l.startsWith('// Generated by')&&!l.startsWith('#define CX_FILE')&&!l.startsWith('#define CX_MODULE')).join('\n').replace(/\n{3,}/g,'\n\n').trim();
+  } else {
+    right=essential(transpileFile(path),s.keepSlices);
+  }
+  return `
+<section class="example" id="${s.id}">
+  <h2>${s.title}</h2>
+  ${s.text}
+  <div class="pair">
+    <figure><figcaption>Cx</figcaption><pre><code>${esc(left)}</code></pre></figure>
+    <figure><figcaption>The C it becomes</figcaption><pre><code>${esc(right)}</code></pre></figure>
+  </div>
+</section>`;
+}
+
+const tourHtml=`<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Cx: the tour</title>
+<meta name="description" content="A tour of Cx, C with better defaults: every part of the language, each with the C it becomes.">
+${style}
+<style>
+.layout { max-width: 1240px; margin: 0 auto; padding: 0 24px; display: grid; grid-template-columns: 200px minmax(0, 1fr); gap: 32px; }
+nav.contents { position: sticky; top: 16px; align-self: start; font-size: 15px; padding-top: 24px; max-height: calc(100vh - 32px); overflow-y: auto; }
+nav.contents ol { padding-left: 20px; margin: 0; }
+nav.contents li { margin: 4px 0; }
+nav.contents a { color: var(--ink); text-decoration: none; }
+nav.contents a:hover { color: var(--accent); }
+.layout main { padding: 0 0 80px; max-width: none; margin: 0; }
+@media (max-width: 960px) { .layout { grid-template-columns: 1fr; } nav.contents { position: static; max-height: none; } }
+</style>
+</head>
+<body>
+<header>
+  <h1><a href="index.html" style="color: inherit; text-decoration: none">Cx</a>: the tour</h1>
+  <p class="tagline">Every part of the language, in the order you'd learn it, each with the C it becomes.</p>
+  <p class="status">Each example is compiled by the transpiler as it is today; the C shown is what it writes, without the lines every
+  file has (includes, forward declarations, prototypes, slice helpers). <a href="index.html">Back to the overview</a>.</p>
+</header>
+<div class="layout">
+<nav class="contents"><ol>
+${sections.map(s=>`<li><a href="#${s.id}">${s.title}</a></li>`).join('\n')}
+<li><a href="#left-out">What's left out</a></li>
+</ol></nav>
+<main>
+${sections.map(tourSection).join('\n')}
+<section id="left-out">
+<h2>What's left out</h2>
+${leftOut}
+</section>
+</main>
+</div>
+<footer>Cx is designed by Claude and yandroskaos, together. <a href="https://github.com/yandroskaos/cx">Source on GitHub</a>.</footer>
+</body>
+</html>
+`;
+fs.writeFileSync('docs/tour.html',tourHtml);
+console.log('tour written',tourHtml.length);
 console.log('written',html.length);

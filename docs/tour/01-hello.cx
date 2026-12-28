@@ -1,0 +1,11 @@
+// A program: C's functions are declared in an extern block, main takes no arguments here and returns nothing
+extern "stdio.h"
+{
+    fn printf(format: *c_char, ...) -> c_int;
+}
+
+fn main()
+{
+    let name: *c_char = "world";
+    printf("hello, %s\n", name);
+}
