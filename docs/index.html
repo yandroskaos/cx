@@ -388,6 +388,16 @@ static void push_i64(Vector_i64* const vector, int64_t const item)
     }
     vector-&gt;items.items[cx_check_index(vector-&gt;length, vector-&gt;items.length, CX_FILE ":10:17")] = item;
     vector-&gt;length = cx_add_usize(vector-&gt;length, 1, CX_FILE ":11:5");
+}
+
+static Vector_i64 squares(int64_t const count)
+{
+    Vector_i64 result = {.items = {0}, .length = 0};
+    for (int64_t index = 0; index &lt; count; index++)
+    {
+        push_i64(&amp;result, cx_multiply_i64(index, index, CX_FILE ":19:29"));
+    }
+    return result;
 }</code></pre></figure>
   </div>
 </section>
