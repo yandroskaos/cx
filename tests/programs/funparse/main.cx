@@ -35,6 +35,7 @@ fn main() -> u8
     {
         return 1;
     };
+    defer free(program); // the whole tree, at once
     ast.print(stdout, program);
     return 0;
 }

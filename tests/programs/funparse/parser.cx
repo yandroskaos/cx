@@ -140,7 +140,7 @@ fn expect_char(parser: ^Parser, character: u8) fails SyntaxError
 }
 
 // A node with the token's text and position
-fn token_node(kind: ast.NodeKind, token: lexer.Token) -> ^ast.Node
+fn token_node(kind: ast.NodeKind, token: lexer.Token) -> @ast.Node
 {
     return ast.with_text(kind, token.text, token.line, token.column);
 }
@@ -223,7 +223,7 @@ fn at_generic_parameters(parser: ^Parser) -> bool
 // Grammar
 
 // Literals shared by patterns, values, types and bodies; null if the token isn't one
-fn parse_literal(parser: ^Parser) -> ?^ast.Node
+fn parse_literal(parser: ^Parser) -> ?@ast.Node
 {
     let token = peek(parser);
     return match token.kind
@@ -264,10 +264,11 @@ fn parse_literal(parser: ^Parser) -> ?^ast.Node
 // Patterns: [items] and (items)
 
 // [items] or (items), in heads; also object types, which share the syntax: (x:number y:number)
-fn parse_structure_pattern(parser: ^Parser, kind: ast.NodeKind, close: lexer.TokenKind) -> ^ast.Node fails SyntaxError
+fn parse_structure_pattern(parser: ^Parser, kind: ast.NodeKind, close: lexer.TokenKind) -> @ast.Node fails SyntaxError
 {
     let open = advance(parser);
     let node = ast.make(kind, open.line, open.column);
+    errdefer free(node);
     while !at(parser, close)
     {
         ast.add(node, try parse_item(parser, true));
@@ -277,7 +278,7 @@ fn parse_structure_pattern(parser: ^Parser, kind: ast.NodeKind, close: lexer.Tok
 }
 
 // The value of an item, after "=" (or a bare literal or structure)
-fn parse_value(parser: ^Parser) -> ^ast.Node fails SyntaxError
+fn parse_value(parser: ^Parser) -> @ast.Node fails SyntaxError
 {
     let token = peek(parser);
     let literal = parse_literal(parser);
@@ -315,14 +316,15 @@ fn parse_value(parser: ^Parser) -> ^ast.Node fails SyntaxError
 // Is the type this plain name, without arguments? ("type" marks an alias: name:type = T)
 fn is_type_name(written: ?*ast.Node, name: [*]u8) -> bool
 {
-    return written != null && written.kind == ast.NodeKind.type_name && written.count == 0 && equal(written.text, name);
+    return written != null && written.kind == ast.NodeKind.type_name && written.children.length == 0 && equal(written.text, name);
 }
 
 // name:type=value, every part optional; "p..." when allowed (inside lists and objects)
-fn parse_item(parser: ^Parser, allow_repeat: bool) -> ^ast.Node fails SyntaxError
+fn parse_item(parser: ^Parser, allow_repeat: bool) -> @ast.Node fails SyntaxError
 {
     let token = peek(parser);
     let item = ast.make(ast.NodeKind.item, token.line, token.column);
+    errdefer free(item);
 
     match token.kind
     {
@@ -340,13 +342,14 @@ fn parse_item(parser: ^Parser, allow_repeat: bool) -> ^ast.Node fails SyntaxErro
                 if at_generic_parameters(parser)
                 {
                     let parameters = ast.make(ast.NodeKind.sequence, token.line, token.column);
-                    item.parameters = parameters;
+                    errdefer free(parameters);
                     try expect_char(parser, '<');
                     while !at_char(parser, '>')
                     {
                         ast.add(parameters, token_node(ast.NodeKind.type_name, try expect(parser, lexer.TokenKind.identifier)));
                     }
                     try expect_char(parser, '>');
+                    item.parameters = parameters; // filled, then moved into the item
                 }
             }
         }
@@ -404,10 +407,11 @@ fn parse_item(parser: ^Parser, allow_repeat: bool) -> ^ast.Node fails SyntaxErro
 // Types
 
 // Types until a closing token: a token kind, or (when close_char isn't 0) a '<' or '>' that may be stuck to more
-fn parse_type_sequence_until(parser: ^Parser, close_kind: lexer.TokenKind, close_char: u8) -> ^ast.Node fails SyntaxError
+fn parse_type_sequence_until(parser: ^Parser, close_kind: lexer.TokenKind, close_char: u8) -> @ast.Node fails SyntaxError
 {
     let token = peek(parser);
     let sequence = ast.make(ast.NodeKind.sequence, token.line, token.column);
+    errdefer free(sequence);
     loop
     {
         let closed = if close_char != 0 { at_char(parser, close_char) } else { at(parser, close_kind) };
@@ -420,7 +424,7 @@ fn parse_type_sequence_until(parser: ^Parser, close_kind: lexer.TokenKind, close
 }
 
 // One type, without unions: a literal, a name with arguments, a list, an object, a function or a group
-fn parse_type_primary(parser: ^Parser) -> ^ast.Node fails SyntaxError
+fn parse_type_primary(parser: ^Parser) -> @ast.Node fails SyntaxError
 {
     let token = peek(parser);
     let literal = parse_literal(parser);
@@ -436,6 +440,7 @@ fn parse_type_primary(parser: ^Parser) -> ^ast.Node fails SyntaxError
         {
             advance(parser);
             let node = token_node(ast.NodeKind.type_name, token);
+            errdefer free(node);
             if at_char(parser, '<')
             {
                 // tree<number>
@@ -458,6 +463,7 @@ fn parse_type_primary(parser: ^Parser) -> ^ast.Node fails SyntaxError
             // [number...], [t u], []
             advance(parser);
             let node = ast.make(ast.NodeKind.type_list, token.line, token.column);
+            errdefer free(node);
             while !at(parser, lexer.TokenKind.right_bracket)
             {
                 var written = try parse_type(parser);
@@ -483,6 +489,7 @@ fn parse_type_primary(parser: ^Parser) -> ^ast.Node fails SyntaxError
             // {number => number}
             advance(parser);
             let node = ast.make(ast.NodeKind.type_function, token.line, token.column);
+            errdefer free(node);
             node.first = try parse_type_sequence_until(parser, lexer.TokenKind.arrow, 0);
             try expect(parser, lexer.TokenKind.arrow);
             node.second = try parse_type_sequence_until(parser, lexer.TokenKind.right_brace, 0);
@@ -496,6 +503,7 @@ fn parse_type_primary(parser: ^Parser) -> ^ast.Node fails SyntaxError
                 // <u t>, <>
                 try expect_char(parser, '<');
                 let node = ast.make(ast.NodeKind.type_group, token.line, token.column);
+                errdefer free(node);
                 while !at_char(parser, '>')
                 {
                     ast.add(node, try parse_type(parser));
@@ -511,7 +519,7 @@ fn parse_type_primary(parser: ^Parser) -> ^ast.Node fails SyntaxError
 }
 
 // A type: primaries separated by |, a union when there is more than one
-fn parse_type(parser: ^Parser) -> ^ast.Node fails SyntaxError
+fn parse_type(parser: ^Parser) -> @ast.Node fails SyntaxError
 {
     let first = try parse_type_primary(parser);
     if !at(parser, lexer.TokenKind.bar)
@@ -519,6 +527,7 @@ fn parse_type(parser: ^Parser) -> ^ast.Node fails SyntaxError
         return first;
     }
     let union_node = ast.make(ast.NodeKind.type_union, first.line, first.column);
+    errdefer free(union_node);
     ast.add(union_node, first);
     while at(parser, lexer.TokenKind.bar)
     {
@@ -531,10 +540,11 @@ fn parse_type(parser: ^Parser) -> ^ast.Node fails SyntaxError
 // Bodies
 
 // Code until ";" (or "}" too, inside a function literal)
-fn parse_body(parser: ^Parser, in_function: bool) -> ^ast.Node fails SyntaxError
+fn parse_body(parser: ^Parser, in_function: bool) -> @ast.Node fails SyntaxError
 {
     let token = peek(parser);
     let sequence = ast.make(ast.NodeKind.sequence, token.line, token.column);
+    errdefer free(sequence);
     while !at(parser, lexer.TokenKind.semicolon) && !(in_function && at(parser, lexer.TokenKind.right_brace))
     {
         ast.add(sequence, try parse_expression(parser));
@@ -543,11 +553,12 @@ fn parse_body(parser: ^Parser, in_function: bool) -> ^ast.Node fails SyntaxError
 }
 
 // After "{": clauses (patterns => body ; ...) if there is a "=>", otherwise a block with no inputs
-fn parse_function(parser: ^Parser, open: lexer.Token) -> ^ast.Node fails SyntaxError
+fn parse_function(parser: ^Parser, open: lexer.Token) -> @ast.Node fails SyntaxError
 {
     if !brace_has_arrow(parser)
     {
         let block = ast.make(ast.NodeKind.block, open.line, open.column);
+        errdefer free(block);
         while !at(parser, lexer.TokenKind.right_brace)
         {
             ast.add(block, try parse_expression(parser));
@@ -556,20 +567,26 @@ fn parse_function(parser: ^Parser, open: lexer.Token) -> ^ast.Node fails SyntaxE
         return block;
     }
     let function = ast.make(ast.NodeKind.function, open.line, open.column);
+    errdefer free(function);
     loop
     {
         let first = peek(parser);
         let clause = ast.make(ast.NodeKind.function_clause, first.line, first.column);
-        let patterns = ast.make(ast.NodeKind.sequence, first.line, first.column);
-        clause.first = patterns;
-        while !at(parser, lexer.TokenKind.arrow)
+        errdefer free(clause);
         {
-            if at(parser, lexer.TokenKind.semicolon) || at(parser, lexer.TokenKind.right_brace)
+            // The patterns, filled, then moved into the clause (their errdefer ends with this block)
+            let patterns = ast.make(ast.NodeKind.sequence, first.line, first.column);
+            errdefer free(patterns);
+            while !at(parser, lexer.TokenKind.arrow)
             {
-                report(peek(parser), "every clause of a function with several clauses needs '=>'");
-                return syntax;
+                if at(parser, lexer.TokenKind.semicolon) || at(parser, lexer.TokenKind.right_brace)
+                {
+                    report(peek(parser), "every clause of a function with several clauses needs '=>'");
+                    return syntax;
+                }
+                ast.add(patterns, try parse_item(parser, false));
             }
-            ast.add(patterns, try parse_item(parser, false));
+            clause.first = patterns;
         }
         advance(parser);
         clause.second = try parse_body(parser, true);
@@ -589,7 +606,7 @@ fn parse_function(parser: ^Parser, open: lexer.Token) -> ^ast.Node fails SyntaxE
 
 // One element of a body: a literal, a word, an accessor, a builder, a function or block, -> bindings, or
 // :type=value. A body is a flat sequence of these, run left to right on the stack.
-fn parse_expression(parser: ^Parser) -> ^ast.Node fails SyntaxError
+fn parse_expression(parser: ^Parser) -> @ast.Node fails SyntaxError
 {
     let token = peek(parser);
     let literal = parse_literal(parser);
@@ -607,6 +624,7 @@ fn parse_expression(parser: ^Parser) -> ^ast.Node fails SyntaxError
                 // -> p  or  -> <p q ...>: patterns, binding values from the stack
                 advance(parser);
                 let node = ast.make(ast.NodeKind.bind, token.line, token.column);
+                errdefer free(node);
                 if at_char(parser, '<')
                 {
                     try expect_char(parser, '<');
@@ -657,6 +675,7 @@ fn parse_expression(parser: ^Parser) -> ^ast.Node fails SyntaxError
             // list builder
             advance(parser);
             let node = ast.make(ast.NodeKind.list, token.line, token.column);
+            errdefer free(node);
             while !at(parser, lexer.TokenKind.right_bracket)
             {
                 ast.add(node, try parse_expression(parser));
@@ -666,19 +685,24 @@ fn parse_expression(parser: ^Parser) -> ^ast.Node fails SyntaxError
         }
         left_parenthesis
         {
-            // object builder: key= code, until the next key=, name... or ")"
+            // object builder: key= code, until the next key=, name... or ")". The field being filled is held here, and
+            // goes into the object when the next key or spread comes, or the object ends (nothing else comes between)
             advance(parser);
             let node = ast.make(ast.NodeKind.object, token.line, token.column);
-            var field: ?^ast.Node = null;
+            errdefer free(node);
+            var field: ?@ast.Node = null;
+            errdefer free(field);
             while !at(parser, lexer.TokenKind.right_parenthesis)
             {
                 if at(parser, lexer.TokenKind.identifier) && peek_at(parser, 1).kind == lexer.TokenKind.equals
                 {
                     let key = advance(parser);
                     advance(parser);
-                    let made = token_node(ast.NodeKind.field, key);
-                    field = made;
-                    ast.add(node, made);
+                    if field != null
+                    {
+                        ast.add(node, field);
+                    }
+                    field = token_node(ast.NodeKind.field, key);
                 }
                 else if at(parser, lexer.TokenKind.identifier) && peek_at(parser, 1).kind == lexer.TokenKind.ellipsis
                 {
@@ -687,8 +711,12 @@ fn parse_expression(parser: ^Parser) -> ^ast.Node fails SyntaxError
                     let dots = advance(parser);
                     let spread = ast.make(ast.NodeKind.spread, dots.line, dots.column);
                     spread.first = token_node(ast.NodeKind.name, name);
-                    ast.add(node, spread);
+                    if field != null
+                    {
+                        ast.add(node, field);
+                    }
                     field = null;
+                    ast.add(node, spread);
                 }
                 else if field != null
                 {
@@ -698,6 +726,10 @@ fn parse_expression(parser: ^Parser) -> ^ast.Node fails SyntaxError
                 {
                     ast.add(node, try parse_expression(parser)); // before any key: a tag
                 }
+            }
+            if field != null
+            {
+                ast.add(node, field);
             }
             advance(parser);
             return node;
@@ -712,6 +744,7 @@ fn parse_expression(parser: ^Parser) -> ^ast.Node fails SyntaxError
             // :type=value, a typed anonymous literal
             advance(parser);
             let node = ast.make(ast.NodeKind.typed, token.line, token.column);
+            errdefer free(node);
             node.first = try parse_type(parser);
             try expect(parser, lexer.TokenKind.equals);
             node.second = try parse_value(parser);
@@ -728,10 +761,11 @@ fn parse_expression(parser: ^Parser) -> ^ast.Node fails SyntaxError
 // Top level
 
 // head => body ;   or   head ;
-fn parse_top_level(parser: ^Parser) -> ^ast.Node fails SyntaxError
+fn parse_top_level(parser: ^Parser) -> @ast.Node fails SyntaxError
 {
     let first = peek(parser);
     let head = ast.make(ast.NodeKind.sequence, first.line, first.column);
+    errdefer free(head);
     while !at(parser, lexer.TokenKind.arrow) && !at(parser, lexer.TokenKind.semicolon)
     {
         if at(parser, lexer.TokenKind.end_of_file)
@@ -741,7 +775,7 @@ fn parse_top_level(parser: ^Parser) -> ^ast.Node fails SyntaxError
         }
         ast.add(head, try parse_item(parser, false));
     }
-    if head.count == 0
+    if head.children.length == 0
     {
         report(peek(parser), "expected a definition");
         return syntax;
@@ -755,19 +789,23 @@ fn parse_top_level(parser: ^Parser) -> ^ast.Node fails SyntaxError
         return declaration;
     }
     advance(parser);
+    // The body and the ; first: the clause is made of what's complete, so nothing in it is freed twice on an error
+    let body = try parse_body(parser, false);
+    errdefer free(body);
+    try expect(parser, lexer.TokenKind.semicolon);
     let clause = ast.make(ast.NodeKind.clause, first.line, first.column);
     clause.first = head;
-    clause.second = try parse_body(parser, false);
-    try expect(parser, lexer.TokenKind.semicolon);
+    clause.second = body;
     return clause;
 }
 
 // The whole program; a syntax error (the first one: parsing stops there) is printed, and fails
-pub fn parse_program(source: [*]u8) -> ^ast.Node fails SyntaxError
+pub fn parse_program(source: [*]u8) -> @ast.Node fails SyntaxError
 {
     let none = lexer.Token { kind = lexer.TokenKind.end_of_file, text = "", at = 0, line = 0, column = 0, message = "" };
     var parser = Parser { lexer = lexer.start(source), lookahead = [none, none], count = 0 };
     let program = ast.make(ast.NodeKind.program, 1, 1);
+    errdefer free(program);
     while !at(&parser, lexer.TokenKind.end_of_file)
     {
         ast.add(program, try parse_top_level(&parser));

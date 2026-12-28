@@ -1240,6 +1240,20 @@ Settled while writing it:
 
 This answers the review's 2.1, 2.2 and 2.6; its other points are still open.
 
+### Emitter details for the seventh milestone (2026-12-28)
+
+1. **A module's C is its declarations without the generic ones, and with the copies the checker made**; an alias's
+   copy is only the type it names, so it writes nothing.
+2. **A copy's C name is the generic's, then its arguments mangled**: `make_i32`, `vector_push_Opt_Own_ast_Node`,
+   `Vector_i32`, `Option_Slice_u8`; static unless pub outside the root (then in its module's header), as any function.
+3. **`funparse` owns its tree**: `vector.cx` (`Vector<T>`: `make`, `push`, `items`) is the children of a `Node`
+   (`Vector<?@Node>`), `ast.add` is `vector.push`, and `main` frees the tree once (`defer free(program)`). No `unsafe`,
+   no `leak`, no `adopt` is left; its output is still fun-parse's, on all 103 `.fun` files of fun-lang. Freeing on
+   errors took 23 `errdefer`s, and three places that filled a node after moving it into its parent now fill it first.
+4. **Found on the way**: a `cx_resize` from no buffer (`[]`) is a new allocation, and is counted now; an `if` or
+   `match` value counts the owners made by each arm from where it starts (only one arm runs), so `try` in both arms
+   is no longer refused.
+
 ## Open
 
 - Implementation: a fallback for overflow checks where there are no gcc/clang builtins (C23's `ckd_add`, or emitted

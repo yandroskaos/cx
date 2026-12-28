@@ -8,7 +8,7 @@
 #include "program.h"
 
 // The C for the file, allocated (free it); source_path names the Cx file in the checks' messages
-char* emit(Node const* const file, char const* const source_path, char const* const strings, Arena* const arena);
+char* emit(Node const* const file, Nodes const* const instances, char const* const source_path, char const* const strings, Arena* const arena);
 
 // A file of a program's C: its path from the output's folder (lexer.c, numbers/checked.h, cx.h), and its text
 struct Output

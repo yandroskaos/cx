@@ -254,7 +254,7 @@ int main(int const given_count, char** const given)
         else
         {
             Node const* const file = program.modules[0]->file;
-            char* const c = emit(file, source_path, program.strings, &arena);
+            char* const c = emit(file, &program.modules[0]->instances, source_path, program.strings, &arena);
             if (mode == MODE_C)
             {
                 fputs(c, stdout);

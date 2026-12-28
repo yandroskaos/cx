@@ -3765,11 +3765,16 @@ static Type const* check_if_value(Checker* const checker, Node* const node, Type
     Flow* when_false = NULL;
     check_condition(checker, node->as.if_statement.condition, &when_true, &when_false);
     Type const* type = NULL;
+    // Only one arm runs: each counts the owners made in this statement from where it starts
+    size_t const made_before = checker->made;
     checker->flow = when_true;
     give_arm(checker, node->as.if_statement.then, &type, expected);
+    size_t const made_then = checker->made;
     Flow* const after_then = checker->flow;
     checker->flow = when_false;
+    checker->made = made_before;
     give_arm(checker, node->as.if_statement.otherwise, &type, expected);
+    checker->made = made_then > checker->made ? made_then : checker->made;
     checker->flow = flow_join(checker->arena, after_then, checker->flow, node->position);
     node->type = type != NULL ? type : builtin.never;
     return node->type;
@@ -3806,6 +3811,8 @@ static Type const* check_match(Checker* const checker, Node* const node, Type co
         convert(value, default_type(value, subject));
         subject = value->type;
     }
+    size_t const made_before = checker->made;
+    size_t made_most = made_before;
     Symbol* root = NULL;
     bool deep = false;
     char const* key = NULL;
@@ -3953,13 +3960,20 @@ static Type const* check_match(Checker* const checker, Node* const node, Type co
         }
         if (gives)
         {
+            // Only one arm runs: each counts the owners made in this statement from where the match starts
+            checker->made = made_before;
             give_arm(checker, arm->as.arm.body, &type, expected);
+            made_most = checker->made > made_most ? checker->made : made_most;
         }
         else
         {
             check_block(checker, arm->as.arm.body);
         }
         joined = joined == NULL ? checker->flow : flow_join(checker->arena, joined, checker->flow, arm->position);
+    }
+    if (gives)
+    {
+        checker->made = made_most;
     }
     if (!has_else && by_case)
     {

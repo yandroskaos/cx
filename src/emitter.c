@@ -373,6 +373,16 @@ static bool is_shared(Symbol const* const symbol)
 // A global's C name: a shared one has its module's path in front (lexer_next); the rest keep theirs
 static char const* global_name(Emitter* const emitter, Symbol const* const symbol)
 {
+    if (symbol->origin != NULL)
+    {
+        // A copy of a generic function: its name, then its type arguments (make_i32, vector_push_lexer_Token)
+        char const* name = global_name(emitter, symbol->origin);
+        for (size_t index = 0; index < symbol->argument_count; index++)
+        {
+            name = format(emitter, "%s_%s", name, type_mangle(symbol->arguments[index]));
+        }
+        return name;
+    }
     if (is_shared(symbol))
     {
         return format(emitter, "%s_%.*s", module_prefix(emitter, symbol->module), (int)symbol->name->length, symbol->name->text);
@@ -1293,8 +1303,13 @@ static bool is_case(Node const* const node)
     {
         return false;
     }
-    Symbol const* const symbol = node->as.field_access.value->symbol;
-    return node->as.field_access.value->kind == NODE_NAME && symbol != NULL && symbol->kind == SYMBOL_TYPE;
+    Node const* const value = node->as.field_access.value;
+    if (value->kind == NODE_TYPE_NAME)
+    {
+        return true; // Option<i32>.some: a generic enum's copy, written with its arguments
+    }
+    Symbol const* const symbol = value->symbol;
+    return value->kind == NODE_NAME && symbol != NULL && symbol->kind == SYMBOL_TYPE;
 }
 
 // Color.red, Token.end
@@ -3608,19 +3623,6 @@ static void begin(Emitter* const emitter, Node const* const* const files, size_t
         for (size_t index = 0; index < declarations->length; index++)
         {
             Node const* const declaration = declarations->items[index];
-            bool const generic = (declaration->kind == NODE_TYPE_DECLARATION && declaration->as.type_declaration.generic_count > 0) || (declaration->kind == NODE_FUNCTION && declaration->as.function.generic_count > 0);
-            if (generic)
-            {
-                report_fatal("the C of generics isn't written yet (milestone 7's emitter)");
-            }
-        }
-    }
-    for (size_t file = 0; file < file_count; file++)
-    {
-        Nodes const* const declarations = &files[file]->as.file.declarations;
-        for (size_t index = 0; index < declarations->length; index++)
-        {
-            Node const* const declaration = declarations->items[index];
             if (declaration->kind == NODE_TYPE_DECLARATION)
             {
                 take(emitter, declared_name(emitter, declaration->symbol->type == NULL ? builtin.void_type : declaration->symbol->type, declaration->as.type_declaration.name));
@@ -3736,9 +3738,38 @@ static char* copied(char const* const text)
     return result;
 }
 
-char* emit(Node const* const file, char const* const source_path, char const* const strings, Arena* const arena)
+// A module's declarations as C sees them: its generic ones left out, the copies the checker made of them added
+static Node const* with_copies(Arena* const arena, Node const* const file, Nodes const* const instances)
+{
+    Node* const combined = arena_allocate(arena, sizeof(Node));
+    *combined = *file;
+    combined->as.file.declarations = (Nodes){0};
+    Nodes const* const declarations = &file->as.file.declarations;
+    for (size_t index = 0; index < declarations->length; index++)
+    {
+        Node* const declaration = declarations->items[index];
+        bool const generic = (declaration->kind == NODE_TYPE_DECLARATION && declaration->as.type_declaration.generic_count > 0) || (declaration->kind == NODE_FUNCTION && declaration->as.function.generic_count > 0);
+        if (!generic)
+        {
+            nodes_push(arena, &combined->as.file.declarations, declaration);
+        }
+    }
+    for (size_t index = 0; instances != NULL && index < instances->length; index++)
+    {
+        Node* const copy = instances->items[index];
+        bool const alias = copy->kind == NODE_TYPE_DECLARATION && copy->symbol->type != NULL && copy->symbol->type->origin == NULL;
+        if (!alias)
+        {
+            nodes_push(arena, &combined->as.file.declarations, copy); // an alias's copy is only the type it names
+        }
+    }
+    return combined;
+}
+
+char* emit(Node const* const given, Nodes const* const instances, char const* const source_path, char const* const strings, Arena* const arena)
 {
     Emitter emitter = {.arena = arena, .strings = strings};
+    Node const* const file = with_copies(arena, given, instances);
     begin(&emitter, &file, 1);
     Text prototypes = {0};
     Text globals = {0};
@@ -3787,7 +3818,7 @@ Outputs emit_program(Program const* const program, Arena* const arena)
     Node const** const files = allocate(program->count * sizeof(Node const*));
     for (size_t index = 0; index < program->count; index++)
     {
-        files[index] = program->modules[index]->file;
+        files[index] = with_copies(arena, program->modules[index]->file, &program->modules[index]->instances);
     }
     begin(&emitter, files, program->count);
     Outputs outputs = {0};
@@ -3798,7 +3829,7 @@ Outputs emit_program(Program const* const program, Arena* const arena)
         Text prototypes = {0};
         Text globals = {0};
         Text header = {0};
-        emit_module(&emitter, module->file, &prototypes, &globals, &header);
+        emit_module(&emitter, files[index], &prototypes, &globals, &header);
         // The .c: its file, cx.h, its own header and its uses'; the root has main's report
         char const* const path = string_literal(&emitter, module->path, strlen(module->path));
         Text code = {0};

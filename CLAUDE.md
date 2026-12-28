@@ -62,4 +62,5 @@ DECISIONS.md. Milestone 6 is agreed and done: fun-lang's parser, ported
 buffer where it is. After a review of pointers, views and owners (`design/REVIEW-memory.md`, `PROPOSAL-deep-free.md`):
 `free` and `leak` are deep, owners can be items (`[@]?@T`), moving out of a place empties it (`take` is gone), owner
 fields are `?@T`, and an owner written where one may be is checked when the program runs (`cx --assign-frees` frees
-instead); `tests/programs/deep.cx`. Next: milestone 7's emitter. The rest of `design/SKETCH.md` is still a proposal.
+instead); `tests/programs/deep.cx`. Milestone 7 is done: generics are emitted as copies (`tests/emitter/generics.cx`),
+and `funparse` owns its tree through its own `Vector<?@Node>`, with no `unsafe` left. Next: agree on milestone 8. The rest of `design/SKETCH.md` is still a proposal.

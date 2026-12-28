@@ -346,6 +346,10 @@ static inline void* cx_try_resize(void* const items, size_t const old_count, siz
     {
         return NULL;
     }
+    if (items == NULL)
+    {
+        cx_counted(1); // from no buffer ([]): a new allocation
+    }
     if (count > old_count)
     {
         memset(memory + old_count * size, 0, (count - old_count) * size);
