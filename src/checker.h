@@ -48,6 +48,16 @@ struct Symbol
     Resolution resolution;
     Module* module; // the module it's declared in; for SYMBOL_MODULE, the one it names
     Symbol* next;   // the next symbol of its scope
+    // Generics. A copy (List<i32>, push<f64>): its declaration is the generic's, parsed again; its type
+    // parameters are bound in bindings; origin is the generic. A generic: its copies, each after the other.
+    struct Scope* bindings;
+    Symbol* origin;
+    Type const** arguments;
+    size_t argument_count;
+    char const* shown;  // push<f64>
+    Position used_at;   // where it was first needed
+    Symbol* instances;
+    Symbol* next_instance;
 };
 
 // Checks the whole program, every module; their nodes get their types and symbols

@@ -80,6 +80,21 @@ static inline Slice_u8 Slice_u8_from_SliceMut_u8(SliceMut_u8 const slice)
     return (Slice_u8){.items = (uint8_t const*)slice.items, .length = slice.length};
 }
 
+static inline void cx_free_Node(Node* item);
+
+// A Node and what it owns, freed
+static inline void cx_free_Node(Node* item)
+{
+    while (item != NULL)
+    {
+        Node* const next = item->right;
+        cx_free(item->word.items);
+        cx_free_Node(item->left);
+        cx_free(item);
+        item = next;
+    }
+}
+
 static bool is_space(int const c);
 static ReadError read_word(SliceMut_u8 const buffer, size_t* const cx_result);
 static int32_t compare(Slice_u8 const a, Slice_u8 const b);
@@ -196,16 +211,16 @@ static void release(Node* const node)
 {
     if (node != NULL)
     {
-        Node** const cx_place_1 = &node->left;
-        Node* const cx_old_2 = *cx_place_1;
-        *cx_place_1 = NULL;
-        release(cx_old_2);
-        Node** const cx_place_3 = &node->right;
-        Node* const cx_old_4 = *cx_place_3;
-        *cx_place_3 = NULL;
-        release(cx_old_4);
-        cx_free(node->word.items);
-        cx_free(node);
+        Node* const cx_moved_1 = node->left;
+        node->left = NULL;
+        release(cx_moved_1);
+        Node* const cx_moved_2 = node->right;
+        node->right = NULL;
+        release(cx_moved_2);
+        SliceMut_u8 const cx_moved_3 = node->word;
+        node->word = (SliceMut_u8){.items = NULL, .length = 0};
+        cx_free(cx_moved_3.items);
+        cx_free_Node(node);
     }
 }
 

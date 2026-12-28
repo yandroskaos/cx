@@ -408,7 +408,7 @@ struct SliceMut_u8 { uint8_t* items; size_t length; };
 node := new Node { value = 5, next = null };    // @Node, initialized; out of memory stops the program
 spare := try new Node { value = 6, next = null }; // @Node, or out_of_memory passed up (see Errors)
 bytes := new [4096]u8;                          // [@]u8, all zeros
-bytes = resize(bytes, 8192);                    // the old owner is used up; new items are zeros
+resize(&bytes, 8192);                           // grown where it is; new items are zeros
 free(bytes);
 
 fn free_list(head: ?@Node)
@@ -441,7 +441,8 @@ Node* const node = cx_allocate(sizeof(Node));   // malloc, stopping the program 
 6. **Moving a field out of an owner you hold is allowed**: the owner becomes a shell, which can only be freed or
    have an owner put back. **Through a view the struct stays whole**: `take(&node.next)` leaves `null`,
    `replace(&node.next, other)` leaves `other`. (Rust allows the same partial moves out of a `Box`.)
-7. **`resize(owner, n)` uses the old owner up and gives a new one** (`realloc`); new items are zeros.
+7. **`resize(&place, n)` changes an owner's buffer where it is** (`realloc`); new items are zeros. (First decided as
+   `x = resize(x, n)`, using the old owner up; changed 2026-12-28, see the seventh milestone's checker details.)
 8. **`copy(x)` is a new allocation of the same items, only when they own nothing**: a shallow copy of owners would
    end in a double free; a deep copy is a function of your own, kept honest by linearity.
 9. **Owners are `malloc`/`free` memory only. Other allocators (arenas, pools) hold a `[@]u8` block and hand out
@@ -874,7 +875,7 @@ Taken while writing the emitter for errors, owners and defers, then agreed:
 4. **`new` allocates first, then works out its value**: a field's `try` that fails frees the allocation.
 5. **In C an `@T` is a `T*`, and a `[@]T` is a `[^]T`'s struct.**
 6. **`cx.h` allocates**: `cx_allocate`, `cx_try_allocate` (`NULL` when out of memory), their `_items`, `resize` and
-   `duplicate` forms, and `cx_free`. A `try resize` that fails frees the old items (`resize` used them up); a request
+   `duplicate` forms, and `cx_free`. A `try resize` that fails leaves the old items in their place (revised with `resize(&place, n)`); a request
    for 0 bytes asks for 1. With `-DCX_COUNT_ALLOCATIONS` a program that ends with live allocations says how many
    and exits with 1; every program test is built so.
 7. **A `return` with defers to run computes its value into a temporary first.**
@@ -1136,7 +1137,8 @@ fun-lang's 23 parser tests (`tests/*.fun` and their `.out`, the `error-` ones to
    either side; each slice is used once, by its name or a temporary's.
 3. **A `try` whose value isn't used is only its call and its check**: the emitter wrote the temporary as a statement
    with no effect, which gcc refuses.
-4. **As decided, and fine in real code**: a `[2]Token` can't be zeros (a token holds views), so its tokens are given; a
+4. **As decided, and fine in real code**: a `[2]Token` can't be zeros (its `kind` is an enum, and no enum is zero-valid: first written here as "a token holds
+   views", which was wrong, see `REVIEW-memory.md`), so its tokens are given; a
    null check through a pointer is lost across a call, so the field goes in a local first; `type` is a keyword, so
    C's parameter `type` is `written`.
 5. **Later**: an error site takes two lines (`report(...); return syntax;`), as an error set isn't a value's type yet;
@@ -1144,38 +1146,99 @@ fun-lang's 23 parser tests (`tests/*.fun` and their `.out`, the `error-` ones to
 
 ### The seventh milestone (2026-12-28)
 
-Generics, so a list that grows is code a programmer writes once: `funparse` gets its own `list.cx` (`List<T>`,
-`make`, `push`, `pop`, `last`, `items`, `free`, in plain Cx), and `ast.add` becomes `list.push(&parent.children, child)`:
+Generics, so a vector that grows is code a programmer writes once: `funparse` gets its own `vector.cx` (`Vector<T>`,
+`make`, `push`, `pop`, `last`, `items`, `free`, in plain Cx), and `ast.add` becomes `vector.push(&parent.children, child)`:
 the port's one `unsafe` goes. With generic tests in the parser, checker and emitter.
 
-1. **Generics by copying**: `type List<T> = struct { ... }`, `fn push<T>(list: ^List<T>, item: T)`, used as `List<i32>`;
+1. **Generics by copying**: `type Vector<T> = struct { ... }`, `fn push<T>(list: ^Vector<T>, item: T)`, used as `Vector<i32>`;
    each set of type arguments is a copy in C (as C++'s templates, Zig). Why: plain, readable C; no `void*`, no macros.
 2. **Type arguments are written wherever a type is named, and only calls infer them**: in types, struct literals
-   (`List<i32> { ... }`), `new List<i32> { ... }` and case values (`Option<i32>.some(5)`, `Expr<T>.binary { ... }`), a
+   (`Vector<i32> { ... }`), `new Vector<i32> { ... }` and case values (`Option<i32>.some(5)`, `Expr<T>.binary { ... }`), a
    generic type is written whole; a call to a generic function infers them from its arguments and the type expected
-   (`let names: List<Token> = list.make();`). Why: what's written there is the type; after a `>`, `{` and `.` can't
+   (`let names: Vector<Token> = vector.make();`). Why: what's written there is the type; after a `>`, `{` and `.` can't
    continue a comparison, but `f<i32>(x)` would read as one. (First decided as types only; revised the same day.)
    When nothing tells `T`, the call is an error that says to give a type (a typed `let`, `as` on an argument, or a
    `fn` type for a generic function as a value). An explicit form (`make::<i32>()`: Cx has no `::`) only if real
    code needs it.
 3. **Each copy is checked with its types; no constraints for now**: an error says where the copy is used ("in
    push<f64>, used at main.cx:3:5: ..."). Why: the least design that works; constraints when real code shows which.
-4. **C names**: a copy is named with its arguments (`List_i32`, `list_push_lexer_Token`); generic types are in `cx.h`;
+4. **C names**: a copy is named with its arguments (`Vector_i32`, `vector_push_lexer_Token`); generic types are in `cx.h`;
    a generic function's copies are written in the module that declares it (the whole program says which), with
    prototypes in its header for the other modules.
-5. **A list's spare room is zeros, as `resize` gives**: its items are a type zeros are a value of (a list of nodes holds
+5. **A vector's spare room is zeros, as `resize` gives**: its items are a type zeros are a value of (a vector of nodes holds
    `?^Node`, as the port's children do).
-6. **Later**: a standard library (`List<T>` among others), constraints, `x.f()` as `f(x)`, owners as a list's items,
+6. **Later**: a standard library (`Vector<T>` among others), constraints, `x.f()` as `f(x)`, owners as a vector's items,
    maps; fun-lang's VM as milestone 8.
 
 ### Parser details for the seventh milestone (2026-12-28)
 
 1. **A `>>` that closes type arguments closes two** (as C++11 splits it): the parser keeps its second `>` as the next
-   token. `>=` and `>>=` aren't split: `List<i32>= x` needs a space.
+   token. `>=` and `>>=` aren't split: `Vector<i32>= x` needs a space.
 2. **Type parameters are names, with commas, one at least; an extern declaration has none** (C has no generics).
 3. **In an expression, a name with `<` is a type only when its `>` is followed by `{` (a literal) or `.name` (a
    case)**, and what's between could be type arguments; otherwise it's a comparison (`a < b && b > a`).
 4. **Until the checker is written, generics are "not yet (milestone 7)"**: refused, not misread.
+
+### Checker details for the seventh milestone (2026-12-28)
+
+1. **A copy is its generic declaration parsed again** (from its first token), its type parameters bound to the
+   arguments; one copy for each set of arguments. A generic that's never used isn't checked (decision 3).
+2. **Inference**: the arguments must agree on each type parameter (two types are an error); the type expected only
+   fills in what they leave; an untyped literal's default only when nothing else tells. An argument whose parameter
+   type has no type parameter is checked as in any call (literals and lambdas keep their expected type).
+3. **Copies without end stop at 32 levels of nesting** (copies, pointers, slices), with one message.
+4. **Copies are named `push<i32>` in messages and trees** (`vector.make<i32>` from another module); an error inside one
+   says which and where it's used; `--check` prints each module's copies after it, each after `// copy ...`.
+5. **A generic `fn` as a value needs the `fn` type expected**; `main` and `export fn` aren't generic; an error set has no
+   type parameters.
+6. **`resize(&place, n)`: an owner's buffer changes where it is** (allocation decision 7, revised). Why: a vector held
+   behind a pointer (`^Vector<T>`, a node's children) must grow, and moving an owner out through a view is refused;
+   the place is never left empty, so it works through a view, as `take` and `replace` do. Under `try`, a failure leaves
+   the old buffer in its place, still owned (`cx_try_resize` no longer frees it); views of a local owner's old buffer
+   are dead after it ("which was resized"). `x = resize(x, n)` is gone (`tests/programs/resize.cx`).
+7. **The growable vector is `Vector<T>`** (it was called a list in the plan).
+
+### Deep free, owners as items, moves that empty a place (2026-12-28)
+
+From the review of pointers, views and owners (`REVIEW-memory.md`) and its proposal (`PROPOSAL-deep-free.md`):
+most memory rules came from owners stored inside other values, which linearity can't follow by name. C++ needs
+none of them (deep destructors, moves that leave an empty object); Cx takes both ideas without hidden calls.
+
+1. **`free(x)` is deep**: it frees what `x` owns (owning fields, a case's owned data, a slice's owning items),
+   recursively, then `x`. The C is generated, one function per type that owns (`cx_free_Node`); a field of the
+   type's own type (the last one: a list's `next`, a tree's `right`) is a loop, so a long list doesn't recurse. Ownership can't form cycles, so it ends. **`leak(x)` is deep too.**
+2. **Owners can be items of slices when their type has an empty value**: `[@]?@T` (and `[@][@]T`); not `@T` items,
+   and not an array's items for now (`[N]?@T`: its free isn't written yet).
+   A vector's spare room is zeros, `null`, so `Vector<?@Node>` frees its nodes when it's freed.
+3. **Moving an owner out of a field or an item leaves its empty value** (`null`, `[]`), through a view too: C++'s move,
+   written as an assignment. **`take` is gone** (an assignment does it); `replace(&place, value)` stays.
+4. **An owner stored in a field or an item is `?@T` or `[@]T`, never `@T`**: every place an owner is kept can be
+   emptied. `@T`, never null, is for locals, parameters and results, where linearity follows it by name. (A case's
+   data may still be `@T`: the enum's other cases are its "nothing".)
+5. **Removed**: "free needs a struct's owning fields known empty", the question of leaking a struct that owns,
+   "owners can't be items" for `?@T`, shells, `take`, and "no move out through a view". **Kept**: linearity for
+   locals; lending; views of locals not escaping; `replace`; `resize(&place, n)`; and an owner place must be known
+   empty before it's assigned a new owner (no hidden free), as before.
+
+6. **An owner written into a place not known empty is checked when the program runs**: a field through a view,
+   an item (`vector.items[i] = item`), `*p`. If the place still owns, the program stops ("this place still owns
+   memory"), as a failed bounds check does: nothing is freed for you, nothing leaks. Known empty: no check; a local
+   owner known to own: a compile error, as before. Why: the checker can't know an item's emptiness (it depends on
+   the index), and a hidden free is what Cx avoids.
+7. **`cx --assign-frees` chooses C++'s behavior instead**: the old value is freed (deeply) before the new one goes in,
+   where the default would check. For code that wants it; the default stays the check.
+Settled while writing it:
+
+8. **`free` also takes a value that owns** (a struct or an enum): it frees what the value owns. A struct value whose
+   owning fields are all known empty owns nothing, and needs no free.
+9. **`free(place)` of a field empties it first**, as any move out does, so a deep free of the whole after it can't
+   free it twice.
+10. **A deep leak writes nothing** into what it gives up (the program still reads it): its walk only counts.
+11. **Inference takes the wider type**: an `@Box` argument where `T` is `?@Box` (`push(&boxes, boxed(1))`) fits.
+12. **`funparse` keeps its leaked tree until generics are emitted**; then its children become a `Vector<?@Node>`
+    and `main` frees the tree once (milestone 7).
+
+This answers the review's 2.1, 2.2 and 2.6; its other points are still open.
 
 ## Open
 

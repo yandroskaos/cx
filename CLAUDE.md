@@ -57,5 +57,9 @@ the original prints (on its prelude, `edges.in`, and all 66 `.fun` files of fun-
 DECISIONS.md. Milestone 6 is agreed and done: fun-lang's parser, ported
 (`tests/programs/funparse/`), prints what fun-parse prints (on fun's parser tests and design sketches, and every
 `.fun` file of fun-lang); `equal` is written, and extern opaque types are one type across modules. Milestone 7 is agreed
-(generics by copying; `List<T>` written in `funparse`); its parser is written (`tests/parser/generics.cx`);
-next: its checker. The rest of `design/SKETCH.md` is still a proposal.
+(generics by copying; `Vector<T>` written in `funparse`); its parser and checker are written
+(`tests/parser/generics.cx`, `tests/checker/generics.cx`, `tests/modules/generics/`), and `resize(&place, n)` grows a
+buffer where it is. After a review of pointers, views and owners (`design/REVIEW-memory.md`, `PROPOSAL-deep-free.md`):
+`free` and `leak` are deep, owners can be items (`[@]?@T`), moving out of a place empties it (`take` is gone), owner
+fields are `?@T`, and an owner written where one may be is checked when the program runs (`cx --assign-frees` frees
+instead); `tests/programs/deep.cx`. Next: milestone 7's emitter. The rest of `design/SKETCH.md` is still a proposal.

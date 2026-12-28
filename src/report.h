@@ -15,6 +15,9 @@ typedef struct Position Position;
 
 _Noreturn void report_error(Position const position, char const* const format, ...);
 
+// What an error is in, put before its message ("in push<f64>, used at main.cx:3:5"), or null; gives the one before
+char const* report_context(char const* const text);
+
 // Out of memory, or another failure that isn't the source's fault
 _Noreturn void report_fatal(char const* const format, ...);
 

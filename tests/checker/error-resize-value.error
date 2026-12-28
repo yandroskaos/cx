@@ -1,0 +1,1 @@
+tests/checker/error-resize-value.cx:4:20: error: resize takes where a [@]T is, to change it (resize(&items, n)), not [@]u8

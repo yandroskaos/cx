@@ -1,0 +1,1 @@
+type Problem<T> = error { bad };

@@ -1,0 +1,45 @@
+// resize(&place, n): a buffer grows where it is, in a local and through a pointer; a failed try resize leaves the
+// old buffer, which is still owned and freed once (counted)
+extern "stdio.h"
+{
+    fn printf(format: *c_char, ...) -> c_int;
+}
+
+type Bytes = struct { buffer: [@]u8; used: usize; };
+
+fn append(bytes: ^Bytes, value: u8)
+{
+    if bytes.used == bytes.buffer.length
+    {
+        let size = bytes.buffer.length * 2;
+        resize(&bytes.buffer, size);
+    }
+    bytes.buffer[bytes.used] = value;
+    bytes.used += 1;
+}
+
+fn huge(buffer: ^[@]u64) fails Error
+{
+    try resize(buffer, 4611686018427387904); // 2^62 items of 8 bytes overflow: out of memory, the old buffer stays
+}
+
+type Error = error { out_of_memory };
+
+fn main()
+{
+    var bytes = Bytes { buffer = new [2]u8, used = 0 };
+    for index in 0..10
+    {
+        append(&bytes, index as u8);
+    }
+    printf("%zu of %zu: %d\n", bytes.used, bytes.buffer.length, bytes.buffer[9] as c_int);
+    var local = new [4]u64;
+    defer free(local);
+    resize(&local, 1);
+    printf("%zu\n", local.length);
+    huge(&local) catch problem
+    {
+        printf("failed, still %zu\n", local.length);
+    };
+    free(bytes.buffer);
+}

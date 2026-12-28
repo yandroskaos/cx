@@ -1,0 +1,98 @@
+// Deep free: free(x) frees what x owns; moving an owner out of a field or an item leaves it empty (through a view
+// too); owners as items of a vector, written where the checker can't know they're empty (checked when it runs);
+// a deep leak; all counted, so the allocations must meet
+extern "stdio.h"
+{
+    fn printf(format: *c_char, ...) -> c_int;
+}
+
+type Box = struct { value: i64; label: [@]u8; next: ?@Box; };
+type Tree = struct { value: i64; left: ?@Tree; right: ?@Tree; };
+type Shape = enum { circle: ?@Box; square: i64; };
+type Boxes = struct { items: [@]?@Box; length: usize; };
+
+fn push(vector: ^Boxes, item: @Box)
+{
+    if vector.length == vector.items.length
+    {
+        let size = vector.items.length * 2;
+        resize(&vector.items, size);
+    }
+    vector.items[vector.length] = item;
+    vector.length += 1;
+}
+
+fn boxed(value: i64) -> @Box
+{
+    return new Box { value = value, label = new [8]u8, next = null };
+}
+
+fn tree(depth: i32) -> ?@Tree
+{
+    if depth == 0
+    {
+        return null;
+    }
+    return new Tree { value = depth as i64, left = tree(depth - 1), right = tree(depth - 1) };
+}
+
+// Out of a field through a view: the list's head is left null, then given the next box
+fn pop(head: ^?@Box) -> ?@Box
+{
+    let first = *head;
+    if first != null
+    {
+        *head = first.next;
+    }
+    return first;
+}
+
+fn main()
+{
+    // A list of 100000 boxes, freed by one free (a loop, not a recursion)
+    var list: ?@Box = null;
+    for index in 0..100000
+    {
+        list = new Box { value = index as i64, label = new [8]u8, next = list }; // the list moves into the new box
+    }
+    let top = pop(&list);
+    if top != null
+    {
+        printf("popped %lld\n", top.value as c_longlong);
+    }
+    free(top);
+    free(list);
+
+    // A tree, deep
+    let forest = tree(12);
+    free(forest);
+
+    // A vector that owns its boxes: freeing the vector frees them
+    var boxes = Boxes { items = new [2]?@Box, length = 0 };
+    for index in 0..10
+    {
+        push(&boxes, boxed(index as i64));
+    }
+    let taken = boxes.items[3];         // out of an item: it's null now
+    let emptied: c_int = if boxes.items[3] == null { 1 } else { 0 };
+    if taken != null
+    {
+        printf("taken %lld, emptied %d\n", taken.value as c_longlong, emptied);
+    }
+    free(taken);
+    free(boxes);
+
+    // Slices of owner slices, and an enum case that owns
+    var rows = new [3][@]u8;
+    for ^row in rows
+    {
+        *row = new [16]u8;
+    }
+    free(rows);
+    let shape = Shape.circle(boxed(5));
+    free(shape);
+
+    // A leak, deep: the box and its label are given up together
+    let kept = leak(boxed(7));
+    printf("kept %lld\n", kept.value as c_longlong);
+}

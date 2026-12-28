@@ -51,8 +51,8 @@ fn release(node: ?@Node)
 {
     if node != null
     {
-        release(take(&node.left));
-        release(take(&node.right));
+        release(node.left);
+        release(node.right);
         free(node.word);
         free(node);
     }

@@ -1,0 +1,1 @@
+tests/checker/error-owner-field.cx:1:39: error: an owner kept in a field is ?@T (a field can be emptied): ?@Box

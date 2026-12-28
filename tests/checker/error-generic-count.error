@@ -1,0 +1,1 @@
+tests/checker/error-generic-count.cx:2:12: error: Pair takes 2 type arguments, not 1

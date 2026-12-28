@@ -1,0 +1,1 @@
+tests/checker/error-resize-view.cx:6:17: error: view views bytes, which was resized (line 5)

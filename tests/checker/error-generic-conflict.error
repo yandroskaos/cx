@@ -1,0 +1,1 @@
+tests/checker/error-generic-conflict.cx:2:40: error: T is i64 here, and i32 before

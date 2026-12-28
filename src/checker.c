@@ -2,6 +2,7 @@
 // resolve types and signatures, then check globals' values and functions' bodies. Untyped literals keep their
 // exact value (128 bits) until their use gives them a type, which they must fit.
 #include "checker.h"
+#include "parser.h"
 #include "report.h"
 
 #include <stdarg.h>
@@ -80,6 +81,7 @@ struct Checker
     int unsafe_depth; // inside unsafe { } or an unsafe fn: the closed list is allowed
     Lambda* lambda;   // the innermost lambda being checked, or null
     size_t made; // owners made so far in this statement and not in a variable yet: a way out would lose them
+    Nodes pending; // copies of generic functions whose bodies are still to check
 };
 typedef struct Checker Checker;
 
@@ -150,11 +152,6 @@ static char const* format_integer(__int128 const value, char* const buffer)
     return buffer;
 }
 
-_Noreturn static void not_yet(Position const position, char const* const what, int const milestone)
-{
-    report_error(position, "%s: not until milestone %d", what, milestone);
-}
-
 // Scopes
 
 static void push_scope(Checker* const checker)
@@ -186,7 +183,7 @@ static Symbol* lookup(Checker const* const checker, Token const* const name)
 
 static bool is_builtin_function(Token const* const name)
 {
-    static char const* const names[] = {"free", "resize", "take", "replace", "copy", "equal", "leak", "slice", "from_c_string", "unchecked", "adopt"};
+    static char const* const names[] = {"free", "resize", "replace", "copy", "equal", "leak", "slice", "from_c_string", "unchecked", "adopt"};
     for (size_t index = 0; index < sizeof names / sizeof names[0]; index++)
     {
         if (is_named(name, names[index]))
@@ -238,6 +235,8 @@ struct Context
     Module* module;
     Scope* globals;
     Scope* scope;
+    char const* report; // a copy's: the errors' context before it
+    bool reporting;
 };
 typedef struct Context Context;
 
@@ -372,6 +371,491 @@ static Symbol* reach_member(Checker* const checker, Node* const node)
     return symbol;
 }
 
+// Generics: by copying. A generic declaration is never checked itself; each set of type arguments makes a copy
+// (its declaration parsed again, its type parameters bound to the arguments), checked as any declaration.
+
+static Type const* function_signature(Checker* const checker, Node const* const node);
+static bool converts(Type const* const from, Type const* const to);
+static Type const* check_operand(Checker* const checker, Node* const node, Type const* const expected);
+static void check_value(Checker* const checker, Node* const node, Type const* const target);
+
+static bool is_generic(Node const* const declaration)
+{
+    return (declaration->kind == NODE_TYPE_DECLARATION && declaration->as.type_declaration.generic_count > 0) || (declaration->kind == NODE_FUNCTION && declaration->as.function.generic_count > 0);
+}
+
+static Token const** generics_of(Node const* const declaration, size_t* const count)
+{
+    if (declaration->kind == NODE_TYPE_DECLARATION)
+    {
+        *count = declaration->as.type_declaration.generic_count;
+        return declaration->as.type_declaration.generics;
+    }
+    *count = declaration->as.function.generic_count;
+    return declaration->as.function.generics;
+}
+
+// What a module's declaration is checked in, and a copy's type parameters, bound; an error in a copy says
+// which it is and where it's used
+static Context enter_declaration(Checker* const checker, Symbol const* const symbol)
+{
+    Context saved = enter_module(checker, symbol->module);
+    if (symbol->bindings != NULL)
+    {
+        checker->scope = symbol->bindings;
+        saved.report = report_context(arena_format(checker->arena, "in %s, used at %s:%zu:%zu", symbol->shown, symbol->used_at.file, symbol->used_at.line, symbol->used_at.column));
+        saved.reporting = true;
+    }
+    return saved;
+}
+
+static void leave_declaration(Checker* const checker, Context const saved)
+{
+    if (saved.reporting)
+    {
+        report_context(saved.report);
+    }
+    leave_module(checker, saved);
+}
+
+// A generic's name as types show it: List, lexer.List
+static char const* generic_name(Checker* const checker, Symbol const* const generic, char const separator)
+{
+    char const* const name = arena_format(checker->arena, "%.*s", (int)generic->name->length, generic->name->text);
+    if (generic->module->is_root)
+    {
+        return name;
+    }
+    char* const text = (char*)arena_format(checker->arena, "%s%c%s", generic->module->name, separator, name);
+    for (char* at = text; separator == '_' && *at != '\0'; at++)
+    {
+        *at = *at == '.' ? '_' : *at;
+    }
+    return text;
+}
+
+// How deeply a type is nested (List<[*]i32> is 2): a copy that makes ever deeper copies passes any limit
+static size_t type_nesting(Type const* const type)
+{
+    switch (type->kind)
+    {
+        case TYPE_POINTER:
+        case TYPE_NULLABLE:
+        case TYPE_SLICE:
+        case TYPE_ARRAY: return type_nesting(type->target) + 1;
+        case TYPE_STRUCT:
+        case TYPE_ENUM:
+        {
+            size_t deepest = 0;
+            for (size_t index = 0; index < type->argument_count; index++)
+            {
+                size_t const nesting = type_nesting(type->arguments[index]);
+                deepest = nesting > deepest ? nesting : deepest;
+            }
+            return type->origin == NULL ? 0 : deepest + 1;
+        }
+        case TYPE_FUNCTION:
+        {
+            size_t deepest = type_nesting(type->result);
+            for (size_t index = 0; index < type->parameter_count; index++)
+            {
+                size_t const nesting = type_nesting(type->parameters[index]);
+                deepest = nesting > deepest ? nesting : deepest;
+            }
+            return deepest;
+        }
+        default: return 0;
+    }
+}
+
+static Symbol* find_instance(Symbol const* const generic, Type const* const* const arguments, size_t const count)
+{
+    for (Symbol* instance = generic->instances; instance != NULL; instance = instance->next_instance)
+    {
+        bool same = true;
+        for (size_t index = 0; index < count && same; index++)
+        {
+            same = instance->arguments[index] == arguments[index];
+        }
+        if (same)
+        {
+            return instance;
+        }
+    }
+    return NULL;
+}
+
+// A copy's symbol: its declaration parsed again, its type parameters bound to the arguments
+static Symbol* new_instance(Checker* const checker, Symbol* const generic, Type const* const* const arguments, Position const used_at)
+{
+    size_t count = 0;
+    Token const* const* const names = generics_of(generic->declaration, &count);
+    Module* const module = generic->module;
+    Node const* const declaration = generic->declaration;
+    size_t const first = declaration->kind == NODE_FUNCTION ? declaration->as.function.first_token : declaration->as.type_declaration.first_token;
+    Node* const copy = parse_again(&module->tokens, first, checker->arena);
+    Symbol* const instance = arena_allocate(checker->arena, sizeof(Symbol));
+    instance->kind = generic->kind;
+    instance->name = generic->name;
+    instance->declaration = copy;
+    instance->is_global = true;
+    instance->module = module;
+    instance->origin = generic;
+    instance->used_at = used_at;
+    Type const** const bound = arena_allocate(checker->arena, count * sizeof(Type const*));
+    Scope* const bindings = arena_allocate(checker->arena, sizeof(Scope));
+    bindings->parent = module->globals;
+    char const* shown = "";
+    char text[TEXT_SIZE] = {0};
+    for (size_t index = 0; index < count; index++)
+    {
+        bound[index] = arguments[index];
+        Symbol* const parameter = arena_allocate(checker->arena, sizeof(Symbol));
+        parameter->kind = SYMBOL_TYPE;
+        parameter->name = names[index];
+        parameter->type = arguments[index];
+        parameter->resolution = RESOLUTION_DONE;
+        parameter->module = module;
+        parameter->next = bindings->symbols;
+        bindings->symbols = parameter;
+        shown = arena_format(checker->arena, "%s%s%s", shown, index == 0 ? "" : ", ", describe(arguments[index], text));
+    }
+    instance->arguments = bound;
+    instance->argument_count = count;
+    instance->bindings = bindings;
+    instance->shown = arena_format(checker->arena, "%s<%s>", generic_name(checker, generic, '.'), shown);
+    instance->next_instance = generic->instances;
+    generic->instances = instance;
+    copy->symbol = instance;
+    nodes_push(checker->arena, &module->instances, copy);
+    return instance;
+}
+
+// The right number of type arguments, none of them nested without end (a copy that makes deeper copies)
+static void require_arguments(Symbol const* const generic, Type const* const* const arguments, size_t const given, Position const position)
+{
+    size_t count = 0;
+    generics_of(generic->declaration, &count);
+    if (given != count)
+    {
+        report_error(position, "%.*s takes %zu type argument%s, not %zu", (int)generic->name->length, generic->name->text, count, count == 1 ? "" : "s", given);
+    }
+    for (size_t index = 0; index < given; index++)
+    {
+        if (type_nesting(arguments[index]) > 32)
+        {
+            report_context(NULL); // the chain of copies, not the last of them
+            report_error(generic->name->position, "%.*s's copies make deeper copies without end", (int)generic->name->length, generic->name->text);
+        }
+    }
+}
+
+// List<i32>: the copy of a generic type for these arguments, made the first time
+static Type const* instantiate_type(Checker* const checker, Symbol* const generic, Type const* const* const arguments, size_t const count, Position const position)
+{
+    require_arguments(generic, arguments, count, position);
+    Symbol* const found = find_instance(generic, arguments, count);
+    if (found != NULL)
+    {
+        return found->type;
+    }
+    Symbol* const instance = new_instance(checker, generic, arguments, position);
+    Node* const declaration = instance->declaration;
+    Node const* const written = declaration->as.type_declaration.type;
+    if (written->kind == NODE_STRUCT_TYPE || written->kind == NODE_ENUM_TYPE)
+    {
+        Type* const made = named_type(written->kind == NODE_STRUCT_TYPE ? TYPE_STRUCT : TYPE_ENUM, generic->name, declaration);
+        made->name = instance->shown;
+        char const* c_name = generic_name(checker, generic, '_');
+        for (size_t index = 0; index < count; index++)
+        {
+            c_name = arena_format(checker->arena, "%s_%s", c_name, type_mangle(arguments[index]));
+        }
+        made->c_name = c_name;
+        made->origin = generic;
+        made->arguments = instance->arguments;
+        made->argument_count = count;
+        instance->type = made;
+        return made;
+    }
+    // An alias (type Pairs<T> = [*]Pair<T>): what it names, for these arguments
+    instance->resolution = RESOLUTION_UNDER_WAY;
+    Context const saved = enter_declaration(checker, instance);
+    instance->type = resolve_type(checker, declaration->as.type_declaration.type);
+    leave_declaration(checker, saved);
+    instance->resolution = RESOLUTION_DONE;
+    return instance->type;
+}
+
+// push<f64>: the copy of a generic function for these arguments; its body is checked later, with the others
+static Symbol* instantiate_function(Checker* const checker, Symbol* const generic, Type const* const* const arguments, size_t const count, Position const position)
+{
+    require_arguments(generic, arguments, count, position);
+    Symbol* const found = find_instance(generic, arguments, count);
+    if (found != NULL)
+    {
+        return found;
+    }
+    Symbol* const instance = new_instance(checker, generic, arguments, position);
+    Context const saved = enter_declaration(checker, instance);
+    instance->type = function_signature(checker, instance->declaration);
+    leave_declaration(checker, saved);
+    instance->resolution = RESOLUTION_DONE;
+    nodes_push(checker->arena, &checker->pending, instance->declaration);
+    return instance;
+}
+
+// Inference: what a call's arguments (and the type expected of it) tell of the type parameters
+struct Inference
+{
+    Token const* const* names;
+    size_t count;
+    Type const** bound;
+    Node** untyped; // a parameter only an untyped literal tells: its default, if nothing else does
+};
+typedef struct Inference Inference;
+
+static int parameter_index(Inference const* const inference, Node const* const node)
+{
+    if (node->kind != NODE_TYPE_NAME || node->as.type_name.module_count > 0 || node->as.type_name.arguments.length > 0)
+    {
+        return -1;
+    }
+    for (size_t index = 0; index < inference->count; index++)
+    {
+        if (same_name(node->as.type_name.name, inference->names[index]))
+        {
+            return (int)index;
+        }
+    }
+    return -1;
+}
+
+// Whether a written type uses a type parameter
+static bool mentions(Inference const* const inference, Node const* const node)
+{
+    if (node == NULL)
+    {
+        return false;
+    }
+    switch (node->kind)
+    {
+        case NODE_TYPE_NAME:
+            if (parameter_index(inference, node) >= 0)
+            {
+                return true;
+            }
+            for (size_t index = 0; index < node->as.type_name.arguments.length; index++)
+            {
+                if (mentions(inference, node->as.type_name.arguments.items[index]))
+                {
+                    return true;
+                }
+            }
+            return false;
+        case NODE_POINTER_TYPE: return mentions(inference, node->as.pointer_type.target);
+        case NODE_NULLABLE_TYPE: return mentions(inference, node->as.nullable_type.target);
+        case NODE_SLICE_TYPE: return mentions(inference, node->as.slice_type.item);
+        case NODE_ARRAY_TYPE: return mentions(inference, node->as.array_type.item);
+        case NODE_FUNCTION_TYPE:
+            for (size_t index = 0; index < node->as.function_type.parameters.length; index++)
+            {
+                if (mentions(inference, node->as.function_type.parameters.items[index]->as.parameter.type))
+                {
+                    return true;
+                }
+            }
+            return mentions(inference, node->as.function_type.result);
+        default: return false;
+    }
+}
+
+// Matches a written type against a value's type, binding the type parameters it uses; strict: a parameter bound
+// to two types is an error (for arguments; the type expected only fills in what they leave)
+static void unify(Inference* const inference, Node const* const written, Type const* const type, Node* const value, bool const strict)
+{
+    int const index = parameter_index(inference, written);
+    if (index >= 0)
+    {
+        char first[TEXT_SIZE] = {0};
+        char second[TEXT_SIZE] = {0};
+        if (is_untyped(type))
+        {
+            inference->untyped[index] = inference->untyped[index] == NULL ? value : inference->untyped[index];
+        }
+        else if (inference->bound[index] == NULL)
+        {
+            inference->bound[index] = type;
+        }
+        else if (inference->bound[index] != type && converts(inference->bound[index], type))
+        {
+            inference->bound[index] = type; // the wider of the two: what the other converts to (?@Box, after @Box)
+        }
+        else if (inference->bound[index] != type && !converts(type, inference->bound[index]) && strict)
+        {
+            Token const* const name = inference->names[index];
+            report_error(value->position, "%.*s is %s here, and %s before", (int)name->length, name->text, describe(type, first), describe(inference->bound[index], second));
+        }
+        return;
+    }
+    switch (written->kind)
+    {
+        case NODE_TYPE_NAME:
+            if (type->origin != NULL && same_name(type->origin->name, written->as.type_name.name) && type->argument_count == written->as.type_name.arguments.length)
+            {
+                for (size_t item = 0; item < type->argument_count; item++)
+                {
+                    unify(inference, written->as.type_name.arguments.items[item], type->arguments[item], value, strict);
+                }
+            }
+            return;
+        case NODE_POINTER_TYPE:
+            if (type->kind == TYPE_POINTER)
+            {
+                unify(inference, written->as.pointer_type.target, type->target, value, strict);
+            }
+            return;
+        case NODE_NULLABLE_TYPE: unify(inference, written->as.nullable_type.target, type->kind == TYPE_NULLABLE ? type->target : type, value, strict); return;
+        case NODE_SLICE_TYPE:
+            if (type->kind == TYPE_SLICE)
+            {
+                unify(inference, written->as.slice_type.item, type->target, value, strict);
+            }
+            return;
+        case NODE_ARRAY_TYPE:
+            if (type->kind == TYPE_ARRAY)
+            {
+                unify(inference, written->as.array_type.item, type->target, value, strict);
+            }
+            return;
+        case NODE_FUNCTION_TYPE:
+            if (type->kind == TYPE_FUNCTION)
+            {
+                Nodes const* const parameters = &written->as.function_type.parameters;
+                for (size_t item = 0; item < parameters->length && item < type->parameter_count; item++)
+                {
+                    unify(inference, parameters->items[item]->as.parameter.type, type->parameters[item], value, strict);
+                }
+                if (written->as.function_type.result != NULL)
+                {
+                    unify(inference, written->as.function_type.result, type->result, value, strict);
+                }
+            }
+            return;
+        default: return;
+    }
+}
+
+// Every type parameter told, or an error that says how to tell it
+static void require_bound(Inference* const inference, Symbol const* const generic, Position const position)
+{
+    for (size_t index = 0; index < inference->count; index++)
+    {
+        if (inference->bound[index] == NULL && inference->untyped[index] != NULL)
+        {
+            Node* const value = inference->untyped[index];
+            inference->bound[index] = default_type(value, value->type);
+        }
+        if (inference->bound[index] == NULL)
+        {
+            Token const* const name = inference->names[index];
+            report_error(position, "can't tell %.*s for %.*s: give a type (a let with its type, as on an argument)", (int)name->length, name->text, (int)generic->name->length, generic->name->text);
+        }
+    }
+}
+
+static Inference inference_for(Checker* const checker, Symbol const* const generic)
+{
+    Inference inference = {0};
+    inference.names = generics_of(generic->declaration, &inference.count);
+    inference.bound = arena_allocate(checker->arena, inference.count * sizeof(Type const*));
+    inference.untyped = arena_allocate(checker->arena, inference.count * sizeof(Node*));
+    return inference;
+}
+
+static void finish_value(Checker* const checker, Node* const node, Type const* const target);
+
+// A call to a generic function: its arguments, and the type expected of it, tell the type arguments; the call is
+// to that copy. A parameter whose type has no type parameter checks its argument as any call does.
+static Type const* infer_call(Checker* const checker, Node* const node, Symbol* const generic, Type const* const expected)
+{
+    Node* const callee = node->as.call.callee;
+    Node const* const declaration = generic->declaration;
+    Nodes const* const parameters = &declaration->as.function.parameters;
+    Nodes const* const arguments = &node->as.call.arguments;
+    if (arguments->length != parameters->length)
+    {
+        report_error(node->position, "this takes %zu argument%s, not %zu", parameters->length, parameters->length == 1 ? "" : "s", arguments->length);
+    }
+    Inference inference = inference_for(checker, generic);
+    bool* const finished = arena_allocate(checker->arena, (arguments->length == 0 ? 1 : arguments->length) * sizeof(bool));
+    for (size_t index = 0; index < arguments->length; index++)
+    {
+        Node* const argument = arguments->items[index];
+        Node const* const written = parameters->items[index]->as.parameter.type;
+        if (!mentions(&inference, written))
+        {
+            Context const saved = enter_module(checker, generic->module);
+            Type const* const type = resolve_type(checker, (Node*)written);
+            leave_module(checker, saved);
+            check_value(checker, argument, type);
+            finished[index] = true;
+            continue;
+        }
+        check_operand(checker, argument, NULL);
+        unify(&inference, written, argument->type, argument, true);
+    }
+    if (expected != NULL && declaration->as.function.result != NULL)
+    {
+        unify(&inference, declaration->as.function.result, expected, node, false);
+    }
+    require_bound(&inference, generic, node->position);
+    Symbol* const instance = instantiate_function(checker, generic, inference.bound, inference.count, node->position);
+    callee->symbol = instance;
+    callee->type = instance->type;
+    for (size_t index = 0; index < arguments->length; index++)
+    {
+        if (!finished[index])
+        {
+            finish_value(checker, arguments->items[index], instance->type->parameters[index]);
+        }
+    }
+    return instance->type;
+}
+
+// A generic function as a value: the fn type expected says which copy
+static Symbol* infer_value(Checker* const checker, Node const* const node, Symbol* const generic, Type const* const expected)
+{
+    if (expected == NULL || expected->kind != TYPE_FUNCTION)
+    {
+        report_error(node->position, "%.*s is generic: call it, or say the fn type it's used as (let f: fn(i32) = ...)", (int)generic->name->length, generic->name->text);
+    }
+    Node const* const declaration = generic->declaration;
+    Nodes const* const parameters = &declaration->as.function.parameters;
+    Inference inference = inference_for(checker, generic);
+    for (size_t index = 0; index < parameters->length && index < expected->parameter_count; index++)
+    {
+        unify(&inference, parameters->items[index]->as.parameter.type, expected->parameters[index], (Node*)node, false);
+    }
+    if (declaration->as.function.result != NULL)
+    {
+        unify(&inference, declaration->as.function.result, expected->result, (Node*)node, false);
+    }
+    require_bound(&inference, generic, node->position);
+    return instantiate_function(checker, generic, inference.bound, inference.count, node->position);
+}
+
+// A written type's arguments, resolved, then the copy they make: List<i32>
+static Type const* resolve_arguments(Checker* const checker, Symbol* const generic, Nodes const* const written, Position const position)
+{
+    Type const** const arguments = arena_allocate(checker->arena, (written->length == 0 ? 1 : written->length) * sizeof(Type const*));
+    for (size_t index = 0; index < written->length; index++)
+    {
+        arguments[index] = resolve_type(checker, written->items[index]);
+    }
+    return instantiate_type(checker, generic, arguments, written->length, position);
+}
+
 // Paths: what's known on the path being checked. Facts say a place (a local, *p, a.b) isn't null, or is;
 // owners say what each local owner holds. An if splits the state and joins it after; a loop compares its
 // body's end with its start; an exit checks that every owner is used up.
@@ -398,6 +882,7 @@ struct Owner
     Scope const* deferred_scope; // OWNER_DEFERRED: the block whose defer frees it
     Scope const* covered_scope;  // covered: the block whose errdefer frees it
     unsigned generation;         // counts its values: a view of an earlier one is dead
+    bool resized;                // its last new value came from resize(&owner, n), for messages
 };
 typedef struct Owner Owner;
 
@@ -529,24 +1014,25 @@ static void fact_add(Arena* const arena, Flow* const flow, char const* const key
 
 static bool is_used_up(Owner const* const owner)
 {
-    if (owner->state == OWNER_SHELL)
+    if (owner->state != OWNER_LIVE)
     {
-        // A struct value is used up once every owning field is out; an @T still has to be freed
-        Type const* const type = owner->symbol->type;
-        if (type->kind != TYPE_STRUCT)
+        return true;
+    }
+    // A struct value owns nothing once every owning field is known empty (moved out, or never filled); an @T
+    // still has to be freed
+    Type const* const type = owner->symbol->type;
+    if (type->kind != TYPE_STRUCT)
+    {
+        return false;
+    }
+    for (size_t index = 0; index < type->field_count; index++)
+    {
+        if (owns(type->fields[index].type) && (index >= 64 || (owner->emptied & ((uint64_t)1 << index)) == 0))
         {
             return false;
         }
-        for (size_t index = 0; index < type->field_count; index++)
-        {
-            if (owns(type->fields[index].type) && (owner->moved & ((uint64_t)1 << index)) == 0)
-            {
-                return false;
-            }
-        }
-        return true;
     }
-    return owner->state != OWNER_LIVE;
+    return true;
 }
 
 static char const* owner_name(Owner const* const owner, char* const buffer)
@@ -735,9 +1221,9 @@ static void complete_struct(Checker* const checker, Type const* const type)
         report_error(symbol->name->position, "%s holds itself: a struct can only hold itself through a pointer", type->name);
     }
     symbol->resolution = RESOLUTION_UNDER_WAY;
-    Context const saved = enter_module(checker, symbol->module);
+    Context const saved = enter_declaration(checker, symbol);
     fill_fields(checker, (Type*)type, &symbol->declaration->as.type_declaration.type->as.struct_type.fields);
-    leave_module(checker, saved);
+    leave_declaration(checker, saved);
     symbol->resolution = RESOLUTION_DONE;
 }
 
@@ -759,6 +1245,10 @@ static void fill_fields(Checker* const checker, Type* const writable, Nodes cons
         }
         Type const* const field_type = resolve_type(checker, field->as.field.type);
         require_value_type(checker, field_type, field->as.field.type->position);
+        if (type->declaration != NULL && !type->is_extern && field_type->kind == TYPE_POINTER && field_type->mark == TOKEN_AT)
+        {
+            report_error(field->as.field.type->position, "an owner kept in a field is ?@T (a field can be emptied): ?@%s", field_type->target->name);
+        }
         forbid_closure(field_type, field->as.field.type->position);
         writable->fields[index] = (TypeField){.name = field->as.field.name, .type = field_type, .value = 0};
         writable->field_count = index + 1;
@@ -786,7 +1276,7 @@ static void complete_enum(Checker* const checker, Type const* const type)
     Type* const writable = (Type*)type;
     writable->fields = arena_allocate(checker->arena, cases->length * sizeof(TypeField));
     writable->field_count = 0;
-    Context const saved = enter_module(checker, symbol->module);
+    Context const saved = enter_declaration(checker, symbol);
     __int128 next = 0;
     Node const* numbered = NULL;
     Node const* with_data = NULL;
@@ -845,7 +1335,7 @@ static void complete_enum(Checker* const checker, Type const* const type)
         writable->field_count = index + 1;
         next++;
     }
-    leave_module(checker, saved);
+    leave_declaration(checker, saved);
     if (numbered != NULL && with_data != NULL)
     {
         report_error(numbered->position, "only an enum without data numbers its cases (they're for C)");
@@ -921,10 +1411,14 @@ static Type const* resolve_alias(Checker* const checker, Symbol* const symbol)
     {
         report_error(symbol->name->position, "%.*s is defined by itself", (int)symbol->name->length, symbol->name->text);
     }
+    if (is_generic(symbol->declaration))
+    {
+        report_error(symbol->name->position, "%.*s is generic: give its type arguments (%.*s<...>)", (int)symbol->name->length, symbol->name->text, (int)symbol->name->length, symbol->name->text);
+    }
     symbol->resolution = RESOLUTION_UNDER_WAY;
-    Context const saved = enter_module(checker, symbol->module);
+    Context const saved = enter_declaration(checker, symbol);
     symbol->type = resolve_type(checker, symbol->declaration->as.type_declaration.type);
-    leave_module(checker, saved);
+    leave_declaration(checker, saved);
     symbol->resolution = RESOLUTION_DONE;
     return symbol->type;
 }
@@ -1011,11 +1505,18 @@ static uint64_t constant_length(Checker* const checker, Node* const node)
     return (uint64_t)node->constant.integer;
 }
 
+// An item that owns has an empty value (null, []), so a slice's spare room and an item moved out are empty: ?@T
+// or [@]T, never @T
 static void require_no_owner_items(Type const* const item, Position const position)
 {
-    if (owns(item))
+    if (item->kind == TYPE_POINTER && item->mark == TOKEN_AT)
     {
-        report_error(position, "owners can't be items of arrays or slices: one owner of the whole hands out views");
+        report_error(position, "an owner kept as an item is ?@T (an item can be emptied): ?@%s", item->target->name != NULL ? item->target->name : "T");
+    }
+    bool const emptied = (item->kind == TYPE_NULLABLE && item->target->mark == TOKEN_AT) || (item->kind == TYPE_SLICE && item->mark == TOKEN_AT);
+    if (owns(item) && !emptied)
+    {
+        report_error(position, "an item that owns is ?@T or [@]T, for now");
     }
 }
 
@@ -1042,10 +1543,6 @@ static Type const* resolve_type(Checker* const checker, Node* const node)
         {
             Token const* const name = node->as.type_name.name;
             size_t const module_count = node->as.type_name.module_count;
-            if (node->as.type_name.arguments.length > 0)
-            {
-                not_yet(node->position, "type arguments", 7);
-            }
             Type const* const builtin_found = module_count == 0 ? builtin_type(name->text, name->length) : NULL;
             if (builtin_found != NULL)
             {
@@ -1073,6 +1570,21 @@ static Type const* resolve_type(Checker* const checker, Node* const node)
             if (symbol->kind != SYMBOL_TYPE)
             {
                 report_error(node->position, "%.*s isn't a type", (int)name->length, name->text);
+            }
+            bool const generic = symbol->declaration != NULL && is_generic(symbol->declaration);
+            if (node->as.type_name.arguments.length > 0 && !generic)
+            {
+                report_error(node->position, "%.*s isn't generic: it takes no type arguments", (int)name->length, name->text);
+            }
+            if (generic)
+            {
+                if (node->as.type_name.arguments.length == 0)
+                {
+                    report_error(node->position, "%.*s is generic: give its type arguments (%.*s<...>)", (int)name->length, name->text, (int)name->length, name->text);
+                }
+                Type const* const made = resolve_arguments(checker, symbol, &node->as.type_name.arguments, node->position);
+                node->symbol = made->declaration != NULL ? made->declaration->symbol : symbol;
+                return made;
             }
             node->symbol = symbol;
             if (symbol->type == NULL)
@@ -1123,6 +1635,10 @@ static Type const* resolve_type(Checker* const checker, Node* const node)
             require_value_type(checker, item, node->as.array_type.item->position);
             forbid_closure(item, node->position);
             require_no_owner_items(item, node->as.array_type.item->position);
+            if (owns(item))
+            {
+                report_error(node->as.array_type.item->position, "an array's items don't own, for now: a [@]?@T does");
+            }
             return array_type(length, item);
         }
         case NODE_STRUCT_TYPE:
@@ -1357,6 +1873,7 @@ static Type const* check_operand(Checker* const checker, Node* const node, Type 
 }
 
 static void use_up(Checker* const checker, Node const* const node, bool const is_free);
+static void empty_place(Checker* const checker, Node const* const node);
 static void lend(Checker* const checker, Node const* const node);
 
 // An owner lent as a ^ may have its fields filled through it
@@ -1374,6 +1891,12 @@ static void lend_writable(Checker* const checker, Node const* const node, Type c
 static void check_value(Checker* const checker, Node* const node, Type const* const target)
 {
     check_operand(checker, node, target);
+    finish_value(checker, node, target);
+}
+
+// A checked value given where target is expected: converted, and an owner moved or lent
+static void finish_value(Checker* const checker, Node* const node, Type const* const target)
+{
     convert(node, target);
     Type const* const original = node->converted_from != NULL ? node->converted_from : node->type;
     if (owns(original))
@@ -2009,7 +2532,7 @@ static Type const* check_construction(Checker* const checker, Node* const node, 
     return type;
 }
 
-static Type const* check_call(Checker* const checker, Node* const node)
+static Type const* check_call(Checker* const checker, Node* const node, Type const* const expected)
 {
     Node* const callee = node->as.call.callee;
     bool const handled = checker->handled == node;
@@ -2019,9 +2542,14 @@ static Type const* check_call(Checker* const checker, Node* const node)
         return check_builtin(checker, node, handled);
     }
     checker->callee = callee;
-    Type const* const type = check_operand(checker, callee, NULL);
+    Type const* type = check_operand(checker, callee, NULL);
     checker->callee = NULL;
     char text[TEXT_SIZE] = {0};
+    bool const generic = type->kind == TYPE_GENERIC;
+    if (generic)
+    {
+        type = infer_call(checker, node, callee->symbol, expected); // its arguments are checked
+    }
     if (type->kind == TYPE_ENUM)
     {
         return check_construction(checker, node, type);
@@ -2039,7 +2567,7 @@ static Type const* check_call(Checker* const checker, Node* const node)
     {
         report_error(node->position, "this takes %s%zu argument%s, not %zu", type->is_variadic ? "at least " : "", type->parameter_count, type->parameter_count == 1 ? "" : "s", arguments->length);
     }
-    for (size_t index = 0; index < arguments->length; index++)
+    for (size_t index = 0; index < arguments->length && !generic; index++)
     {
         Node* const argument = arguments->items[index];
         if (index < type->parameter_count)
@@ -2102,36 +2630,6 @@ static void set_emptied(Checker* const checker, Node const* const place, bool co
     }
     uint64_t const bit = (uint64_t)1 << index;
     owner->emptied = empty ? owner->emptied | bit : owner->emptied & ~bit;
-}
-
-// free(x) frees x alone: what its fields own must be gone already
-static void require_fields_empty(Checker const* const checker, Node const* const node, Type const* const pointer)
-{
-    Type const* const type = pointer->target;
-    if (pointer->kind == TYPE_POINTER && type->kind == TYPE_ENUM && owns(type))
-    {
-        not_yet(node->position, "freeing an @ of an enum whose cases own (move the value out first)", 4);
-    }
-    if (pointer->kind != TYPE_POINTER || type->kind != TYPE_STRUCT || !owns(type))
-    {
-        return;
-    }
-    Owner const* const owner = node->kind == NODE_NAME && node->symbol != NULL ? owner_of(checker->flow, node->symbol) : NULL;
-    if (owner == NULL)
-    {
-        report_error(node->position, "%s owns through its fields: free a variable holding it, so they're checked", type->name);
-    }
-    for (size_t index = 0; index < type->field_count; index++)
-    {
-        TypeField const* const field = &type->fields[index];
-        uint64_t const bit = index < 64 ? (uint64_t)1 << index : 0;
-        bool const gone = owner->state == OWNER_SHELL && (owner->moved & bit) != 0;
-        char const* const key = arena_format(checker->arena, "%s.%.*s", symbol_key(checker, owner->symbol), (int)field->name->length, field->name->text);
-        if (owns(field->type) && !gone && (owner->emptied & bit) == 0 && !fact_known(checker->flow, key, true))
-        {
-            report_error(node->position, "%.*s.%.*s still owns: free it, move it or take it before freeing %.*s", (int)owner->symbol->name->length, owner->symbol->name->text, (int)field->name->length, field->name->text, (int)owner->symbol->name->length, owner->symbol->name->text);
-        }
-    }
 }
 
 // What a try or a catch is around (or the value itself)
@@ -2314,26 +2812,35 @@ static Type const* check_builtin(Checker* const checker, Node* const node, bool 
     {
         Type const* const type = check_operand(checker, first, NULL);
         Type const* const pointer = type->kind == TYPE_NULLABLE ? type->target : type;
-        if ((pointer->kind != TYPE_POINTER && pointer->kind != TYPE_SLICE) || pointer->mark != TOKEN_AT)
+        bool const value = (type->kind == TYPE_STRUCT || type->kind == TYPE_ENUM) && owns(type); // what a value owns
+        if (!value && ((pointer->kind != TYPE_POINTER && pointer->kind != TYPE_SLICE) || pointer->mark != TOKEN_AT))
         {
-            report_error(first->position, "free takes an owner (@T, [@]T or ?@T), not %s", describe(type, text));
+            report_error(first->position, "free takes an owner (@T, [@]T, ?@T, or a value that owns), not %s", describe(type, text));
         }
-        require_fields_empty(checker, first, pointer);
-        use_up(checker, first, true);
+        use_up(checker, first, true); // deep: what it owns is freed with it
         node->type = builtin.void_type;
         return node->type;
     }
     if (is_named(name, "resize"))
     {
+        // resize(&place, n): the owner's buffer grows or shrinks where it is (the place is never left empty, so
+        // through a view too); new items are zeros; under try, a failure leaves the old buffer
         Type const* const type = check_operand(checker, first, NULL);
-        if (type->kind != TYPE_SLICE || type->mark != TOKEN_AT)
+        if (type->kind != TYPE_POINTER || type->mark != TOKEN_CARET || type->target->kind != TYPE_SLICE || type->target->mark != TOKEN_AT)
         {
-            report_error(first->position, "resize takes a [@]T, not %s", describe(type, text));
+            report_error(first->position, "resize takes where a [@]T is, to change it (resize(&items, n)), not %s", describe(type, text));
         }
-        use_up(checker, first, false);
         check_value(checker, arguments->items[1], builtin.usize);
-        node->type = type;
-        made_owner(checker, node->type);
+        // Views of the old buffer are gone with it: a local owner's are known
+        Node const* const place = first->kind == NODE_UNARY ? first->as.unary.operand : NULL;
+        Owner* const owner = place != NULL && place->kind == NODE_NAME && place->symbol != NULL ? owner_of(checker->flow, place->symbol) : NULL;
+        if (owner != NULL)
+        {
+            owner->generation++;
+            owner->where = node->position;
+            owner->resized = true;
+        }
+        node->type = builtin.void_type;
         return node->type;
     }
     if (is_named(name, "copy"))
@@ -2360,30 +2867,20 @@ static Type const* check_builtin(Checker* const checker, Node* const node, bool 
     Type const* const type = check_operand(checker, first, NULL);
     bool const view = type->kind == TYPE_POINTER && type->mark == TOKEN_CARET && owns(type->target);
     bool const nullable = view && type->target->kind == TYPE_NULLABLE;
-    if (is_named(name, "take") && !nullable)
+    (void)nullable;
+    if (!view)
     {
-        report_error(first->position, "take takes a ^ to a ? owner (take(&node.next)), not %s: it leaves null", describe(type, text));
+        report_error(first->position, "replace takes a ^ to an owner (replace(&node.next, other)), not %s", describe(type, text));
     }
-    if (is_named(name, "replace"))
-    {
-        if (!view)
-        {
-            report_error(first->position, "replace takes a ^ to an owner (replace(&node.next, other)), not %s", describe(type, text));
-        }
-        check_value(checker, arguments->items[1], type->target);
-    }
+    check_value(checker, arguments->items[1], type->target);
     facts_forget_deep(checker->flow);
     Node const* const place = first->kind == NODE_UNARY && first->as.unary.operation == TOKEN_AMPERSAND ? first->as.unary.operand : NULL;
-    if (is_named(name, "take") && place != NULL && place->kind == NODE_FIELD_ACCESS)
-    {
-        set_emptied(checker, place, true);
-    }
     Owner* const owner = place != NULL && place->kind == NODE_NAME ? owner_of(checker->flow, place->symbol) : NULL;
     if (owner != NULL)
     {
-        // What it held is out: take leaves null, replace another value
-        owner->state = is_named(name, "take") ? OWNER_EMPTY : OWNER_LIVE;
-        owner->emptied = is_named(name, "take") ? 0 : literal_emptied(arguments->items[1]);
+        // What it held is out, another value in
+        owner->state = OWNER_LIVE;
+        owner->emptied = literal_emptied(arguments->items[1]);
         owner->generation++;
     }
     node->type = type->target;
@@ -2478,6 +2975,16 @@ static Type const* check_field_access(Checker* const checker, Node* const node)
         return check_name(checker, node, NULL);
     }
     Node* const value = node->as.field_access.value;
+    if (value->kind == NODE_TYPE_NAME)
+    {
+        // Option<i32>.some: a case of a generic enum's copy
+        Type const* const type = resolve_type(checker, value);
+        if (type->declaration == NULL || type->declaration->symbol == NULL)
+        {
+            report_error(value->position, "only an enum's cases are reached through a type");
+        }
+        return check_case_value(checker, node, type->declaration->symbol);
+    }
     if (value->kind == NODE_FIELD_ACCESS)
     {
         reach_member(checker, value); // lexer.Token.end: the type, through its module
@@ -2717,10 +3224,6 @@ static bool zero_is_valid(Checker* const checker, Type const* const type)
 
 static Type const* check_struct_literal(Checker* const checker, Node* const node)
 {
-    if (node->as.struct_literal.arguments.length > 0)
-    {
-        not_yet(node->position, "type arguments", 7);
-    }
     // Its path: the modules (the longest that's used here), the type, maybe a case
     Token const** const path = node->as.struct_literal.path;
     size_t const length = node->as.struct_literal.path_length;
@@ -2748,7 +3251,18 @@ static Type const* check_struct_literal(Checker* const checker, Node* const node
     {
         report_error(node->position, "unknown type %.*s", (int)name->length, name->text);
     }
-    Type const* const named = symbol->type == NULL ? resolve_alias(checker, symbol) : symbol->type;
+    Nodes const* const arguments = &node->as.struct_literal.arguments;
+    bool const generic = symbol->declaration != NULL && is_generic(symbol->declaration);
+    if (arguments->length > 0 && !generic)
+    {
+        report_error(node->position, "%.*s isn't generic: it takes no type arguments", (int)name->length, name->text);
+    }
+    if (generic && (arguments->length == 0 || node->as.struct_literal.generic_at != modules + 1))
+    {
+        report_error(node->position, "%.*s is generic: give its type arguments (%.*s<...> { ... })", (int)name->length, name->text, (int)name->length, name->text);
+    }
+    Type const* const named = generic ? resolve_arguments(checker, symbol, arguments, node->position) : symbol->type == NULL ? resolve_alias(checker, symbol)
+                                                                                                                             : symbol->type;
     Type const* type = named;
     Token const* const case_token = node->as.struct_literal.case_name;
     if (case_token != NULL)
@@ -2955,6 +3469,19 @@ static Type const* check_name(Checker* const checker, Node* const node, Type con
         case SYMBOL_MODULE:
             report_error(node->position, "%.*s is a module: reach one of its pub names (%.*s.name)", (int)name->length, name->text, (int)name->length, name->text);
         case SYMBOL_FUNCTION:
+            if (is_generic(symbol->declaration) && checker->callee == node)
+            {
+                static Type const generic_type = {.kind = TYPE_GENERIC, .name = "generic", .c_name = "generic"};
+                node->type = &generic_type; // the call tells which copy
+                return node->type;
+            }
+            if (is_generic(symbol->declaration))
+            {
+                Symbol* const instance = infer_value(checker, node, symbol, expected);
+                node->symbol = instance;
+                node->type = instance->type;
+                return node->type;
+            }
             if (symbol->declaration->as.function.is_unsafe && checker->callee != node)
             {
                 report_error(node->position, "%.*s is an unsafe fn: it's called, not used as a value", (int)name->length, name->text);
@@ -2994,7 +3521,7 @@ static Type const* check_name(Checker* const checker, Node* const node, Type con
             if (viewed != NULL && (viewed->state == OWNER_GONE || viewed->generation != symbol->lent_generation))
             {
                 Token const* const other = symbol->lent_from->name;
-                report_error(node->position, "%.*s views %.*s, which was moved or freed (line %zu)", (int)name->length, name->text, (int)other->length, other->text, viewed->where.line);
+                report_error(node->position, "%.*s views %.*s, which was %s (line %zu)", (int)name->length, name->text, (int)other->length, other->text, viewed->state == OWNER_GONE || !viewed->resized ? "moved or freed" : "resized", viewed->where.line);
             }
             narrow(checker, node);
             return node->type;
@@ -3503,7 +4030,7 @@ static Type const* check_expression(Checker* const checker, Node* const node, Ty
         case NODE_UNARY: return check_unary(checker, node, expected);
         case NODE_BINARY: return check_binary(checker, node, expected);
         case NODE_CAST: return check_cast(checker, node);
-        case NODE_CALL: return check_call(checker, node);
+        case NODE_CALL: return check_call(checker, node, expected);
         case NODE_INDEX: return check_index(checker, node);
         case NODE_SLICE: return check_slice(checker, node);
         case NODE_FIELD_ACCESS: return check_field_access(checker, node);
@@ -3713,10 +4240,6 @@ static void use_up(Checker* const checker, Node const* const node, bool const is
         case NODE_FIELD_ACCESS:
         {
             Node const* const base = node->as.field_access.value;
-            if (base->type->kind == TYPE_POINTER && base->type->mark != TOKEN_AT)
-            {
-                report_error(node->position, "an owner can't be moved out through a view: take(&...) or replace(&..., ...)");
-            }
             if (base->type->kind == TYPE_ENUM)
             {
                 // The data of the case it holds: once it's out, nothing is left to free
@@ -3734,37 +4257,51 @@ static void use_up(Checker* const checker, Node const* const node, bool const is
                 whole->where = node->position;
                 return;
             }
-            int index = -1;
-            Owner* const owner = field_owner(checker, node, &index);
-            if (owner == NULL)
-            {
-                report_error(node->position, "a field is moved out of a variable: take(&...) or replace(&..., ...) for the rest");
-            }
+            // Out of a field, through an owner or a view: the field is left empty (null, [])
             if (checker->defer_mode != DEFER_NONE)
             {
                 report_error(node->position, "a defer uses up whole variables, not fields");
             }
-            if (owner->state == OWNER_DEFERRED)
-            {
-                report_error(node->position, "%s is freed by a defer (line %zu): it can be viewed, not moved or freed", owner_name(owner, name), owner->where.line);
-            }
-            if (index >= 64)
-            {
-                report_error(node->position, "only the first 64 fields can be moved out (for now)");
-            }
-            owner->state = OWNER_SHELL;
-            owner->moved |= (uint64_t)1 << index;
-            owner->where = node->position;
+            empty_place(checker, node);
             return;
         }
+        case NODE_INDEX:
+            if (checker->defer_mode != DEFER_NONE)
+            {
+                report_error(node->position, "a defer uses up whole variables, not items");
+            }
+            empty_place(checker, node); // out of an item: it's left empty
+            return;
         case NODE_UNARY:
             if (node->as.unary.operation == TOKEN_STAR)
             {
-                report_error(node->position, "an owner can't be moved out through a pointer: take(...) or replace(..., ...)");
+                if (node->type->kind != TYPE_NULLABLE && !(node->type->kind == TYPE_SLICE))
+                {
+                    report_error(node->position, "an @ behind a pointer has no empty value to leave: replace(p, other)");
+                }
+                empty_place(checker, node);
             }
             return;
         default:
             return; // a new value: a call, a new, a literal
+    }
+}
+
+// An owner moved out of a place: the emitter leaves the place empty, and what's known says so (a new owner can be
+// written into it)
+static void empty_place(Checker* const checker, Node const* const node)
+{
+    ((Node*)node)->moves_out = true;
+    if (node->kind == NODE_FIELD_ACCESS)
+    {
+        set_emptied(checker, node, true); // a field of a local owner: known empty
+    }
+    Symbol* root = NULL;
+    bool deep = false;
+    char const* const key = place_key(checker, node, &root, &deep);
+    if (key != NULL)
+    {
+        fact_add(checker->arena, checker->flow, key, root, deep, true);
     }
 }
 
@@ -4230,7 +4767,7 @@ static void assign_owner(Checker* const checker, Node const* const target, Node 
     }
     if (!is_null)
     {
-        report_error(target->position, "this place still owns memory: replace(&place, value) gives back what it had");
+        ((Node*)target)->checks_empty = true; // not known empty: checked when the program runs (or freed, with --assign-frees)
     }
 }
 
@@ -4986,11 +5523,17 @@ static void collect(Checker* const checker, Node* const declaration, bool const 
     {
         case NODE_TYPE_DECLARATION:
         {
-            if (declaration->as.type_declaration.generic_count > 0)
-            {
-                not_yet(declaration->position, "generic types", 7);
-            }
             Symbol* const symbol = declare(checker, SYMBOL_TYPE, declaration->as.type_declaration.name, declaration);
+            if (is_generic(declaration))
+            {
+                // Only its copies are types: List<i32>
+                if (declaration->as.type_declaration.type->kind == NODE_ERROR_TYPE)
+                {
+                    report_error(declaration->position, "an error set has no type parameters");
+                }
+                symbol->resolution = RESOLUTION_DONE;
+                return;
+            }
             symbol->is_extern = in_extern;
             Node const* const type = declaration->as.type_declaration.type;
             if (type == NULL)
@@ -5019,9 +5562,13 @@ static void collect(Checker* const checker, Node* const declaration, bool const 
         }
         case NODE_FUNCTION:
         {
-            if (declaration->as.function.generic_count > 0)
+            if (is_generic(declaration) && is_named(declaration->as.function.name, "main"))
             {
-                not_yet(declaration->position, "generic functions", 7);
+                report_error(declaration->position, "main isn't generic");
+            }
+            if (is_generic(declaration) && declaration->as.function.is_export)
+            {
+                report_error(declaration->position, "an export fn isn't generic: C calls one function");
             }
             Symbol* const symbol = declare(checker, SYMBOL_FUNCTION, declaration->as.function.name, declaration);
             symbol->is_extern = in_extern;
@@ -5165,7 +5712,7 @@ void check(Program* const program, Arena* const arena)
                 {
                     collect(&checker, declaration, false);
                 }
-                else if (pass == 1)
+                else if (pass == 1 && !is_generic(declaration))
                 {
                     resolve(&checker, declaration);
                 }
@@ -5173,9 +5720,38 @@ void check(Program* const program, Arena* const arena)
                 {
                     resolve_global(&checker, declaration->symbol);
                 }
-                else if (pass == 3 && declaration->kind == NODE_FUNCTION)
+                else if (pass == 3 && declaration->kind == NODE_FUNCTION && !is_generic(declaration))
                 {
                     check_function(&checker, declaration);
+                }
+            }
+        }
+    }
+    // The copies: each function's body, and each type's fields, until checking them makes no more
+    size_t checked = 0;
+    bool changed = true;
+    while (changed)
+    {
+        changed = false;
+        for (; checked < checker.pending.length; checked++)
+        {
+            Node* const declaration = checker.pending.items[checked];
+            Context const saved = enter_declaration(&checker, declaration->symbol);
+            check_function(&checker, declaration);
+            leave_declaration(&checker, saved);
+            changed = true;
+        }
+        for (size_t module = 0; module < program->count; module++)
+        {
+            Nodes const* const instances = &program->modules[module]->instances;
+            for (size_t index = 0; index < instances->length; index++)
+            {
+                Symbol const* const symbol = instances->items[index]->symbol;
+                bool const unfinished = symbol->kind == SYMBOL_TYPE && symbol->type != NULL && symbol->resolution != RESOLUTION_DONE;
+                if (unfinished && (symbol->type->kind == TYPE_STRUCT || symbol->type->kind == TYPE_ENUM))
+                {
+                    require_value_type(&checker, symbol->type, symbol->used_at);
+                    changed = true;
                 }
             }
         }

@@ -1,0 +1,2 @@
+type Box<T> = struct { value: T; };
+fn main() { let b = Box { value = 1 }; }

@@ -1,0 +1,8 @@
+fn main()
+{
+    var bytes = new [4]u8;
+    let view: [*]u8 = bytes[0..2];
+    resize(&bytes, 8);
+    let first = view[0];
+    free(bytes);
+}

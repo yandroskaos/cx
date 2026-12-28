@@ -114,11 +114,8 @@ file
           expression
             call : void
               callee: name release : fn(?@Box)
-              call : ?@Box
-                callee: name take : void
-                unary & : ^?@Box
-                  field access .next : ?@Box
-                    name b : @Box
+              field access .next : ?@Box
+                name b : @Box
           expression
             call : void
               callee: name free : void
@@ -303,10 +300,7 @@ file
               expression
                 call : void
                   callee: name release : fn(?@Box)
-                  call : ?@Box
-                    callee: name take : void
-                    unary & : ^?@Box
-                      name held : ?@Box
+                  name held : ?@Box
           assign =
             name held : ?@Box
             new : ?@Box
@@ -340,12 +334,17 @@ file
         value: new : [@]u8
           length: integer 16 : usize
           item: type name u8
-      assign =
-        name bytes : [@]u8
-        try : [@]u8
-          call : [@]u8
-            callee: name resize : void
+      defer
+        expression
+          call : void
+            callee: name free : void
             name bytes : [@]u8
+      expression
+        try : void
+          call : void
+            callee: name resize : void
+            unary & : ^[@]u8
+              name bytes : [@]u8
             integer 32 : usize
       let view
         type: slice [*]
@@ -366,7 +365,3 @@ file
           call : void
             callee: name free : void
             name copied : [@]u8
-      expression
-        call : void
-          callee: name free : void
-          name bytes : [@]u8

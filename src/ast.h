@@ -111,6 +111,8 @@ struct Node
     struct Symbol* symbol;   // what a name refers to; a declaration's own symbol
     Constant constant;       // a constant expression's value
     struct Type const* failure; // the error set a call or a new can fail with, under try or catch
+    bool moves_out;             // an owner moved out of a field or an item: the place is left empty (null, [])
+    bool checks_empty;          // an assignment's target that owns, not known empty: checked when the program runs
     union
     {
         struct
@@ -129,12 +131,14 @@ struct Node
             bool is_public;
             Token const** generics; // type List<T> = ...: its type parameters
             size_t generic_count;
+            size_t first_token; // where it starts (pub included): a generic one is parsed again for each copy
         } type_declaration;
         struct
         {
             Token const* name;
             Token const** generics; // fn push<T>(...): its type parameters
             size_t generic_count;
+            size_t first_token; // where it starts (pub included): a generic one is parsed again for each copy
             Nodes parameters;
             Node* result; // null: returns nothing
             Node* fails;  // null: can't fail

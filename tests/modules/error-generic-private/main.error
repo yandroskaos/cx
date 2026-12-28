@@ -1,0 +1,1 @@
+tests/modules/error-generic-private/main.cx:2:28: error: counted isn't pub in vector

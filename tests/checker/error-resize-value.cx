@@ -1,0 +1,6 @@
+fn main()
+{
+    var bytes = new [4]u8;
+    bytes = resize(bytes, 8);
+    free(bytes);
+}

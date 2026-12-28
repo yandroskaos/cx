@@ -23,6 +23,7 @@ struct Module
     Tokens tokens;
     Node* file;
     struct Scope* globals; // its names, once the checker has collected them
+    Nodes instances;       // the copies of its generic types and functions, as the checker makes them
 };
 typedef struct Module Module;
 

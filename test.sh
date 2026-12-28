@@ -49,13 +49,15 @@ for f in tests/emitter/*.c; do
 done
 
 # Each tests/programs/NAME.cx is built (warnings as errors) and run, with NAME.in as stdin if there is one: it
-# must print NAME.out, or, with a NAME.fail instead, stop with that message on stderr
+# must print NAME.out, or, with a NAME.fail instead, stop with that message on stderr; NAME.flags gives cx options
 for f in tests/programs/*.cx; do
     base=${f%.cx}
     name=build/tests/$(basename "$base")
     input=/dev/null
     [ -f "$base.in" ] && input="$base.in"
-    if ! ./cx "$f" -o "$name.c" 2> "$error_file" || ! gcc -std=c11 -Wall -Wextra -Werror -O2 -DCX_COUNT_ALLOCATIONS -o "$name" "$name.c" 2>> "$error_file"; then
+    flags=""
+    [ -f "$base.flags" ] && flags=$(cat "$base.flags")
+    if ! ./cx $flags "$f" -o "$name.c" 2> "$error_file" || ! gcc -std=c11 -Wall -Wextra -Werror -O2 -DCX_COUNT_ALLOCATIONS -o "$name" "$name.c" 2>> "$error_file"; then
         echo "FAIL $f doesn't build"; head -10 "$error_file" | sed 's/^/    /'; fail=$((fail+1))
         continue
     fi

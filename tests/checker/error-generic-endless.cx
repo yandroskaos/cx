@@ -1,0 +1,2 @@
+type Grow<T> = struct { next: ?*Grow<[*]T>; };
+fn main() { let g = Grow<i32> { next = null }; }

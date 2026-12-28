@@ -1,2 +1,2 @@
 type Box = struct { value: i32; next: ?@Box; };
-fn f(b: ^Box) -> ?@Box { return b.next; }
+fn f(p: ^@Box) -> @Box { return *p; }

@@ -1,0 +1,18 @@
+// A generic type and functions, used from main: their copies are made from there
+pub type Vector<T> = struct { items: [@]T; length: usize; };
+
+pub fn make<T>() -> Vector<T>
+{
+    return Vector<T> { items = new [4]T, length = 0 };
+}
+
+pub fn length<T>(vector: *Vector<T>) -> usize
+{
+    return counted(vector.length);
+}
+
+// A private generic, used by the copies of a pub one
+fn counted<T>(value: T) -> T
+{
+    return value;
+}

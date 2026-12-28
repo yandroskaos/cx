@@ -30,6 +30,10 @@ typedef struct Outputs Outputs;
 Outputs emit_program(Program const* const program, Arena* const arena);
 void outputs_free(Outputs* const outputs);
 
+// cx --assign-frees: an owner written into a place not known empty frees what the place held, instead of checking
+// that it's empty
+void emitter_assign_frees(bool const frees);
+
 // runtime/cx.h, built into cx (src/runtime.c is made from it by the Makefile)
 extern char const runtime_header[];
 

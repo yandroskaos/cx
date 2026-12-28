@@ -32,6 +32,7 @@ enum TypeKind
     TYPE_ERROR, // an error set: error { ... }
     TYPE_ENUM,  // a plain enum, or a sum type: its cases are its fields (type null for a case without data)
     TYPE_NEVER, // what a function that doesn't return gives, and an arm that leaves: fits any type
+    TYPE_GENERIC, // a generic function's name, before a call tells its type arguments
 };
 typedef enum TypeKind TypeKind;
 
@@ -75,6 +76,10 @@ struct Type
     // TYPE_ERROR: its names, those of the sets it includes too (filled once its declaration is checked)
     Token const** error_names;
     size_t error_count;
+    // A copy of a generic struct or enum (List<i32>): the generic's symbol, and its type arguments
+    struct Symbol const* origin;
+    Type const** arguments;
+    size_t argument_count;
 };
 
 // The built-in types, made by types_initialize
@@ -133,5 +138,8 @@ __int128 integer_maximum(Type const* const type);
 
 // The type as Cx writes it, into buffer
 void type_describe(Type const* const type, char* const buffer, size_t const size);
+
+// A type in a C name: i32, Ref_u8, Slice_lexer_Token, List_i32 (copies of generics, and generated types)
+char const* type_mangle(Type const* const type);
 
 #endif

@@ -185,6 +185,11 @@ struct Emitter
     size_t lambda_count;
     Node const* lambda; // the lambda being emitted: its captures are reached through its context
     Text lifted;        // the lambdas, as functions of their own (and their contexts)
+    char const** releases; // the deep free and leak functions made so far, by name
+    size_t release_count;
+    size_t release_capacity;
+    Text release_prototypes;
+    Text release_bodies;
     Adapter* adapters;  // the fns used as closures in this file, and their adapters
     size_t adapter_count;
     size_t adapter_capacity;
@@ -420,47 +425,10 @@ static void line(Emitter* const emitter, char const* const pattern, ...)
 
 // Types
 
-static char const* mark_prefix(TokenKind const mark)
-{
-    switch (mark)
-    {
-        case TOKEN_CARET: return "Mut_";
-        case TOKEN_AT: return "Own_";
-        default: return "Ref_";
-    }
-}
-
 static char const* mangle(Emitter* const emitter, Type const* const type)
 {
-    switch (type->kind)
-    {
-        case TYPE_POINTER:
-            return format(emitter, "%s%s", mark_prefix(type->mark), mangle(emitter, type->target));
-        case TYPE_NULLABLE: return format(emitter, "Opt_%s", mangle(emitter, type->target));
-        case TYPE_SLICE:
-            return format(emitter, "%s%s", type->mark == TOKEN_CARET ? "SliceMut_" : "Slice_", mangle(emitter, type->target));
-        case TYPE_ARRAY: return format(emitter, "Array%llu_%s", (unsigned long long)type->length, mangle(emitter, type->target));
-        case TYPE_FUNCTION:
-        {
-            char const* name = type->is_closure ? "Closure" : "Fn";
-            for (size_t index = 0; index < type->parameter_count; index++)
-            {
-                name = format(emitter, "%s_%s", name, mangle(emitter, type->parameters[index]));
-            }
-            if (type->result->kind != TYPE_VOID)
-            {
-                name = format(emitter, "%s_to_%s", name, mangle(emitter, type->result));
-            }
-            if (type->fails != NULL)
-            {
-                name = format(emitter, "%s_fails", name);
-            }
-            return name;
-        }
-        case TYPE_STRUCT:
-        case TYPE_ENUM: return type->c_name;
-        default: return type->name;
-    }
+    (void)emitter;
+    return type_mangle(type);
 }
 
 static TypeEntry* find_entry(Emitter const* const emitter, Type const* const type)
@@ -747,6 +715,10 @@ static bool has_effect(Node const* const node)
     if (node == NULL)
     {
         return false;
+    }
+    if (node->moves_out)
+    {
+        return true; // it empties its place
     }
     switch (node->kind)
     {
@@ -1490,8 +1462,152 @@ static Emitted fn_as_closure(Emitter* const emitter, Node const* const node, Emi
     return emitted(compound(emitter, closure, format(emitter, "{.run = %s, .context = &%s}", name, wrap(emitter, held, LEVEL_UNARY))), LEVEL_POSTFIX);
 }
 
+// Deep free and leak: what a value owns is freed (or, for leak, given up) by generated functions, one for each type
+// that owns: cx_free_Node for an owner of a Node, cx_drop_Node for a Node's own fields, cx_free_items_X for a
+// slice's owning items. A field that owns its own type (a list's next) is a loop, not a call.
+
+static char const* release(Emitter* const emitter, Type const* const type, char const* const place, bool const leak);
+
+// What a value of the type owns: its owning fields, a case's owned data (an @T itself isn't the value's)
+static bool owns_inside(Type const* const type)
+{
+    return (type->kind == TYPE_STRUCT || type->kind == TYPE_ENUM) && owns(type);
+}
+
+static char const* release_function(Emitter* const emitter, Type const* const type, char const* const kind, bool const leak)
+{
+    char const* const name = format(emitter, "cx_%s_%s%s", leak ? (strcmp(kind, "drop") == 0 ? "forget" : "leak") : kind, strcmp(kind, "free_items") == 0 ? "" : "", type_mangle(type));
+    for (size_t index = 0; index < emitter->release_count; index++)
+    {
+        if (strcmp(emitter->releases[index], name) == 0)
+        {
+            return name;
+        }
+    }
+    grow((void**)&emitter->releases, &emitter->release_capacity, emitter->release_count, sizeof(char const*));
+    emitter->releases[emitter->release_count] = name;
+    emitter->release_count++;
+    char const* const free_call = leak ? "cx_leak" : "cx_free";
+    Text body = {0};
+    char const* parameter = NULL;
+    if (strcmp(kind, "drop") == 0)
+    {
+        // A value's owning fields, or its case's owned data
+        parameter = format(emitter, "%s const* const value", c_type(emitter, type)); // it only reads what to free
+        for (size_t index = 0; index < type->field_count; index++)
+        {
+            TypeField const* const field = &type->fields[index];
+            if (field->type == NULL || !owns(field->type))
+            {
+                continue;
+            }
+            char const* const member = format(emitter, "value->%.*s", (int)field->name->length, field->name->text);
+            if (type->kind == TYPE_ENUM)
+            {
+                text_printf(&body, "    if (value->kind == %s)\n    {\n        %s;\n    }\n", case_constant(emitter, type, field->name), release(emitter, field->type, member, leak));
+            }
+            else
+            {
+                text_printf(&body, "    %s;\n", release(emitter, field->type, member, leak));
+            }
+        }
+    }
+    else if (strcmp(kind, "free_items") == 0)
+    {
+        // A slice's owning items, then its buffer
+        parameter = format(emitter, "%s const items", c_type(emitter, slice_type(TOKEN_CARET, type)));
+        text_printf(&body, "    for (size_t cx_index = 0; cx_index < items.length; cx_index++)\n    {\n        %s;\n    }\n", release(emitter, type, "items.items[cx_index]", leak));
+        text_printf(&body, "    %s(items.items);\n", free_call);
+    }
+    else
+    {
+        // An owner of a value that owns: what it owns, then itself; a field of its own type is followed by a loop
+        char const* const c_target = c_type(emitter, type);
+        parameter = format(emitter, "%s* item", c_target);
+        Token const* next = NULL;
+        for (size_t index = 0; type->kind == TYPE_STRUCT && index < type->field_count; index++)
+        {
+            Type const* const field = type->fields[index].type;
+            if (field->kind == TYPE_NULLABLE && field->target->kind == TYPE_POINTER && field->target->mark == TOKEN_AT && field->target->target == type)
+            {
+                next = type->fields[index].name;
+            }
+        }
+        if (next != NULL)
+        {
+            // The other owning fields here, so the walk writes nothing (a leaked list is still read after)
+            text_printf(&body, "    while (item != NULL)\n    {\n        %s* const next = item->%.*s;\n", c_target, (int)next->length, next->text);
+            for (size_t index = 0; index < type->field_count; index++)
+            {
+                TypeField const* const field = &type->fields[index];
+                if (owns(field->type) && field->name != next)
+                {
+                    text_printf(&body, "        %s;\n", release(emitter, field->type, format(emitter, "item->%.*s", (int)field->name->length, field->name->text), leak));
+                }
+            }
+            text_printf(&body, "        %s(item);\n        item = next;\n    }\n", free_call);
+        }
+        else
+        {
+            text_printf(&body, "    if (item != NULL)\n    {\n        %s(item);\n        %s(item);\n    }\n", release_function(emitter, type, "drop", leak), free_call);
+        }
+    }
+    text_printf(&emitter->release_prototypes, "static inline void %s(%s);\n", name, parameter);
+    char const* const counted = leak ? "#ifdef CX_COUNT_ALLOCATIONS\n" : "";
+    char const* const uncounted = leak ? format(emitter, "#else\n    (void)%s;\n#endif\n", strstr(parameter, "value") != NULL ? "value" : strstr(parameter, "items") != NULL ? "items"
+                                                                                                                                                                             : "item")
+                                       : "";
+    char const* const comment = leak ? "given up for good (only the count of allocations sees it)" : "freed";
+    char const* const what = strcmp(kind, "drop") == 0 ? format(emitter, "What a %s owns", type->name) : strcmp(kind, "free_items") == 0 ? format(emitter, "Items of %s and what they own", type->name)
+                                                                                                                                         : format(emitter, "A %s and what it owns", type->name);
+    text_printf(&emitter->release_bodies, "// %s, %s\nstatic inline void %s(%s)\n{\n%s%s%s}\n\n", what, comment, name, parameter, counted, body.data == NULL ? "" : body.data, uncounted);
+    text_free(&body);
+    return name;
+}
+
+// The C that frees (or leaks) what the value at place owns, and the value itself if it's an owner (no ;)
+static char const* release(Emitter* const emitter, Type const* const type, char const* const place, bool const leak)
+{
+    char const* const free_call = leak ? "cx_leak" : "cx_free";
+    Type const* const owner = type->kind == TYPE_NULLABLE ? type->target : type;
+    if (owner->kind == TYPE_POINTER)
+    {
+        return owns_inside(owner->target) ? format(emitter, "%s(%s)", release_function(emitter, owner->target, "free", leak), place) : format(emitter, "%s(%s)", free_call, place);
+    }
+    if (owner->kind == TYPE_SLICE)
+    {
+        return owns(owner->target) ? format(emitter, "%s(%s)", release_function(emitter, owner->target, "free_items", leak), place) : format(emitter, "%s(%s.items)", free_call, place);
+    }
+    return format(emitter, "%s(&%s)", release_function(emitter, owner, "drop", leak), place);
+}
+
+// An owner moved out of a field or an item: read, then the place emptied (null, []), as C++'s move
+static Emitted emit_moved(Emitter* const emitter, Node const* const node)
+{
+    Emitted const place = emit_raw(emitter, node);
+    char const* const type = c_type(emitter, node->type);
+    char const* const empty = node->type->kind == TYPE_SLICE ? format(emitter, "(%s){.items = NULL, .length = 0}", type) : "NULL";
+    char const* const moved = temporary(emitter, "moved");
+    if (strchr(place.text, '(') == NULL)
+    {
+        prelude_line(emitter, format(emitter, "%s const %s = %s;", type, moved, place.text));
+        prelude_line(emitter, format(emitter, "%s = %s;", place.text, empty));
+        return emitted(moved, LEVEL_POSTFIX);
+    }
+    // A place with calls in it (a checked index): its address once
+    char const* const pointer = temporary(emitter, "place");
+    prelude_line(emitter, format(emitter, "%s* const %s = &%s;", type, pointer, wrap(emitter, place, LEVEL_UNARY)));
+    prelude_line(emitter, format(emitter, "%s const %s = *%s;", type, moved, pointer));
+    prelude_line(emitter, format(emitter, "*%s = %s;", pointer, empty));
+    return emitted(moved, LEVEL_POSTFIX);
+}
+
 static Emitted emit_value(Emitter* const emitter, Node const* const node)
 {
+    if (node->moves_out)
+    {
+        return emit_moved(emitter, node);
+    }
     Emitted const value = emit_raw(emitter, node);
     Type const* const from = node->converted_from;
     Type const* const to = node->type;
@@ -1791,17 +1907,24 @@ static Failing emit_allocating(Emitter* const emitter, Node const* const node, b
     Type const* const type = made_type(node);
     if (is_builtin(node, "resize"))
     {
+        // resize(&place, n): the place gets the new buffer only on success (a failed realloc keeps the old one)
+        (void)reassigned;
+        Type const* const slice = first->type->target;
         Node const* const operands[2] = {first, arguments->items[1]};
         Emitted results[2] = {0};
         emit_operands(emitter, operands, 2, results);
-        char const* const old = temporary(emitter, "old");
-        prelude_line(emitter, format(emitter, "%s = %s;", c_declaration(emitter, first->type, true, old), results[0].text));
+        char const* const place = temporary(emitter, "place");
+        prelude_line(emitter, format(emitter, "%s = %s;", c_declaration(emitter, first->type, true, place), results[0].text));
         char const* const count = once(emitter, arguments->items[1], results[1], "length");
-        char const* const c_item = c_type(emitter, type->target);
+        char const* const c_item = c_type(emitter, slice->target);
         char const* const items = temporary(emitter, "items");
-        prelude_line(emitter, format(emitter, "%s* const %s = %sresize(%s.items, %s.length, %s, %s%s);", c_item, items, prefix, old, old, count, item_size(emitter, type), suffix));
+        prelude_line(emitter, format(emitter, "%s* const %s = %sresize(%s->items, %s->length, %s, %s%s);", c_item, items, prefix, place, place, count, item_size(emitter, slice), suffix));
         result.failed = handled ? format(emitter, "%s == NULL", items) : NULL;
-        result.value = slice_value(emitter, type, items, count, reassigned);
+        Text* const prelude = emitter->prelude;
+        emitter->prelude = &result.success;
+        prelude_line(emitter, format(emitter, "*%s = (%s){.items = %s, .length = %s};", place, c_type(emitter, slice), items, count));
+        emitter->prelude = prelude;
+        result.value = NULL;
         return result;
     }
     // copy: of one item, or of a slice's items
@@ -1982,6 +2105,18 @@ static Emitted emit_unsafe_builtin(Emitter* const emitter, Node const* const nod
         return emitted(compound(emitter, type, format(emitter, "{.items = (uint8_t const*)%s, .length = strlen((char const*)%s)}", text, text)), LEVEL_POSTFIX);
     }
     char const* const call = is_builtin(node, "adopt") ? "cx_adopt" : "cx_leak";
+    bool const deep = is_builtin(node, "leak") && (result->kind == TYPE_SLICE ? owns(result->target) : result->kind == TYPE_POINTER && owns_inside(result->target));
+    if (deep)
+    {
+        // What it owns is given up with it: counted off, then the view
+        char const* const held = is_identifier(text) ? text : hoist(emitter, first->type, value).text;
+        prelude_line(emitter, format(emitter, "%s;", release(emitter, first->type, held, true)));
+        if (result->kind == TYPE_SLICE)
+        {
+            return emitted(compound(emitter, type, format(emitter, "{.items = %s.items, .length = %s.length}", held, held)), LEVEL_POSTFIX);
+        }
+        return emitted(format(emitter, "(%s)%s", type, held), LEVEL_UNARY);
+    }
     if (result->kind == TYPE_SLICE)
     {
         return emitted(compound(emitter, type, format(emitter, "{.items = %s(%s.items), .length = %s.length}", call, text, text)), LEVEL_POSTFIX);
@@ -2015,13 +2150,15 @@ static Emitted emit_builtin(Emitter* const emitter, Node const* const node)
     }
     if (is_builtin(node, "free"))
     {
-        Emitted const value = emit_value(emitter, first);
+        // Deep: what it owns, then itself (a value that owns: what it owns)
+        Emitted value = emit_value(emitter, first);
         Type const* const type = first->type->kind == TYPE_NULLABLE ? first->type->target : first->type;
-        if (type->kind == TYPE_SLICE)
+        bool const by_place = type->kind == TYPE_SLICE || owns_inside(type);
+        if (by_place && !is_identifier(value.text))
         {
-            return emitted(format(emitter, "cx_free(%s.items)", wrap(emitter, value, LEVEL_POSTFIX)), LEVEL_POSTFIX);
+            value = hoist(emitter, first->type, value);
         }
-        return emitted(format(emitter, "cx_free(%s)", value.text), LEVEL_POSTFIX);
+        return emitted(release(emitter, first->type, wrap(emitter, value, LEVEL_POSTFIX), false), LEVEL_POSTFIX);
     }
     // take(&place), replace(&place, value): the old value out, null or the new one in
     Node const* const operands[2] = {first, arguments->length > 1 ? arguments->items[1] : NULL};
@@ -2245,6 +2382,13 @@ static TokenKind compound_operation(TokenKind const kind)
 }
 
 // An assignment as one C expression (no ;), its temporaries in the prelude
+static bool assign_frees = false;
+
+void emitter_assign_frees(bool const frees)
+{
+    assign_frees = frees;
+}
+
 static char const* assignment_text(Emitter* const emitter, Node const* const node)
 {
     Node const* const target_node = node->as.assignment.target;
@@ -2255,12 +2399,27 @@ static char const* assignment_text(Emitter* const emitter, Node const* const nod
     // The target is evaluated once, and first: through a pointer if it has calls in it, or a compound one
     // would evaluate it twice
     bool const twice = operation != TOKEN_END && type->kind == TYPE_INTEGER && operation != TOKEN_AMPERSAND && operation != TOKEN_BAR && operation != TOKEN_CARET;
-    bool const through_pointer = has_effect(target_node) ? has_effect(value_node) || twice : twice && !is_simple(target_node);
+    bool const checked = target_node->checks_empty;
+    bool const through_pointer = has_effect(target_node) ? has_effect(value_node) || twice || checked : (twice || checked) && strchr(target.text, '(') != NULL;
     if (through_pointer)
     {
         char const* const name = temporary(emitter, "place");
         prelude_line(emitter, format(emitter, "%s = &%s;", c_declaration(emitter, pointer_type(TOKEN_CARET, type), true, name), wrap(emitter, target, LEVEL_UNARY)));
         target = emitted(format(emitter, "*%s", name), LEVEL_UNARY);
+    }
+    if (checked)
+    {
+        // An owner going where one may still be: checked empty, or (--assign-frees) what was there freed
+        char const* const place = wrap(emitter, target, LEVEL_POSTFIX);
+        bool const slice = type->kind == TYPE_SLICE;
+        if (assign_frees)
+        {
+            prelude_line(emitter, format(emitter, "%s;", release(emitter, type, place, false)));
+        }
+        else
+        {
+            prelude_line(emitter, format(emitter, "cx_check_empty(%s%s == NULL, %s);", place, slice ? ".items" : "", where(emitter, target_node->position)));
+        }
     }
     Emitted const value = emit_value(emitter, value_node);
     if (operation == TOKEN_END)
@@ -3361,6 +3520,12 @@ static char const* assemble(Emitter* const emitter, Node const* const* const fil
             text_printf(&helpers, "static inline %s %s(%s const slice)\n{\n    return (%s){.items = (%s)slice.items, .length = slice.length};\n}\n\n", to, conversion->name, from, to, pointer);
         }
     }
+    if (emitter->release_prototypes.length > 0)
+    {
+        text_put(&helpers, emitter->release_prototypes.data);
+        text_put(&helpers, "\n");
+        text_put(&helpers, emitter->release_bodies.data);
+    }
     Text result = {0};
     text_put(&result, opening);
     for (size_t file = 0; file < file_count; file++)
@@ -3437,6 +3602,19 @@ static char const* assemble(Emitter* const emitter, Node const* const* const fil
 // first, then each set's, in the program's order) and its structs and enums (each after what it holds)
 static void begin(Emitter* const emitter, Node const* const* const files, size_t const file_count)
 {
+    for (size_t file = 0; file < file_count; file++)
+    {
+        Nodes const* const declarations = &files[file]->as.file.declarations;
+        for (size_t index = 0; index < declarations->length; index++)
+        {
+            Node const* const declaration = declarations->items[index];
+            bool const generic = (declaration->kind == NODE_TYPE_DECLARATION && declaration->as.type_declaration.generic_count > 0) || (declaration->kind == NODE_FUNCTION && declaration->as.function.generic_count > 0);
+            if (generic)
+            {
+                report_fatal("the C of generics isn't written yet (milestone 7's emitter)");
+            }
+        }
+    }
     for (size_t file = 0; file < file_count; file++)
     {
         Nodes const* const declarations = &files[file]->as.file.declarations;
@@ -3546,6 +3724,9 @@ static void finish(Emitter* const emitter)
     free((void*)emitter->labels);
     free((void*)emitter->errors);
     free(emitter->adapters);
+    free((void*)emitter->releases);
+    text_free(&emitter->release_prototypes);
+    text_free(&emitter->release_bodies);
 }
 
 static char* copied(char const* const text)

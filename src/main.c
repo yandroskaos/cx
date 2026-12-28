@@ -1,4 +1,6 @@
 // cx: the Cx transpiler. cx FILE.cx [-o OUT.c] writes the C for FILE.cx (to FILE.c by default) and cx.h next to it.
+// --assign-frees: an owner written into a place that may still own frees what was there (C++'s move assignment),
+// instead of checking that it's empty when the program runs.
 // FILE is the program's root: the modules it uses (use lexer; is lexer.cx next to it) are read too.
 // To look inside: cx --tokens FILE prints its tokens, one per line; cx --tree FILE its tree, one node per line (the
 // file alone); cx --check FILE the checked tree of every module, each expression with its type; cx --c FILE the C.
@@ -137,8 +139,18 @@ enum Mode
 };
 typedef enum Mode Mode;
 
-int main(int const argc, char** const argv)
+int main(int const given_count, char** const given)
 {
+    // Options first: --assign-frees (an owner written where one may still be frees it, instead of checking)
+    int argc = given_count;
+    char** argv = given;
+    while (argc > 1 && strcmp(argv[1], "--assign-frees") == 0)
+    {
+        emitter_assign_frees(true);
+        argv++;
+        argc--;
+        argv[0] = given[0];
+    }
     Mode mode = MODE_BUILD;
     char const* source_path = NULL;
     char const* output_path = NULL;
@@ -165,7 +177,7 @@ int main(int const argc, char** const argv)
     }
     if (source_path == NULL)
     {
-        fputs("usage: cx FILE.cx [-o OUT.c] | cx --tokens FILE | cx --tree FILE | cx --check FILE | cx --c FILE\n", stderr);
+        fputs("usage: cx [--assign-frees] FILE.cx [-o OUT.c] | cx --tokens FILE | cx --tree FILE | cx --check FILE | cx --c FILE\n", stderr);
         return 2;
     }
     if (mode == MODE_TOKENS)
@@ -200,6 +212,13 @@ int main(int const argc, char** const argv)
                     printf("// module %s\n", program.modules[index]->name);
                 }
                 tree_print(program.modules[index]->file, program.strings);
+                // Then the copies of its generics (--check), each after its name
+                Nodes const* const instances = &program.modules[index]->instances;
+                for (size_t copy = 0; copy < instances->length; copy++)
+                {
+                    printf("// copy %s\n", instances->items[copy]->symbol->shown);
+                    tree_print(instances->items[copy], program.strings);
+                }
             }
         }
         else if (program.count > 1 && mode == MODE_C)

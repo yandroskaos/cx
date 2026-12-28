@@ -1,0 +1,1 @@
+tests/programs/fail-owned-place.cx:6:10: this place still owns memory

@@ -1,0 +1,1 @@
+tests/checker/error-generic-main.cx:1:1: error: main isn't generic

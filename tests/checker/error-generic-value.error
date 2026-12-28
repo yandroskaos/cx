@@ -1,0 +1,1 @@
+tests/checker/error-generic-value.cx:2:21: error: same is generic: call it, or say the fn type it's used as (let f: fn(i32) = ...)

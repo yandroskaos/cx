@@ -417,11 +417,18 @@ static void print_node(Node const* const node, size_t const depth, char const* c
     {
         case NODE_NAME:
             fputs("name ", stdout);
-            if (node->as.leaf.module != NULL)
+            if (node->symbol != NULL && node->symbol->origin != NULL)
             {
-                printf("%s.", node->as.leaf.module->name);
+                fputs(node->symbol->shown, stdout); // a copy of a generic: push<i32>
             }
-            print_name(token);
+            else
+            {
+                if (node->as.leaf.module != NULL)
+                {
+                    printf("%s.", node->as.leaf.module->name);
+                }
+                print_name(token);
+            }
             puts(parentheses);
             return;
         case NODE_INTEGER:

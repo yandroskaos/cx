@@ -1,0 +1,47 @@
+// Generics: copies for each set of type arguments, told by a call's arguments, by the type expected, by untyped
+// literals' defaults, or by a fn type; and written in types, literals and case values
+type Vector<T> = struct { items: [@]T; length: usize; };
+type Pair<A, B> = struct { first: A; second: B; };
+type Option<T> = enum { some: T; none; };
+
+fn make<T>() -> Vector<T>
+{
+    return Vector<T> { items = new [4]T, length = 0 };
+}
+
+// Grows through the pointer: resize(&place, n) changes the buffer where it is
+fn push<T>(vector: ^Vector<T>, item: T)
+{
+    if vector.length == vector.items.length
+    {
+        let size = vector.items.length * 2;
+        resize(&vector.items, size);
+    }
+    vector.items[vector.length] = item;
+    vector.length += 1;
+}
+
+fn first<A, B>(pair: *Pair<A, B>) -> A
+{
+    return pair.first;
+}
+
+fn larger<T>(a: T, b: T) -> T
+{
+    return if a > b { a } else { b };
+}
+
+fn main()
+{
+    var numbers: Vector<i32> = make();
+    push(&numbers, 5);
+    push(&numbers, 7);
+    free(numbers.items);
+    let pair = Pair<i32, u8> { first = 1, second = 2 };
+    let one = first(&pair);
+    let big = larger(3, 4);
+    let wide = larger(3 as i64, 4);
+    let some = Option<i32>.some(5);
+    let none = Option<[*]u8>.none;
+    let pick: fn(u8, u8) -> u8 = larger;
+}

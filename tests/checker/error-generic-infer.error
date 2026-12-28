@@ -1,0 +1,1 @@
+tests/checker/error-generic-infer.cx:3:29: error: can't tell T for make: give a type (a let with its type, as on an argument)

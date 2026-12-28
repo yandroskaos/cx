@@ -1,0 +1,12 @@
+// Generics across modules: vector.Vector<i32> in a type, vector.make() and vector.length() told by the type expected
+// and the arguments
+use vector;
+
+fn main()
+{
+    let numbers: vector.Vector<i32> = vector.make();
+    let names: vector.Vector<[*]u8> = vector.make();
+    let count = vector.length(&numbers) + vector.length(&names);
+    free(numbers.items);
+    free(names.items);
+}

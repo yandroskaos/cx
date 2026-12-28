@@ -1,0 +1,1 @@
+tests/checker/error-generic-endless.cx:1:6: error: Grow's copies make deeper copies without end

@@ -1,0 +1,155 @@
+// module main
+file
+  use vector
+  fn main
+    body: block
+      let numbers
+        type: type name vector.Vector
+          type name i32
+        value: call : vector.Vector<i32>
+          callee: name vector.make<i32> : fn() -> vector.Vector<i32>
+      let names
+        type: type name vector.Vector
+          slice [*]
+            type name u8
+        value: call : vector.Vector<[*]u8>
+          callee: name vector.make<[*]u8> : fn() -> vector.Vector<[*]u8>
+      let count
+        value: binary + : usize
+          call : usize
+            callee: name vector.length<i32> : fn(*vector.Vector<i32>) -> usize
+            unary & : *vector.Vector<i32>
+              name numbers : vector.Vector<i32>
+          call : usize
+            callee: name vector.length<[*]u8> : fn(*vector.Vector<[*]u8>) -> usize
+            unary & : *vector.Vector<[*]u8>
+              name names : vector.Vector<[*]u8>
+      expression
+        call : void
+          callee: name free : void
+          field access .items : [@]i32
+            name numbers : vector.Vector<i32>
+      expression
+        call : void
+          callee: name free : void
+          field access .items : [@][*]u8
+            name names : vector.Vector<[*]u8>
+// module vector
+file
+  type Vector<T> pub
+    struct
+      field items
+        slice [@]
+          type name T
+      field length
+        type name usize
+  fn make<T> pub
+    result: type name Vector
+      type name T
+    body: block
+      return
+        struct literal Vector<...>
+          type argument: type name T
+          value items
+            new
+              length: integer 4
+              item: type name T
+          value length
+            integer 0
+  fn length<T> pub
+    parameter vector
+      pointer *
+        type name Vector
+          type name T
+    result: type name usize
+    body: block
+      return
+        call
+          callee: name counted
+          field access .length
+            name vector
+  fn counted<T>
+    parameter value
+      type name T
+    result: type name T
+    body: block
+      return
+        name value
+// copy vector.Vector<i32>
+type Vector<T> pub
+  struct
+    field items
+      slice [@]
+        type name T
+    field length
+      type name usize
+// copy vector.make<i32>
+fn make<T> pub
+  result: type name Vector
+    type name T
+  body: block
+    return
+      struct literal Vector<...> : vector.Vector<i32>
+        type argument: type name T
+        value items
+          new : [@]i32
+            length: integer 4 : usize
+            item: type name T
+        value length
+          integer 0 : usize
+// copy vector.Vector<[*]u8>
+type Vector<T> pub
+  struct
+    field items
+      slice [@]
+        type name T
+    field length
+      type name usize
+// copy vector.make<[*]u8>
+fn make<T> pub
+  result: type name Vector
+    type name T
+  body: block
+    return
+      struct literal Vector<...> : vector.Vector<[*]u8>
+        type argument: type name T
+        value items
+          new : [@][*]u8
+            length: integer 4 : usize
+            item: type name T
+        value length
+          integer 0 : usize
+// copy vector.length<i32>
+fn length<T> pub
+  parameter vector
+    pointer *
+      type name Vector
+        type name T
+  result: type name usize
+  body: block
+    return
+      call : usize
+        callee: name vector.counted<usize> : fn(usize) -> usize
+        field access .length : usize
+          name vector : *vector.Vector<i32>
+// copy vector.length<[*]u8>
+fn length<T> pub
+  parameter vector
+    pointer *
+      type name Vector
+        type name T
+  result: type name usize
+  body: block
+    return
+      call : usize
+        callee: name vector.counted<usize> : fn(usize) -> usize
+        field access .length : usize
+          name vector : *vector.Vector<[*]u8>
+// copy vector.counted<usize>
+fn counted<T>
+  parameter value
+    type name T
+  result: type name T
+  body: block
+    return
+      name value : usize

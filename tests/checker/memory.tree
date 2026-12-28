@@ -145,19 +145,13 @@ file
           expression
             call : void
               callee: name release : fn(?@Node)
-              call : ?@Node
-                callee: name take : void
-                unary & : ^?@Node
-                  field access .left : ?@Node
-                    name node : @Node
+              field access .left : ?@Node
+                name node : @Node
           expression
             call : void
               callee: name release : fn(?@Node)
-              call : ?@Node
-                callee: name take : void
-                unary & : ^?@Node
-                  field access .right : ?@Node
-                    name node : @Node
+              field access .right : ?@Node
+                name node : @Node
           expression
             call : void
               callee: name free : void

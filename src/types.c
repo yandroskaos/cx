@@ -441,3 +441,48 @@ void type_describe(Type const* const type, char* const buffer, size_t const size
     buffer[0] = '\0';
     describe_into(type, &writer);
 }
+
+static char const* joined(char const* const first, char const* const second)
+{
+    size_t const length = strlen(first) + strlen(second);
+    char* const text = arena_allocate(type_arena, length + 1);
+    strcpy(text, first);
+    strcat(text, second);
+    return text;
+}
+
+char const* type_mangle(Type const* const type)
+{
+    switch (type->kind)
+    {
+        case TYPE_POINTER: return joined(type->mark == TOKEN_CARET ? "Mut_" : type->mark == TOKEN_AT ? "Own_"
+                                                                                                     : "Ref_",
+                                         type_mangle(type->target));
+        case TYPE_NULLABLE: return joined("Opt_", type_mangle(type->target));
+        case TYPE_SLICE: return joined(type->mark == TOKEN_CARET ? "SliceMut_" : "Slice_", type_mangle(type->target));
+        case TYPE_ARRAY:
+        {
+            char prefix[32] = {0};
+            snprintf(prefix, sizeof prefix, "Array%llu_", (unsigned long long)type->length);
+            return joined(prefix, type_mangle(type->target));
+        }
+        case TYPE_FUNCTION:
+        {
+            char const* name = type->is_closure ? "Closure" : "Fn";
+            for (size_t index = 0; index < type->parameter_count; index++)
+            {
+                name = joined(joined(name, "_"), type_mangle(type->parameters[index]));
+            }
+            if (type->result->kind != TYPE_VOID)
+            {
+                name = joined(joined(name, "_to_"), type_mangle(type->result));
+            }
+            return type->fails != NULL ? joined(name, "_fails") : name;
+        }
+        case TYPE_STRUCT:
+        case TYPE_ENUM:
+        case TYPE_OPAQUE:
+        case TYPE_ERROR: return type->c_name;
+        default: return type->name;
+    }
+}

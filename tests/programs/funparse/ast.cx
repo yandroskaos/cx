@@ -91,7 +91,8 @@ pub fn add(parent: ^Node, child: ^Node)
     if parent.count == parent.children.length
     {
         let size: usize = if parent.children.length == 0 { 4 } else { parent.children.length * 2 };
-        let grown = if parent.children.length == 0 { new [size]?^Node } else { resize(unsafe { adopt(parent.children) }, size) };
+        var grown = if parent.children.length == 0 { new [size]?^Node } else { unsafe { adopt(parent.children) } };
+        resize(&grown, size);
         parent.children = leak(grown);
     }
     parent.children[parent.count] = child;

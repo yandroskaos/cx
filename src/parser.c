@@ -143,6 +143,7 @@ static Node* new_node(Parser const* const parser, NodeKind const kind, Position 
 }
 
 static Node* parse_type(Parser* const parser);
+static Node* parse_declaration_kind(Parser* const parser);
 static Node* parse_expression(Parser* const parser);
 static Node* parse_block(Parser* const parser, char const* const where);
 static Node* parse_statement(Parser* const parser);
@@ -1132,6 +1133,27 @@ static Node* parse_use(Parser* const parser)
 }
 
 static Node* parse_declaration(Parser* const parser)
+{
+    size_t const first_token = parser->position;
+    Node* const node = parse_declaration_kind(parser);
+    if (node->kind == NODE_TYPE_DECLARATION)
+    {
+        node->as.type_declaration.first_token = first_token;
+    }
+    if (node->kind == NODE_FUNCTION)
+    {
+        node->as.function.first_token = first_token;
+    }
+    return node;
+}
+
+Node* parse_again(Tokens const* const tokens, size_t const first_token, Arena* const arena)
+{
+    Parser parser = {.tokens = tokens, .position = first_token, .arena = arena, .in_head = false, .in_loop_head = false, .value = NULL};
+    return parse_declaration(&parser);
+}
+
+static Node* parse_declaration_kind(Parser* const parser)
 {
     bool const is_public = accept(parser, TOKEN_PUB);
     bool const is_export = accept(parser, TOKEN_EXPORT);

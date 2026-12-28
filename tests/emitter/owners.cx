@@ -39,7 +39,7 @@ fn release(b: ?@Box)
 {
     if b != null
     {
-        release(take(&b.next));
+        release(b.next);
         free(b);
     }
 }
@@ -103,7 +103,7 @@ fn loops(count: i32)
     {
         if held != null
         {
-            release(take(&held));
+            release(held);
         }
         held = new Box { value = 0, next = null };
     }
@@ -123,10 +123,10 @@ fn loops(count: i32)
 fn buffers() fails Error
 {
     var bytes := new [16]u8;
-    bytes = try resize(bytes, 32);
+    defer free(bytes);
+    try resize(&bytes, 32); // a failure leaves the old buffer, which the defer frees
     view: [*]u8 = bytes[0..4];
     total := view.length;
     copied := copy(view);
     defer free(copied);
-    free(bytes);
 }

@@ -209,6 +209,15 @@ static inline void cx_check_slice(size_t const start, size_t const end, size_t c
     }
 }
 
+// An owner written into a place that may still own: it must be empty (a bug otherwise, as an index out of bounds)
+static inline void cx_check_empty(bool const empty, char const* const where)
+{
+    if (!empty)
+    {
+        cx_fail(where, "this place still owns memory");
+    }
+}
+
 // equal(a, b): the same length and the same items (integers, bools, pointers or plain enums: no padding, no
 // floats, so their bytes say it)
 static inline bool cx_equal(void const* const a, size_t const a_length, void const* const b, size_t const b_length, size_t const size)
@@ -324,19 +333,17 @@ static inline void cx_free(void* const memory)
     }
 }
 
-// From old_count items to count, the new ones zeros; out of memory, the old items are freed (resize used them up)
+// From old_count items to count, the new ones zeros; out of memory, NULL, and the old items stay (still owned)
 static inline void* cx_try_resize(void* const items, size_t const old_count, size_t const count, size_t const size)
 {
     size_t bytes = 0;
     if (__builtin_mul_overflow(count == 0 ? 1 : count, size, &bytes))
     {
-        cx_free(items);
-        return NULL;
+        return NULL; // the old items stay where they are, still owned
     }
     unsigned char* const memory = realloc(items, bytes);
     if (memory == NULL)
     {
-        cx_free(items);
         return NULL;
     }
     if (count > old_count)

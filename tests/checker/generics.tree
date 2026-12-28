@@ -1,0 +1,312 @@
+file
+  type Vector<T>
+    struct
+      field items
+        slice [@]
+          type name T
+      field length
+        type name usize
+  type Pair<A, B>
+    struct
+      field first
+        type name A
+      field second
+        type name B
+  type Option<T>
+    enum
+      case some
+        type: type name T
+      case none
+  fn make<T>
+    result: type name Vector
+      type name T
+    body: block
+      return
+        struct literal Vector<...>
+          type argument: type name T
+          value items
+            new
+              length: integer 4
+              item: type name T
+          value length
+            integer 0
+  fn push<T>
+    parameter vector
+      pointer ^
+        type name Vector
+          type name T
+    parameter item
+      type name T
+    body: block
+      if
+        condition: binary ==
+          field access .length
+            name vector
+          field access .length
+            field access .items
+              name vector
+        then: block
+          let size
+            value: binary *
+              field access .length
+                field access .items
+                  name vector
+              integer 2
+          expression
+            call
+              callee: name resize
+              unary &
+                field access .items
+                  name vector
+              name size
+      assign =
+        index
+          field access .items
+            name vector
+          at: field access .length
+            name vector
+        name item
+      assign +=
+        field access .length
+          name vector
+        integer 1
+  fn first<A, B>
+    parameter pair
+      pointer *
+        type name Pair
+          type name A
+          type name B
+    result: type name A
+    body: block
+      return
+        field access .first
+          name pair
+  fn larger<T>
+    parameter a
+      type name T
+    parameter b
+      type name T
+    result: type name T
+    body: block
+      return
+        if
+          condition: binary >
+            name a
+            name b
+          then: block
+            value: name a
+          else: block
+            value: name b
+  fn main
+    body: block
+      var numbers
+        type: type name Vector
+          type name i32
+        value: call : Vector<i32>
+          callee: name make<i32> : fn() -> Vector<i32>
+      expression
+        call : void
+          callee: name push<i32> : fn(^Vector<i32>, i32)
+          unary & : ^Vector<i32>
+            name numbers : Vector<i32>
+          integer 5 : i32
+      expression
+        call : void
+          callee: name push<i32> : fn(^Vector<i32>, i32)
+          unary & : ^Vector<i32>
+            name numbers : Vector<i32>
+          integer 7 : i32
+      expression
+        call : void
+          callee: name free : void
+          field access .items : [@]i32
+            name numbers : Vector<i32>
+      let pair
+        value: struct literal Pair<...> : Pair<i32, u8>
+          type argument: type name i32
+          type argument: type name u8
+          value first
+            integer 1 : i32
+          value second
+            integer 2 : u8
+      let one
+        value: call : i32
+          callee: name first<i32, u8> : fn(*Pair<i32, u8>) -> i32
+          unary & : *Pair<i32, u8>
+            name pair : Pair<i32, u8>
+      let big
+        value: call : isize
+          callee: name larger<isize> : fn(isize, isize) -> isize
+          integer 3 : isize
+          integer 4 : isize
+      let wide
+        value: call : i64
+          callee: name larger<i64> : fn(i64, i64) -> i64
+          as : i64 = 3
+            integer 3 : i64
+            type: type name i64
+          integer 4 : i64
+      let some
+        value: call : Option<i32>
+          callee: field access .some : Option<i32>
+            type name Option
+              type name i32
+          integer 5 : i32
+      let none
+        value: field access .none : Option<[*]u8>
+          type name Option
+            slice [*]
+              type name u8
+      let pick
+        type: fn type
+          parameter
+            type name u8
+          parameter
+            type name u8
+          result: type name u8
+        value: name larger<u8> : fn(u8, u8) -> u8
+// copy Vector<i32>
+type Vector<T>
+  struct
+    field items
+      slice [@]
+        type name T
+    field length
+      type name usize
+// copy make<i32>
+fn make<T>
+  result: type name Vector
+    type name T
+  body: block
+    return
+      struct literal Vector<...> : Vector<i32>
+        type argument: type name T
+        value items
+          new : [@]i32
+            length: integer 4 : usize
+            item: type name T
+        value length
+          integer 0 : usize
+// copy push<i32>
+fn push<T>
+  parameter vector
+    pointer ^
+      type name Vector
+        type name T
+  parameter item
+    type name T
+  body: block
+    if
+      condition: binary == : bool
+        field access .length : usize
+          name vector : ^Vector<i32>
+        field access .length : usize
+          field access .items : [@]i32
+            name vector : ^Vector<i32>
+      then: block
+        let size
+          value: binary * : usize
+            field access .length : usize
+              field access .items : [@]i32
+                name vector : ^Vector<i32>
+            integer 2 : usize
+        expression
+          call : void
+            callee: name resize : void
+            unary & : ^[@]i32
+              field access .items : [@]i32
+                name vector : ^Vector<i32>
+            name size : usize
+    assign =
+      index : i32
+        field access .items : [@]i32
+          name vector : ^Vector<i32>
+        at: field access .length : usize
+          name vector : ^Vector<i32>
+      name item : i32
+    assign +=
+      field access .length : usize
+        name vector : ^Vector<i32>
+      integer 1 : usize
+// copy Pair<i32, u8>
+type Pair<A, B>
+  struct
+    field first
+      type name A
+    field second
+      type name B
+// copy first<i32, u8>
+fn first<A, B>
+  parameter pair
+    pointer *
+      type name Pair
+        type name A
+        type name B
+  result: type name A
+  body: block
+    return
+      field access .first : i32
+        name pair : *Pair<i32, u8>
+// copy larger<isize>
+fn larger<T>
+  parameter a
+    type name T
+  parameter b
+    type name T
+  result: type name T
+  body: block
+    return
+      if : isize
+        condition: binary > : bool
+          name a : isize
+          name b : isize
+        then: block : isize
+          value: name a : isize
+        else: block : isize
+          value: name b : isize
+// copy larger<i64>
+fn larger<T>
+  parameter a
+    type name T
+  parameter b
+    type name T
+  result: type name T
+  body: block
+    return
+      if : i64
+        condition: binary > : bool
+          name a : i64
+          name b : i64
+        then: block : i64
+          value: name a : i64
+        else: block : i64
+          value: name b : i64
+// copy Option<i32>
+type Option<T>
+  enum
+    case some
+      type: type name T
+    case none
+// copy Option<[*]u8>
+type Option<T>
+  enum
+    case some
+      type: type name T
+    case none
+// copy larger<u8>
+fn larger<T>
+  parameter a
+    type name T
+  parameter b
+    type name T
+  result: type name T
+  body: block
+    return
+      if : u8
+        condition: binary > : bool
+          name a : u8
+          name b : u8
+        then: block : u8
+          value: name a : u8
+        else: block : u8
+          value: name b : u8

@@ -1,0 +1,1 @@
+tests/checker/error-owner-item-new.cx:2:29: error: an owner kept as an item is ?@T (an item can be emptied): ?@Box

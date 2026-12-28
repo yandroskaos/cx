@@ -1,0 +1,1 @@
+tests/checker/error-owner-array.cx:2:32: error: an array's items don't own, for now: a [@]?@T does

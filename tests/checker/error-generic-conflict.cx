@@ -1,0 +1,2 @@
+fn larger<T>(a: T, b: T) -> T { return if a > b { a } else { b }; }
+fn main() { let x = larger(1 as i32, 2 as i64); }

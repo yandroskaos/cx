@@ -21,7 +21,7 @@ fn main() -> u8
         if length == buffer.length
         {
             let size = buffer.length * 2;
-            buffer = resize(buffer, size);
+            resize(&buffer, size);
         }
         let read = fread(buffer[length..].items, 1, buffer.length - length, stdin);
         if read == 0

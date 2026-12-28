@@ -1,0 +1,1 @@
+tests/checker/error-move-out-of-at.cx:2:33: error: an @ behind a pointer has no empty value to leave: replace(p, other)

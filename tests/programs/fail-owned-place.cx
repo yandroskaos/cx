@@ -1,0 +1,15 @@
+// An owner written into an item that still owns: the checker can't know it, so the program stops when it runs
+type Box = struct { value: i64; };
+
+fn put(boxes: [^]?@Box, at: usize, box: @Box)
+{
+    boxes[at] = box;
+}
+
+fn main()
+{
+    var boxes = new [2]?@Box;
+    defer free(boxes);
+    put(boxes, 0, new Box { value = 1 });
+    put(boxes, 0, new Box { value = 2 });  // boxes[0] still owns the first
+}

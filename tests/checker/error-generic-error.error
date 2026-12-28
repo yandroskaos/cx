@@ -1,0 +1,1 @@
+tests/checker/error-generic-error.cx:1:1: error: an error set has no type parameters

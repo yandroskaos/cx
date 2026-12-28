@@ -1,0 +1,2 @@
+use vector;
+fn main() { let x = vector.counted(1); }
