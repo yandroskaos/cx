@@ -1,0 +1,2 @@
+(clause [(item l) (item n) (item count2)] => [n 3 % (-> (item i)) l i get 1 + (-> (item v)) l i v set])
+(clause [(item pair)] => [1 2 (-> (item a) (item b :number)) (list 1 (-> (item x)) x) (-> (item =(list (item y)))) (object (p= 3)) (-> (item =(object (item p)))) (block x (-> (item 'f)) f)])

@@ -1,0 +1,37 @@
+// equal(a, b) compares slices by contents: each slice once (a literal or a call held first); a try whose value
+// isn't used is only its call and its check
+type Problem = error { missing };
+
+fn word() -> [*]u8
+{
+    return "word";
+}
+
+fn same(a: [*]u8, b: [^]u8) -> bool
+{
+    return equal(a, b);
+}
+
+fn is_true(text: [*]u8) -> bool
+{
+    return equal(text, "true");
+}
+
+fn twice(values: [*]i32) -> bool
+{
+    return equal(values, values) && equal(word(), "word");
+}
+
+fn find(text: [*]u8) -> i32 fails Problem
+{
+    if text.length == 0
+    {
+        return missing;
+    }
+    return 1;
+}
+
+fn check(text: [*]u8) fails Problem
+{
+    try find(text);
+}

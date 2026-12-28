@@ -1,0 +1,1 @@
+line 1, column 23: Syntax error: every clause of a function with several clauses needs '=>', found '}'

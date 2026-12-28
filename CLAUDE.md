@@ -54,4 +54,7 @@ and a `.h` per module and every type in `cx.h` (tests in `tests/modules/NAME/`; 
 `store/` build and run). A `fn` fits where a `closure` is expected, through adapters
 (`tests/programs/adapters.cx`). Milestone 5 is agreed and done: fun-lang's lexer, ported (`tests/programs/funlex/`), prints what
 the original prints (on its prelude, `edges.in`, and all 66 `.fun` files of fun-lang); what the port found is in
-DECISIONS.md. Next: agree on milestone 6. The rest of `design/SKETCH.md` is still a proposal.
+DECISIONS.md. Milestone 6 is agreed and done: fun-lang's parser, ported
+(`tests/programs/funparse/`), prints what fun-parse prints (on fun's parser tests and design sketches, and every
+`.fun` file of fun-lang); `equal` is written, and extern opaque types are one type across modules. Next: agree on
+milestone 7. The rest of `design/SKETCH.md` is still a proposal.

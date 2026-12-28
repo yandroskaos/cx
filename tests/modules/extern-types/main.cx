@@ -1,0 +1,13 @@
+// An opaque type C declares is the same type in every module that declares it: main's FILE is output's
+use output;
+
+extern "stdio.h"
+{
+    type FILE;
+    let stdout: ^FILE;
+}
+
+fn main()
+{
+    output.line(stdout, "hello");
+}

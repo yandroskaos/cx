@@ -73,7 +73,8 @@ for f in tests/programs/*.cx; do
     fi
 done
 # Each tests/programs/NAME/main.cx is a program of several files: built into build/programs/NAME/, then run with
-# each X.in of its folder as stdin, which must print X.out (or with nothing, printing main.out)
+# each X.in of its folder as stdin, which must print X.out (or with nothing, printing main.out); an error-X.in
+# must exit with 1
 for f in tests/programs/*/main.cx; do
     folder=$(dirname "$f")
     name=build/programs/$(basename "$folder")
@@ -87,7 +88,9 @@ for f in tests/programs/*/main.cx; do
         expected="${input%.in}.out"
         [ "$input" = /dev/null ] && expected="$folder/main.out"
         "$name/program" < "$input" > "$out_file" 2> "$error_file"; status=$?
-        if [ "$status" -eq 0 ] && [ "$(tr -d '\r' < "$out_file")" = "$(tr -d '\r' < "$expected")" ]; then
+        want=0
+        case "$(basename "$input")" in error-*) want=1 ;; esac
+        if [ "$status" -eq "$want" ] && [ "$(tr -d '\r' < "$out_file")" = "$(tr -d '\r' < "$expected")" ]; then
             pass=$((pass+1))
         else
             echo "FAIL $f with $input (exit $status)"; sed 's/^/    /' "$error_file"; tr -d '\r' < "$out_file" | diff - "$expected" | head -10 | sed 's/^/    /'; fail=$((fail+1))

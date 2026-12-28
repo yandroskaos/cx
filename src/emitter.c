@@ -218,6 +218,20 @@ static bool is_named(Token const* const token, char const* const text)
     return token->length == strlen(text) && memcmp(token->text, text, token->length) == 0;
 }
 
+// Whether C text is a name alone: a temporary, a variable
+static bool is_identifier(char const* const text)
+{
+    for (char const* at = text; *at != '\0'; at++)
+    {
+        bool const letter = (*at >= 'a' && *at <= 'z') || (*at >= 'A' && *at <= 'Z') || *at == '_';
+        if (!letter && !(at > text && *at >= '0' && *at <= '9'))
+        {
+            return false;
+        }
+    }
+    return text[0] != '\0';
+}
+
 static void grow(void** const items, size_t* const capacity, size_t const count, size_t const size)
 {
     if (count == *capacity)
@@ -1989,6 +2003,16 @@ static Emitted emit_builtin(Emitter* const emitter, Node const* const node)
         finish_success(emitter, &failing);
         return failing_value(&failing);
     }
+    if (is_builtin(node, "equal"))
+    {
+        // Each slice once, by its name (or a temporary's): its items and its length
+        Node const* const operands[2] = {first, arguments->items[1]};
+        Emitted results[2] = {0};
+        emit_operands(emitter, operands, 2, results);
+        char const* const left = is_identifier(results[0].text) ? results[0].text : hoist(emitter, first->type, results[0]).text;
+        char const* const right = is_identifier(results[1].text) ? results[1].text : hoist(emitter, operands[1]->type, results[1]).text;
+        return emitted(format(emitter, "cx_equal(%s.items, %s.length, %s.items, %s.length, sizeof *%s.items)", left, left, right, right, left), LEVEL_POSTFIX);
+    }
     if (is_builtin(node, "free"))
     {
         Emitted const value = emit_value(emitter, first);
@@ -2903,7 +2927,8 @@ static void emit_statement(Emitter* const emitter, Node const* const node)
             emitter->prelude = &prelude;
             Emitted const value = emit_value(emitter, node->as.expression_statement.expression);
             flush_prelude(emitter, &prelude);
-            if (value.text != NULL)
+            // A value whose work is done already (a try's result, in its temporary) isn't a statement of its own
+            if (value.text != NULL && !is_identifier(value.text))
             {
                 line(emitter, "%s;", value.text);
             }

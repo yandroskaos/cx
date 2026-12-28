@@ -209,6 +209,13 @@ static inline void cx_check_slice(size_t const start, size_t const end, size_t c
     }
 }
 
+// equal(a, b): the same length and the same items (integers, bools, pointers or plain enums: no padding, no
+// floats, so their bytes say it)
+static inline bool cx_equal(void const* const a, size_t const a_length, void const* const b, size_t const b_length, size_t const size)
+{
+    return a_length == b_length && (a_length == 0 || memcmp(a, b, a_length * size) == 0);
+}
+
 // Memory: owners are malloc'd. Built with -DCX_COUNT_ALLOCATIONS, the program counts its live allocations and,
 // at exit, fails if any is left (the tests prove everything is freed). The cx_try_ forms give NULL when out of
 // memory; the others stop the program.

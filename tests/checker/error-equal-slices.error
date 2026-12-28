@@ -1,0 +1,1 @@
+tests/checker/error-equal-slices.cx:1:37: error: equal takes slices (an array's are a[..]), not i32

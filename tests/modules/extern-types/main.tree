@@ -1,0 +1,45 @@
+// module main
+file
+  use output
+  extern "stdio.h"
+    type FILE opaque
+    let stdout
+      type: pointer ^
+        type name FILE
+  fn main
+    body: block
+      expression
+        call : void
+          callee: name output.line : fn(^FILE, *c_char)
+          name stdout : ^FILE
+          string "hello" : *c_char
+// module output
+file
+  extern "stdio.h"
+    type FILE opaque
+    fn fputs
+      parameter text
+        pointer *
+          type name c_char
+      parameter stream
+        pointer ^
+          type name FILE
+      result: type name c_int
+  fn line pub
+    parameter stream
+      pointer ^
+        type name FILE
+    parameter text
+      pointer *
+        type name c_char
+    body: block
+      expression
+        call : c_int
+          callee: name fputs : fn(*c_char, ^FILE) -> c_int
+          name text : *c_char
+          name stream : ^FILE
+      expression
+        call : c_int
+          callee: name fputs : fn(*c_char, ^FILE) -> c_int
+          string "\n" : *c_char
+          name stream : ^FILE

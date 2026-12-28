@@ -1,0 +1,4 @@
+(clause [(item n) (item adder)] => [(func ([(item x)] => [x n +]))])
+(clause [(item ops) (item compile)] => [(block ops ...)])
+(clause [(item =(block items ...)) (item decompile)] => [items])
+(clause [(item main)] => [(list 1 '+) compile show 5 (list 1 '+) compile . show (block 2 sq) decompile show])

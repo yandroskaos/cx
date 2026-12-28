@@ -1,0 +1,1 @@
+(clause [(item p) (item mv)] => [(object (x= 1) (spread p) (y= 2) (spread q))])

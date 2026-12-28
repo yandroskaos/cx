@@ -1,0 +1,7 @@
+(clause [(item =true) (item then) (item _) (item if)] => [then .])
+(clause [(item =false) (item _) (item else) (item if)] => [else .])
+(clause [(item =(list)) (item _) (item filter)] => [(list)])
+(clause [(item =(list (item x) (... (item xs)))) (item fn) (item filter)] => [x fn . (block (list x xs fn filter ...)) (block xs fn filter) if])
+(clause [(item =(list (item x) (... (item xs)))) (item fn) (item filter2)] => [x fn . (func ([(item =true)] => [(list x xs fn filter2 ...)]) ([(item =false)] => [xs fn filter2])) .])
+(clause [(item =(list)) (item _) (item filter2)] => [(list)])
+(clause [(item mainB)] => [(list 1 2 3 4) (func ([(item n)] => [n 2 % 0 ==])) filter show (list 1 2 3 4) (block 2 % 0 ==) filter show (list 1 '+) show])

@@ -1103,6 +1103,45 @@ corner (`-1` and `- 1`, `3.5` and `3.`, `.x` `.` `...`, quoted names, tags, nest
 4. **Later**: leaving out a check the code has made already (`at < length` before `source[at]`), which needs facts about
    indices in the checker.
 
+### The sixth milestone (2026-12-28)
+
+A port of fun-lang's parser (`c/parser.c`, `ast.c`, `ast.h`, and `main.c` as fun-parse): `tests/programs/funparse/`
+with `lexer.cx`, `ast.cx`, `parser.cx` and `main.cx`, as fun-lang splits it. It must print what fun-parse prints: on
+fun-lang's 23 parser tests (`tests/*.fun` and their `.out`, the `error-` ones too) and on every design sketch
+(`design/*.fun`, the expected output made once by fun-parse).
+
+1. **The tree is never freed, as in fun's C, and Cx says so**: `node_new` is `leak(new Node { ... })` (a `^Node`; `leak`
+   is safe), and `node_add` grows the children by adopting, resizing and leaking them again: `adopt` in one `unsafe`,
+   the port's only one (the count of allocations still meets, as `leak` takes them off it). Why: a faithful port; a
+   pool with indices would change the code's shape. It's the evidence for a generic list and owners in collections.
+2. **`longjmp` becomes `fails SyntaxError`**, with `try` on every parse call; the message is printed where the error is
+   found, as in the C.
+3. **`error_at(parser, token, expected)` takes the message without its `found '...'` part**, which callers build from
+   pieces (`expect_char` passes its character as a one-byte slice): no variadic Cx functions, no formatting.
+4. **The ported `Token` has the index it starts at, `at: usize`**: what C's pointer arithmetic becomes.
+5. **A node's text is a view of the source**, which lives as long as the tree; an empty one is C's NULL.
+6. **`main` reads stdin**, as funlex does, and prints the tree, or the syntax error and exits with 1 (`-> u8`). A folder
+   program's `error-*.in` must exit with 1.
+7. **`lexer.cx` is copied into `funparse/` for now**: the first need for libraries outside the root's folder.
+8. **Later**: generics (a list that grows), owners in collections, formatting; the port shows what their lack costs.
+
+### Found porting the parser (2026-12-28)
+
+1. **An opaque type C declares is the same type in every module that declares it**, by its C name: `main`'s
+   `type FILE;` and `ast`'s are one type, so `ast.print(out, node)` takes its stream as fun's C does
+   (`tests/modules/extern-types`). An extern `struct` or `enum` in two modules would need their fields compared:
+   later, when it's needed.
+2. **`equal(a, b)`, decided with slices, is written**: slices of integers, bools, pointers or plain enums, compared with
+   `memcmp` (`cx_equal` in `cx.h`); not floats, which `memcmp` gets wrong (`-0.0`, NaN). A string literal works on
+   either side; each slice is used once, by its name or a temporary's.
+3. **A `try` whose value isn't used is only its call and its check**: the emitter wrote the temporary as a statement
+   with no effect, which gcc refuses.
+4. **As decided, and fine in real code**: a `[2]Token` can't be zeros (a token holds views), so its tokens are given; a
+   null check through a pointer is lost across a call, so the field goes in a local first; `type` is a keyword, so
+   C's parameter `type` is `written`.
+5. **Later**: an error site takes two lines (`report(...); return syntax;`), as an error set isn't a value's type yet;
+   and the lexer is still a copy of funlex's, until libraries outside the root's folder.
+
 ## Open
 
 - Implementation: a fallback for overflow checks where there are no gcc/clang builtins (C23's `ckd_add`, or emitted

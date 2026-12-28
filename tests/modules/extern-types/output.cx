@@ -1,0 +1,11 @@
+extern "stdio.h"
+{
+    type FILE;
+    fn fputs(text: *c_char, stream: ^FILE) -> c_int;
+}
+
+pub fn line(stream: ^FILE, text: *c_char)
+{
+    fputs(text, stream);
+    fputs("\n", stream);
+}

@@ -103,6 +103,7 @@ static void complete_enum(Checker* const checker, Type const* const type);
 static void forbid_closure(Type const* const type, Position const position);
 static void fill_fields(Checker* const checker, Type* const writable, Nodes const* const fields);
 static void check_fits(Node const* const node, __int128 const value, Type const* const type);
+static Type const* default_type(Node const* const node, Type const* const type);
 
 // Names and messages
 
@@ -185,7 +186,7 @@ static Symbol* lookup(Checker const* const checker, Token const* const name)
 
 static bool is_builtin_function(Token const* const name)
 {
-    static char const* const names[] = {"free", "resize", "take", "replace", "copy", "leak", "slice", "from_c_string", "unchecked", "adopt"};
+    static char const* const names[] = {"free", "resize", "take", "replace", "copy", "equal", "leak", "slice", "from_c_string", "unchecked", "adopt"};
     for (size_t index = 0; index < sizeof names / sizeof names[0]; index++)
     {
         if (is_named(name, names[index]))
@@ -2266,7 +2267,7 @@ static Type const* check_builtin(Checker* const checker, Node* const node, bool 
     }
     Nodes const* const arguments = &node->as.call.arguments;
     char text[TEXT_SIZE] = {0};
-    size_t const count = is_named(name, "resize") || is_named(name, "replace") ? 2 : 1;
+    size_t const count = is_named(name, "resize") || is_named(name, "replace") || is_named(name, "equal") ? 2 : 1;
     if (arguments->length != count)
     {
         report_error(node->position, "%.*s takes %zu argument%s", (int)name->length, name->text, count, count == 1 ? "" : "s");
@@ -2281,6 +2282,29 @@ static Type const* check_builtin(Checker* const checker, Node* const node, bool 
     if (!allocates && handled)
     {
         report_error(node->position, "%.*s can't fail: no try or catch", (int)name->length, name->text);
+    }
+    if (is_named(name, "equal"))
+    {
+        // equal(a, b): slices of the same items, compared by contents (a string literal is a [*]u8)
+        Type const* type = check_operand(checker, first, NULL);
+        if (is_untyped(type))
+        {
+            convert(first, default_type(first, type));
+            type = first->type;
+        }
+        if (type->kind != TYPE_SLICE)
+        {
+            report_error(first->position, "equal takes slices (an array's are a[..]), not %s", describe(type, text));
+        }
+        Type const* const item = type->target;
+        bool const scalar = item->kind == TYPE_INTEGER || item->kind == TYPE_BOOL || item->kind == TYPE_POINTER || (item->kind == TYPE_ENUM && !has_data(item));
+        if (!scalar)
+        {
+            report_error(first->position, "equal compares slices of integers, bools, pointers or plain enums, not of %s", describe(item, text));
+        }
+        check_value(checker, arguments->items[1], slice_type(TOKEN_STAR, item));
+        node->type = builtin.bool_type;
+        return node->type;
     }
     if (is_named(name, "free"))
     {
@@ -4930,6 +4954,24 @@ static Type* qualified(Checker* const checker, Type* const type, bool const in_e
     return type;
 }
 
+// An opaque type C declares (FILE), as another module's extern block has it already: the same type in every
+// module, by its C name
+static Type const* extern_opaque(Checker const* const checker, Token const* const name)
+{
+    for (size_t index = 0; index < checker->program->count; index++)
+    {
+        Module const* const module = checker->program->modules[index];
+        for (Symbol const* symbol = module->globals->symbols; module != checker->module && symbol != NULL; symbol = symbol->next)
+        {
+            if (symbol->kind == SYMBOL_TYPE && symbol->is_extern && symbol->type != NULL && symbol->type->kind == TYPE_OPAQUE && same_name(symbol->name, name))
+            {
+                return symbol->type;
+            }
+        }
+    }
+    return NULL;
+}
+
 static void collect(Checker* const checker, Node* const declaration, bool const in_extern)
 {
     switch (declaration->kind)
@@ -4941,7 +4983,8 @@ static void collect(Checker* const checker, Node* const declaration, bool const 
             Node const* const type = declaration->as.type_declaration.type;
             if (type == NULL)
             {
-                symbol->type = qualified(checker, named_type(TYPE_OPAQUE, declaration->as.type_declaration.name, declaration), in_extern);
+                Type const* const known = in_extern ? extern_opaque(checker, declaration->as.type_declaration.name) : NULL;
+                symbol->type = known != NULL ? known : qualified(checker, named_type(TYPE_OPAQUE, declaration->as.type_declaration.name, declaration), in_extern);
                 symbol->resolution = RESOLUTION_DONE;
             }
             else if (type->kind == NODE_ERROR_TYPE)

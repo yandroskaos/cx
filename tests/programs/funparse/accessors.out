@@ -1,0 +1,7 @@
+(clause [(item p) (item norm2)] => [p .x p .x * p .y p .y * +])
+(clause [(item p) (item getPosX)] => [p .pos .x])
+(clause [(item points) (item xs)] => [points '.x map])
+(clause [(item f) (item g) (item apply2)] => [f . g .])
+(clause [(item o) (item v) (item setPosX)] => [(object (spread o) (pos= (object o .pos ... (x= v))))])
+(clause [(item =(object (item x) (... (item _)))) (item getX)] => [x])
+(decl [(item 'setX :(tfunc [(tobject (... (item r))) b] => [(tobject (item x :b) (... (item r)))]))])

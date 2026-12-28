@@ -1,0 +1,8 @@
+(decl [(item '+ :(tfunc [number number] => [number]) =(object (item =#native) (item name ="add")))])
+(decl [(item '+ :(tfunc [string string] => [string]) =(object (item =#native) (item name ="concat")))])
+(decl [(item '- :(tfunc [number number] => [number]) =(object (item =#native) (item name ="sub")))])
+(decl [(item 'show :(tfunc [any] => [(group)]) =(object (item =#native) (item name ="show")))])
+(decl [(item 'sqrt :(tfunc [number] => [number]) =(object (item =#native) (item lib ="libm") (item name ="sqrt")))])
+(decl [(item vec :type =(tobject (item =#vec) (item x :number) (item y :number)))])
+(clause [(item =(object (item =#vec) (item x =a) (item y =b))) (item =(object (item =#vec) (item x =c) (item y =d))) (item +)] => [(object #vec (x= a c +) (y= b d +))])
+(clause [(item main)] => [(object #vec (x= 1) (y= 2)) (object #vec (x= 3) (y= 4)) + show 16 sqrt show])

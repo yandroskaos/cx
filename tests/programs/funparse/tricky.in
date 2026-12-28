@@ -1,0 +1,14 @@
+n sign => n {0 => "zero" ; m:number => m 0 < {"negative"} {"positive"} if} . ;
+l=[x rest...] withFirst => l x ;
+(x=p) (x=q) addX => p q + ;
+a:t b:u swap:<u t>=> b a ;
+x drop:<> => ;
+tree<t>:type = #leaf | (#node v:t l:tree<t> r:tree<t>) ;
+'mapMaybe : {maybe<a> {a => b} => maybe<b>} ;
+xx:tree<maybe<t>> f => xx ;
+'sqrt : {number => number} = (#native lib="libm" name="sqrt") ;
+(#vec x=a y=b) (#vec x=c y=d) + => (#vec x= a c +  y= b d +) ;
+[x xs...] fn map => [x fn .  xs fn map...] ;
+main2 => 4 :{number => number}={x => x 1 +} . show ;
+a b < => a b - 0 < ;
+x:number|string describe => x show ;

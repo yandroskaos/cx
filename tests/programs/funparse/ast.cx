@@ -1,0 +1,271 @@
+// The syntax tree of fun (fun-lang's c/ast.h and ast.c, ported). One Node type for everything: a kind, an
+// optional text (a name, a literal as written), and up to two named children (first, second) plus a list
+// (children). The comments below say which of them each kind uses. Printing a tree gives S-expressions (what
+// fun-parse shows, and what fun's parser tests compare against).
+
+extern "stdio.h"
+{
+    type FILE;
+    fn fprintf(stream: ^FILE, format: *c_char, ...) -> c_int;
+    fn fputs(text: *c_char, stream: ^FILE) -> c_int;
+}
+
+pub type NodeKind = enum
+{
+    // Top level
+    program;          // children: clauses and declarations
+    clause;           // head => body ;      first: head (sequence of items), second: body (sequence)
+    declaration;      // head ;              first: head (sequence of items): a signature, a type, an alias, native code
+
+    sequence;         // children: a sequence (items, expressions or types)
+
+    // Patterns (heads)
+    item;             // name:type=value     text: the name (or none); first: type; second: value; parameters: generic parameters
+    repeat;           // p...                first: the repeated pattern (or type)
+
+    // Literals and words, in patterns and bodies
+    name;             // a name or an operator: in a body, a variable or a call
+    quoted_name;      // 'name: a function, operator or accessor as a value
+    access;           // .x: reads the field x of the object on top
+    tag;              // #name
+    number;
+    string;
+    boolean;
+    any;              // _
+
+    // Structures: patterns in heads, builders in bodies
+    list;             // children: items (patterns) or expressions (builder)
+    object;           // children: items (patterns) or fields and expressions (builder)
+    field;            // key= code, in an object builder: text: the key; children: the code
+
+    // Bodies
+    spread;           // ... in a body; in an object builder, name... spreads an object: first: the name
+    function;         // {...} with clauses: children: function clauses
+    function_clause;  // patterns => body    first: patterns (sequence); second: body (sequence)
+    block;            // {...} without =>: code with no inputs; children: the code
+    typed;            // :type=value in a body (a typed anonymous literal): first: type; second: value
+    bind;             // -> p  or  -> <p q>: binds values from the stack, until the end of the body or bracket; children: items
+
+    // Types
+    type_name;        // number, a, tree<t>  text: the name; children: type arguments
+    type_list;        // [t...], [t u]       children: types (repeat for t...)
+    type_object;      // (k:t ...)           children: items
+    type_function;    // {ins => outs}       first: inputs (sequence); second: outputs (sequence)
+    type_group;       // <u t>               children: types
+    type_union;       // t | u               children: types
+    type_literal;     // a literal used as a type: #red, 0, "x"   first: the literal
+};
+
+pub type Node = struct
+{
+    kind: NodeKind;
+    text: [*]u8;           // a name, a key, or a literal as written, a view of the source; empty when the kind has none
+    line: i32;
+    column: i32;
+    first: ?^Node;
+    second: ?^Node;
+    children: [^]?^Node;   // as many as there's room for: count of them are in use
+    count: usize;
+    parameters: ?^Node;    // item: generic parameters, as in tree<t>:type
+};
+
+// Nodes live until the program exits: a parser run is short, so nothing is freed (leak says so).
+
+// An empty node of a kind, at a position in the source; its other fields start empty
+pub fn make(kind: NodeKind, line: i32, column: i32) -> ^Node
+{
+    return leak(new Node { kind = kind, text = "", line = line, column = column, first = null, second = null, children = [], count = 0, parameters = null });
+}
+
+// A node with a token's text
+pub fn with_text(kind: NodeKind, text: [*]u8, line: i32, column: i32) -> ^Node
+{
+    let node = make(kind, line, column);
+    node.text = text;
+    return node;
+}
+
+// Appends a child, doubling the room when it's full
+pub fn add(parent: ^Node, child: ^Node)
+{
+    if parent.count == parent.children.length
+    {
+        let size: usize = if parent.children.length == 0 { 4 } else { parent.children.length * 2 };
+        let grown = if parent.children.length == 0 { new [size]?^Node } else { resize(unsafe { adopt(parent.children) }, size) };
+        parent.children = leak(grown);
+    }
+    parent.children[parent.count] = child;
+    parent.count += 1;
+}
+
+fn put(out: ^FILE, text: [*]u8)
+{
+    fprintf(out, "%.*s", text.length as c_int, text.items);
+}
+
+// The children, each after a space
+fn print_children(out: ^FILE, node: *Node)
+{
+    for index in 0..node.count
+    {
+        fputs(" ", out);
+        print(out, node.children[index]);
+    }
+}
+
+// (label child child ...)
+fn print_list(out: ^FILE, label: *c_char, node: *Node)
+{
+    fprintf(out, "(%s", label);
+    print_children(out, node);
+    fputs(")", out);
+}
+
+// Prints a node as an S-expression, on one line
+pub fn print(out: ^FILE, given: ?*Node)
+{
+    if given == null
+    {
+        fputs("nil", out);
+        return;
+    }
+    let node: *Node = given;
+    match node.kind
+    {
+        program
+        {
+            for index in 0..node.count
+            {
+                print(out, node.children[index]);
+                fputs("\n", out);
+            }
+        }
+        clause
+        {
+            fputs("(clause ", out);
+            print(out, node.first);
+            fputs(" => ", out);
+            print(out, node.second);
+            fputs(")", out);
+        }
+        declaration
+        {
+            fputs("(decl ", out);
+            print(out, node.first);
+            fputs(")", out);
+        }
+        sequence
+        {
+            fputs("[", out);
+            for index in 0..node.count
+            {
+                if index > 0
+                {
+                    fputs(" ", out);
+                }
+                print(out, node.children[index]);
+            }
+            fputs("]", out);
+        }
+        item
+        {
+            fputs("(item", out);
+            if node.text.length > 0
+            {
+                fputs(" ", out);
+                put(out, node.text);
+            }
+            let parameters = node.parameters;
+            if parameters != null
+            {
+                fputs(" <", out);
+                print_children(out, parameters);
+                fputs(" >", out);
+            }
+            if node.first != null
+            {
+                fputs(" :", out);
+                print(out, node.first);
+            }
+            if node.second != null
+            {
+                fputs(" =", out);
+                print(out, node.second);
+            }
+            fputs(")", out);
+        }
+        repeat
+        {
+            fputs("(... ", out);
+            print(out, node.first);
+            fputs(")", out);
+        }
+        name, quoted_name, access, tag, number, string, boolean { put(out, node.text); }
+        any { fputs("_", out); }
+        list { print_list(out, "list", node); }
+        object { print_list(out, "object", node); }
+        field
+        {
+            fputs("(", out);
+            put(out, node.text);
+            fputs("=", out);
+            print_children(out, node);
+            fputs(")", out);
+        }
+        spread
+        {
+            if node.first != null
+            {
+                fputs("(spread ", out);
+                print(out, node.first);
+                fputs(")", out);
+            }
+            else
+            {
+                fputs("...", out);
+            }
+        }
+        function { print_list(out, "func", node); }
+        function_clause
+        {
+            fputs("(", out);
+            print(out, node.first);
+            fputs(" => ", out);
+            print(out, node.second);
+            fputs(")", out);
+        }
+        block { print_list(out, "block", node); }
+        bind { print_list(out, "->", node); }
+        typed
+        {
+            fputs("(typed :", out);
+            print(out, node.first);
+            fputs(" =", out);
+            print(out, node.second);
+            fputs(")", out);
+        }
+        type_name
+        {
+            put(out, node.text);
+            if node.count > 0
+            {
+                fputs("<", out);
+                print_children(out, node);
+                fputs(" >", out);
+            }
+        }
+        type_list { print_list(out, "tlist", node); }
+        type_object { print_list(out, "tobject", node); }
+        type_function
+        {
+            fputs("(tfunc ", out);
+            print(out, node.first);
+            fputs(" => ", out);
+            print(out, node.second);
+            fputs(")", out);
+        }
+        type_group { print_list(out, "group", node); }
+        type_union { print_list(out, "union", node); }
+        type_literal { print(out, node.first); }
+    }
+}

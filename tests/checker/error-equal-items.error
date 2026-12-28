@@ -1,0 +1,1 @@
+tests/checker/error-equal-items.cx:1:51: error: equal compares slices of integers, bools, pointers or plain enums, not of f64
