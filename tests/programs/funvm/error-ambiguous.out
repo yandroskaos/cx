@@ -1,0 +1,1 @@
+line 3, column 15: Runtime error: amb is ambiguous for [1 2]: the clauses at line 1, line 2 all match

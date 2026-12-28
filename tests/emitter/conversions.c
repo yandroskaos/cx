@@ -151,6 +151,7 @@ static int32_t read_pointers(int32_t const* const* const p)
 
 static void opaque(void const* const p)
 {
+    (void)p;
 }
 
 static void conversions(Point point, SliceMut_i32 const items, Slice_SliceMut_i32 const rows, int32_t** const pp, Point* const maybe)

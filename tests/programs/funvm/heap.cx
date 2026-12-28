@@ -301,7 +301,7 @@ fn index_put(index: [^]u32, key: *names.Name, field: u32)
 }
 
 // Builds the index again from the fields, or drops it when the object is small enough to search in order
-fn reindex(object: ^Object)
+pub fn reindex_object(object: ^Object)
 {
     free(object.index);
     if object.count <= object_linear_limit
@@ -362,7 +362,7 @@ pub fn append(object: ^Object, key: *names.Name, value: Value)
     }
     else if object.count > object_linear_limit
     {
-        reindex(object); // the first index, or a bigger one
+        reindex_object(object); // the first index, or a bigger one
     }
 }
 
@@ -518,7 +518,7 @@ pub type Reference = enum
 
 
 // Adds what a value points to, if it points to anything: numbers, booleans and tags live in the value itself
-fn work_value(work: ^vector.Vector<Reference>, value: Value)
+pub fn add_value(work: ^vector.Vector<Reference>, value: Value)
 {
     match value
     {
@@ -548,7 +548,7 @@ fn trace(reference: Reference, work: ^vector.Vector<Reference>)
             {
                 for index in 0..list.end
                 {
-                    work_value(work, list.items[index as usize]);
+                    add_value(work, list.items[index as usize]);
                 }
             }
         }
@@ -557,7 +557,7 @@ fn trace(reference: Reference, work: ^vector.Vector<Reference>)
             let object = reference.object;
             for index in 0..object.count
             {
-                work_value(work, object.fields[index as usize].value);
+                add_value(work, object.fields[index as usize].value);
             }
         }
         function
@@ -573,7 +573,7 @@ fn trace(reference: Reference, work: ^vector.Vector<Reference>)
             let environment = reference.environment;
             for index in 0..environment.count
             {
-                work_value(work, *slot_at(environment, index)); // unbound: not a heap kind
+                add_value(work, *slot_at(environment, index)); // unbound: not a heap kind
             }
             let parent = environment.parent;
             if parent != null

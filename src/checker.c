@@ -1507,16 +1507,36 @@ static uint64_t constant_length(Checker* const checker, Node* const node)
 
 // An item that owns has an empty value (null, []), so a slice's spare room and an item moved out are empty: ?@T
 // or [@]T, never @T
+// Whether everything a type owns can be emptied (null, []): ?@T, [@]T, and structs of those, all the way down
+static bool empties(Type const* const type)
+{
+    switch (type->kind)
+    {
+        case TYPE_NULLABLE: return true;
+        case TYPE_SLICE: return true;
+        case TYPE_POINTER: return type->mark != TOKEN_AT;
+        case TYPE_STRUCT:
+            for (size_t index = 0; index < type->field_count; index++)
+            {
+                if (owns(type->fields[index].type) && !empties(type->fields[index].type))
+                {
+                    return false;
+                }
+            }
+            return true;
+        default: return !owns(type);
+    }
+}
+
 static void require_no_owner_items(Type const* const item, Position const position)
 {
     if (item->kind == TYPE_POINTER && item->mark == TOKEN_AT)
     {
         report_error(position, "an owner kept as an item is ?@T (an item can be emptied): ?@%s", item->target->name != NULL ? item->target->name : "T");
     }
-    bool const emptied = (item->kind == TYPE_NULLABLE && item->target->mark == TOKEN_AT) || (item->kind == TYPE_SLICE && item->mark == TOKEN_AT);
-    if (owns(item) && !emptied)
+    if (owns(item) && !empties(item))
     {
-        report_error(position, "an item that owns is ?@T or [@]T, for now");
+        report_error(position, "an item that owns can be emptied: ?@T, [@]T, or a struct of those (not an enum that owns), for now");
     }
 }
 
@@ -1874,6 +1894,7 @@ static Type const* check_operand(Checker* const checker, Node* const node, Type 
 
 static void use_up(Checker* const checker, Node const* const node, bool const is_free);
 static void empty_place(Checker* const checker, Node const* const node);
+static Type const* read_view(Type const* const type);
 static bool zero_is_valid(Checker* const checker, Type const* const type);
 static void lend(Checker* const checker, Node const* const node);
 
@@ -3091,6 +3112,10 @@ static Type const* check_index(Checker* const checker, Node* const node)
     check_value(checker, node->as.index.index, builtin.usize);
     check_index_constant(node->as.index.index, type, false);
     node->type = type->target;
+    if (node != checker->target && reached_read_only(node))
+    {
+        node->type = read_view(node->type); // an owner through a * is seen as a * view
+    }
     return node->type;
 }
 
@@ -5100,6 +5125,10 @@ static void check_for(Checker* const checker, Node* const node)
             lend(checker, iterable);
         }
         item_type = type->target;
+        if (owns(item_type) && !node->as.for_statement.writes)
+        {
+            item_type = read_view(item_type); // items that own are seen, not copied: a second owner would free twice
+        }
         if (node->as.for_statement.writes)
         {
             bool const writable = type->kind == TYPE_SLICE ? writes(type->mark) : place_of(iterable).is_writable;

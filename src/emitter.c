@@ -199,6 +199,8 @@ struct Emitter
 typedef struct Emitter Emitter;
 
 static Emitted emit_value(Emitter* const emitter, Node const* const node);
+static void mark_unused(Emitter* const emitter, Nodes const* const parameters);
+static bool owns_inside(Type const* const type); // a value that owns writes like a ^, let or var: not const in C
 static void emit_statement(Emitter* const emitter, Node const* const node);
 static char const* c_type(Emitter* const emitter, Type const* const type);
 
@@ -386,6 +388,10 @@ static char const* global_name(Emitter* const emitter, Symbol const* const symbo
     if (is_shared(symbol))
     {
         return format(emitter, "%s_%.*s", module_prefix(emitter, symbol->module), (int)symbol->name->length, symbol->name->text);
+    }
+    if (symbol->is_extern)
+    {
+        return format(emitter, "%.*s", (int)symbol->name->length, symbol->name->text); // C's own name (EOF, errno)
     }
     return c_name(emitter, symbol->name);
 }
@@ -1654,9 +1660,14 @@ static Emitted emit_value(Emitter* const emitter, Node const* const node)
     {
         return value;
     }
-    if (from->kind == TYPE_FUNCTION)
+    Type const* const wanted = to->kind == TYPE_NULLABLE ? to->target : to;
+    if (from->kind == TYPE_FUNCTION && wanted->kind == TYPE_FUNCTION && wanted->is_closure && !from->is_closure)
     {
         return fn_as_closure(emitter, node, value, from, to);
+    }
+    if (from->kind == TYPE_FUNCTION)
+    {
+        return value; // a fn where a ?fn is expected: the same pointer
     }
     if (from->kind == TYPE_SLICE && node->kind == NODE_SLICE && from->target == to->target)
     {
@@ -2399,7 +2410,7 @@ static void emit_variable(Emitter* const emitter, Node const* const node)
     Emitted const value = emit_initializer(emitter, node->as.variable.value);
     flush_prelude(emitter, &prelude);
     char const* const name = c_name(emitter, node->as.variable.name);
-    line(emitter, "%s = %s;", c_declaration(emitter, symbol->type, !symbol->is_mutable, name), value.text);
+    line(emitter, "%s = %s;", c_declaration(emitter, symbol->type, !symbol->is_mutable && !owns_inside(symbol->type), name), value.text);
 }
 
 static TokenKind compound_operation(TokenKind const kind)
@@ -2421,6 +2432,30 @@ static TokenKind compound_operation(TokenKind const kind)
 }
 
 // An assignment as one C expression (no ;), its temporaries in the prelude
+// Whether what a place owns is empty, as C: null, no items, or every owning field of a struct empty
+static char const* empty_test(Emitter* const emitter, Type const* const type, char const* const place)
+{
+    if (type->kind == TYPE_SLICE)
+    {
+        return format(emitter, "%s.items == NULL", place);
+    }
+    if (type->kind != TYPE_STRUCT)
+    {
+        return format(emitter, "%s == NULL", place);
+    }
+    char const* test = NULL;
+    for (size_t index = 0; index < type->field_count; index++)
+    {
+        TypeField const* const field = &type->fields[index];
+        if (owns(field->type))
+        {
+            char const* const part = empty_test(emitter, field->type, format(emitter, "%s.%.*s", place, (int)field->name->length, field->name->text));
+            test = test == NULL ? format(emitter, "(%s)", part) : format(emitter, "%s && (%s)", test, part);
+        }
+    }
+    return test == NULL ? "true" : test;
+}
+
 static bool assign_frees = false;
 
 void emitter_assign_frees(bool const frees)
@@ -2457,8 +2492,9 @@ static char const* assignment_text(Emitter* const emitter, Node const* const nod
         }
         else
         {
-            prelude_line(emitter, format(emitter, "cx_check_empty(%s%s == NULL, %s);", place, slice ? ".items" : "", where(emitter, target_node->position)));
+            prelude_line(emitter, format(emitter, "cx_check_empty(%s, %s);", empty_test(emitter, type, place), where(emitter, target_node->position)));
         }
+        (void)slice;
     }
     Emitted const value = emit_value(emitter, value_node);
     if (operation == TOKEN_END)
@@ -3059,6 +3095,7 @@ static Emitted emit_lambda(Emitter* const emitter, Node const* const node)
     {
         line(emitter, "(void)cx_context;");
     }
+    mark_unused(emitter, &node->as.function.parameters);
     emit_block_body(emitter, node->as.function.body, NULL);
     finish_function(emitter, node->as.function.body, type);
     emitter->indent--;
@@ -3180,6 +3217,19 @@ static void emit_statement(Emitter* const emitter, Node const* const node)
 
 // Declarations
 
+// A parameter the body never reads, as C asks: (void)name;
+static void mark_unused(Emitter* const emitter, Nodes const* const parameters)
+{
+    for (size_t index = 0; index < parameters->length; index++)
+    {
+        Node const* const parameter = parameters->items[index];
+        if (parameter->symbol != NULL && !parameter->symbol->is_used && parameter->as.parameter.name != NULL)
+        {
+            line(emitter, "(void)%s;", c_name(emitter, parameter->as.parameter.name));
+        }
+    }
+}
+
 static bool is_main(Node const* const node)
 {
     return is_named(node->as.function.name, "main");
@@ -3249,7 +3299,7 @@ static char const* function_head(Emitter* const emitter, char const* const prefi
     {
         Node const* const parameter = parameters->items[index];
         char const* const parameter_name = c_name(emitter, parameter->as.parameter.name);
-        text_printf(&text, "%s%s", index == 0 ? "" : ", ", c_declaration(emitter, type->parameters[index], !parameter->as.parameter.is_mutable, parameter_name));
+        text_printf(&text, "%s%s", index == 0 ? "" : ", ", c_declaration(emitter, type->parameters[index], !parameter->as.parameter.is_mutable && !owns_inside(type->parameters[index]), parameter_name));
     }
     if (out)
     {
@@ -3311,6 +3361,7 @@ static void emit_function(Emitter* const emitter, Node const* const node)
         line(emitter, "}");
         line(emitter, "%s = {.items = cx_items, .length = (size_t)cx_count};", c_declaration(emitter, type->parameters[0], true, name));
     }
+    mark_unused(emitter, &node->as.function.parameters);
     emit_block_body(emitter, node->as.function.body, NULL);
     finish_function(emitter, node->as.function.body, type);
     emitter->indent--;
@@ -3592,7 +3643,7 @@ static char const* assemble(Emitter* const emitter, Node const* const* const fil
         for (size_t index = 0; index < declarations->length; index++)
         {
             Node const* const declaration = declarations->items[index];
-            if (declaration->kind == NODE_TYPE_DECLARATION && declaration->symbol->type->kind == TYPE_ENUM)
+            if (declaration->kind == NODE_TYPE_DECLARATION && declaration->symbol->type->kind == TYPE_ENUM && declaration->as.type_declaration.type->kind == NODE_ENUM_TYPE)
             {
                 emit_enum(emitter, declaration, &result);
             }
@@ -3681,7 +3732,8 @@ static void begin(Emitter* const emitter, Node const* const* const files, size_t
         {
             Node const* const declaration = declarations->items[index];
             TypeKind const declared = declaration->kind == NODE_TYPE_DECLARATION ? declaration->symbol->type->kind : TYPE_VOID;
-            if (declared == TYPE_STRUCT || declared == TYPE_ENUM)
+            bool const written = declaration->kind == NODE_TYPE_DECLARATION && declaration->as.type_declaration.type != NULL && (declaration->as.type_declaration.type->kind == NODE_STRUCT_TYPE || declaration->as.type_declaration.type->kind == NODE_ENUM_TYPE);
+            if ((declared == TYPE_STRUCT || declared == TYPE_ENUM) && written) // an alias names one declared elsewhere
             {
                 Type const* const type = declaration->symbol->type;
                 grow((void**)&emitter->entries, &emitter->entry_capacity, emitter->entry_count, sizeof(TypeEntry));

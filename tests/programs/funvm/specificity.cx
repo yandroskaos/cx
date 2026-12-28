@@ -1,0 +1,335 @@
+// Specificity (fun-lang's c/vm.c, "Specificity"): of the clauses that match, the most specific runs. Comparisons give
+// 1 (more specific), -1 (less), 0 (the same) or incomparable.
+use ast;
+use code;
+use names;
+use vector;
+
+pub let incomparable = 2;
+let unknown = 3; // a cached comparison not worked out yet
+
+// Combines comparisons: more specific in one place and less in another is incomparable
+type Accumulator = struct { more: bool; less: bool; incomparable: bool; };
+
+fn accumulator() -> Accumulator
+{
+    return Accumulator { more = false, less = false, incomparable = false };
+}
+
+fn accumulate(sum: ^Accumulator, comparison: i32)
+{
+    if comparison == incomparable
+    {
+        sum.incomparable = true;
+    }
+    else if comparison > 0
+    {
+        sum.more = true;
+    }
+    else if comparison < 0
+    {
+        sum.less = true;
+    }
+}
+
+// 1 when first is the greater, -1 when it's the smaller, 0 when they're equal. Flags count as 0 and 1, so
+// (is_literal(first), is_literal(second)) gives 1 when only the first is a literal.
+pub fn compare_numbers(first: usize, second: usize) -> i32
+{
+    return if first > second { 1 } else if first < second { -1 } else { 0 };
+}
+
+fn flag(value: bool) -> usize
+{
+    return if value { 1 } else { 0 };
+}
+
+fn result(sum: Accumulator) -> i32
+{
+    if sum.incomparable || (sum.more && sum.less)
+    {
+        return incomparable;
+    }
+    if sum.more
+    {
+        return 1;
+    }
+    return if sum.less { -1 } else { 0 };
+}
+
+// Is the pattern just a literal, like 0 or #red? The clause index groups clauses by these.
+pub fn is_literal(pattern: *code.Pattern) -> bool
+{
+    let subpattern = pattern.subpattern;
+    return subpattern != null && subpattern.kind == code.SubpatternKind.literal;
+}
+
+fn compare_patterns(first: *code.Pattern, second: *code.Pattern) -> i32
+{
+    // A literal is a single value: more specific than anything else that matched it
+    if is_literal(first) || is_literal(second)
+    {
+        return compare_numbers(flag(is_literal(first)), flag(is_literal(second)));
+    }
+    var sum = accumulator();
+    accumulate(&sum, compare_subpatterns(first.subpattern, second.subpattern));
+    accumulate(&sum, compare_types(first.written, second.written));
+    accumulate(&sum, compare_numbers(flag(first.verb), flag(second.verb)));
+    return result(sum);
+}
+
+// [a b] against [a b rest...] and the like. Patterns with items after the rest ([xs... last]) are incomparable.
+fn compare_lists(first: *code.Subpattern, second: *code.Subpattern) -> i32
+{
+    if first.after.length > 0 || second.after.length > 0
+    {
+        return incomparable;
+    }
+    let first_before = vector.items(&first.before);
+    let second_before = vector.items(&second.before);
+    let first_fixed = first_before.length;
+    let second_fixed = second_before.length;
+    var sum = accumulator();
+    for index in 0..first_fixed
+    {
+        if index < second_fixed
+        {
+            accumulate(&sum, compare_patterns(&first_before[index], &second_before[index]));
+        }
+    }
+    // Extra fixed items are more specific than the other's rest, unless that rest is typed and they aren't:
+    // [x xs...] against [x:number...] is incomparable
+    if first_fixed > second_fixed
+    {
+        accumulate(&sum, 1);
+        for index in second_fixed..first_fixed
+        {
+            if second.has_rest
+            {
+                accumulate(&sum, compare_patterns(&first_before[index], &second.rest));
+            }
+        }
+    }
+    else if first_fixed < second_fixed
+    {
+        accumulate(&sum, -1);
+        for index in first_fixed..second_fixed
+        {
+            if first.has_rest
+            {
+                accumulate(&sum, compare_patterns(&first.rest, &second_before[index]));
+            }
+        }
+    }
+    else if first.has_rest != second.has_rest
+    {
+        accumulate(&sum, if first.has_rest { -1 } else { 1 }); // [i] is more specific than [i is...]
+    }
+    if first.has_rest && second.has_rest
+    {
+        accumulate(&sum, compare_patterns(&first.rest, &second.rest));
+    }
+    return result(sum);
+}
+
+// The pattern for a key in an object pattern, or null
+fn subpattern_field(subpattern: *code.Subpattern, key: *names.Name) -> ?*code.Pattern
+{
+    let fields = vector.items(&subpattern.fields);
+    for index in 0..fields.length
+    {
+        if fields[index].key == key
+        {
+            return &fields[index].pattern;
+        }
+    }
+    return null;
+}
+
+// A tag, and every key, make a pattern more specific; so does having no rest (it matches fewer objects)
+fn compare_objects(first: *code.Subpattern, second: *code.Subpattern) -> i32
+{
+    var sum = accumulator();
+    let first_tag = first.tag;
+    let second_tag = second.tag;
+    if first_tag != second_tag
+    {
+        if second_tag == null
+        {
+            accumulate(&sum, 1);
+        }
+        else if first_tag == null
+        {
+            accumulate(&sum, -1);
+        }
+        else
+        {
+            accumulate(&sum, incomparable); // two different tags
+        }
+    }
+    let first_fields = vector.items(&first.fields);
+    for index in 0..first_fields.length
+    {
+        let other = subpattern_field(second, first_fields[index].key);
+        accumulate(&sum, if other != null { compare_patterns(&first_fields[index].pattern, other) } else { 1 });
+    }
+    for item in vector.items(&second.fields)
+    {
+        if subpattern_field(first, item.key) == null
+        {
+            accumulate(&sum, -1);
+        }
+    }
+    if first.has_rest != second.has_rest
+    {
+        accumulate(&sum, if first.has_rest { -1 } else { 1 });
+    }
+    return result(sum);
+}
+
+// =name only gives a second name, so it doesn't count; no subpattern at all is the least specific
+fn compare_subpatterns(given_first: ?*code.Subpattern, given_second: ?*code.Subpattern) -> i32
+{
+    var first = given_first;
+    var second = given_second;
+    if first != null && first.kind == code.SubpatternKind.alias
+    {
+        first = null;
+    }
+    if second != null && second.kind == code.SubpatternKind.alias
+    {
+        second = null;
+    }
+    if first == null && second == null
+    {
+        return 0;
+    }
+    if second == null
+    {
+        return 1;
+    }
+    if first == null
+    {
+        return -1;
+    }
+    if first.kind == code.SubpatternKind.list && second.kind == code.SubpatternKind.list
+    {
+        return compare_lists(first, second);
+    }
+    if first.kind == code.SubpatternKind.object && second.kind == code.SubpatternKind.object
+    {
+        return compare_objects(first, second);
+    }
+    return incomparable;
+}
+
+// The same type, written the same way
+pub fn same_type(first: ?*ast.Node, second: ?*ast.Node) -> bool
+{
+    if first == null || second == null
+    {
+        return first == second;
+    }
+    let first_children = vector.items(&first.children);
+    let second_children = vector.items(&second.children);
+    if first.kind != second.kind || !equal(first.text, second.text) || first_children.length != second_children.length
+    {
+        return false;
+    }
+    if !same_type(first.first, second.first) || !same_type(first.second, second.second)
+    {
+        return false;
+    }
+    for index in 0..first_children.length
+    {
+        if !same_type(first_children[index], second_children[index])
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Is the type one of the members of the union?
+fn union_has(union_type: *ast.Node, member: *ast.Node) -> bool
+{
+    if union_type.kind != ast.NodeKind.type_union
+    {
+        return false;
+    }
+    for child in vector.items(&union_type.children)
+    {
+        if same_type(child, member)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// A type is more specific than none, and a member of a union more specific than the union
+fn compare_types(first: ?*ast.Node, second: ?*ast.Node) -> i32
+{
+    if first == null && second == null
+    {
+        return 0;
+    }
+    if second == null
+    {
+        return 1;
+    }
+    if first == null
+    {
+        return -1;
+    }
+    if same_type(first, second)
+    {
+        return 0;
+    }
+    if union_has(second, first)
+    {
+        return 1;
+    }
+    if union_has(first, second)
+    {
+        return -1;
+    }
+    return incomparable;
+}
+
+// Input by input, then repeated names: x x is more specific than x y
+fn compare_uncached(first: *code.Clause, second: *code.Clause) -> i32
+{
+    if first.arity != second.arity
+    {
+        return incomparable;
+    }
+    let first_patterns = vector.items(&first.patterns);
+    let second_patterns = vector.items(&second.patterns);
+    var sum = accumulator();
+    for index in 0..first.arity
+    {
+        accumulate(&sum, compare_patterns(&first_patterns[index], &second_patterns[index]));
+    }
+    accumulate(&sum, compare_numbers(first.equality_count as usize, second.equality_count as usize));
+    return result(sum);
+}
+
+// Two clauses always compare the same way, so each comparison is worked out once
+pub fn compare_clauses(first: ^code.Clause, second: *code.Clause) -> i32
+{
+    if first.order.length <= second.index
+    {
+        let old = first.order.length;
+        resize(&first.order, second.index + 1);
+        for index in old..first.order.length
+        {
+            first.order[index] = unknown;
+        }
+    }
+    if first.order[second.index] == unknown
+    {
+        first.order[second.index] = compare_uncached(first, second) as i8;
+    }
+    return first.order[second.index] as i32;
+}

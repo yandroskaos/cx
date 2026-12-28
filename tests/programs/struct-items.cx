@@ -1,0 +1,45 @@
+// Structs that own as items: everything they own can be emptied (?@T, [@]T), so a vector's spare room is empty
+// rows, moving a row out leaves an empty one, writing one in is checked, and freeing the vector frees every row's
+// buffer and box (counted)
+extern "stdio.h"
+{
+    fn printf(format: *c_char, ...) -> c_int;
+}
+
+type Box = struct { value: i64; };
+type Row = struct { cells: [@]u8; box: ?@Box; label: i64; };
+type Vector<T> = struct { items: [@]T; length: usize; };
+
+fn make<T>() -> Vector<T>
+{
+    return Vector<T> { items = [], length = 0 };
+}
+
+fn push<T>(vector: ^Vector<T>, item: T)
+{
+    if vector.length == vector.items.length
+    {
+        let size: usize = if vector.items.length == 0 { 2 } else { vector.items.length * 2 };
+        resize(&vector.items, size);
+    }
+    vector.items[vector.length] = item;
+    vector.length += 1;
+}
+
+fn main()
+{
+    var rows: Vector<Row> = make();
+    for index in 0..5
+    {
+        push(&rows, Row { cells = new [4]u8, box = new Box { value = index as i64 * 10 }, label = index as i64 });
+    }
+    let taken = rows.items[2];      // out of an item: it's an empty row now
+    let box = taken.box;
+    if box != null
+    {
+        printf("row %lld holds %lld; %zu cells left behind\n", taken.label as c_longlong, box.value as c_longlong, rows.items[2].cells.length);
+    }
+    free(box);
+    free(taken);
+    free(rows);
+}

@@ -1,0 +1,16 @@
+// Sorting, in place, by a function that says whether one item goes before another (what qsort does in fun's C). An
+// insertion sort: the VM sorts an object's keys, which are few, and it keeps equal items in their order.
+pub fn sort<T>(items: [^]T, before: fn(*T, *T) -> bool)
+{
+    for index in 1..items.length
+    {
+        var at = index;
+        while at > 0 && before(&items[at], &items[at - 1])
+        {
+            let item = items[at];
+            items[at] = items[at - 1];
+            items[at - 1] = item;
+            at -= 1;
+        }
+    }
+}

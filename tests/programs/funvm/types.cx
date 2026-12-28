@@ -1,0 +1,281 @@
+// Types at runtime (fun-lang's c/vm.c, "Types at runtime"): a type in an input pattern is a matcher, checked on every
+// call. It checks everything the type bounds, without iterating over repetitions.
+use ast;
+use code;
+use heap;
+use names;
+use vector;
+
+// k:t in an object type
+type TypeField = struct { key: *names.Name; written: ?*ast.Node; };
+
+// An object type, (#tag k:t ...) taken apart for matching
+type ObjectType = struct
+{
+    tag: ?*names.Name;
+    fields: vector.Vector<TypeField>;
+    has_rest: bool;
+};
+
+// Object types, worked out once per type node: an open-addressing table keyed by the node, at most half full
+type Shapes = struct { keys: [@]?*ast.Node; values: [@]?@ObjectType; count: usize; };
+
+var shapes = Shapes { keys = [], values = [], count = 0 };
+
+// The first half of MurmurHash3's finalizer: mixes the high bits of the address into the low ones the table uses
+fn hash_pointer(node: *ast.Node) -> usize
+{
+    var bits = unsafe { node as usize } as u64;
+    bits = bits ^ (bits >> 33);
+    bits = bits *% 18397679294719823053;
+    bits = bits ^ (bits >> 33);
+    return bits as usize;
+}
+
+// Where a node is in the table, or the empty slot where it would go
+fn slot_of(keys: [*]?*ast.Node, node: *ast.Node) -> usize
+{
+    let mask = keys.length - 1;
+    var index = hash_pointer(node) & mask;
+    loop
+    {
+        let key = keys[index];
+        if key == null || key == node
+        {
+            return index;
+        }
+        index = (index + 1) & mask;
+    }
+}
+
+// Records an object type, doubling the table when it's half full
+fn put(node: *ast.Node, shape: @ObjectType)
+{
+    if shapes.count * 2 >= shapes.keys.length
+    {
+        let capacity: usize = if shapes.keys.length == 0 { 64 } else { shapes.keys.length * 2 };
+        var keys = new [capacity]?*ast.Node;
+        var values = new [capacity]?@ObjectType;
+        let old_keys = shapes.keys;
+        let old_values = shapes.values;
+        for index in 0..old_keys.length
+        {
+            let key = old_keys[index];
+            if key != null
+            {
+                let slot = slot_of(keys[..], key);
+                keys[slot] = key;
+                values[slot] = old_values[index];
+            }
+        }
+        free(old_keys);
+        free(old_values);
+        shapes.keys = keys;
+        shapes.values = values;
+    }
+    let slot = slot_of(shapes.keys[..], node);
+    shapes.keys[slot] = node;
+    shapes.values[slot] = shape;
+    shapes.count += 1;
+}
+
+// The object type of a node, taken apart the first time it's matched
+fn object_type(node: *ast.Node) -> *ObjectType
+{
+    if shapes.keys.length > 0
+    {
+        let slot = slot_of(shapes.keys[..], node);
+        let found: ?*ObjectType = shapes.values[slot];
+        if found != null
+        {
+            return found;
+        }
+    }
+    let shape = new ObjectType { tag = null, fields = vector.make(), has_rest = false };
+    for child in vector.items(&node.children)
+    {
+        if child == null
+        {
+            continue;
+        }
+        let second = child.second;
+        if child.kind == ast.NodeKind.repeat
+        {
+            shape.has_rest = true;
+        }
+        else if child.text.length == 0 && second != null && second.kind == ast.NodeKind.tag
+        {
+            shape.tag = names.intern(second.text);
+        }
+        else if child.text.length > 0
+        {
+            vector.push(&shape.fields, TypeField { key = names.intern(child.text), written = child.first });
+        }
+    }
+    put(node, shape);
+    let made: ?*ObjectType = shapes.values[slot_of(shapes.keys[..], node)];
+    if made == null
+    {
+        abort(); // just put there
+    }
+    return made;
+}
+
+extern "stdlib.h"
+{
+    fn abort() -> never;
+}
+
+// Does the value fit the type? depth counts how many aliases deep the check is, so a recursive alias stops after one
+// level.
+pub fn match_type(written: *ast.Node, value: heap.Value, depth: i32) -> bool
+{
+    match written.kind
+    {
+        type_name
+        {
+            let name = written.text;
+            if equal(name, "number")
+            {
+                return value is number;
+            }
+            if equal(name, "string")
+            {
+                return value is string;
+            }
+            if equal(name, "boolean")
+            {
+                return value is boolean;
+            }
+            if equal(name, "_") || equal(name, "type")
+            {
+                return true;
+            }
+            let alias = names.intern(name).alias; // a recursive alias is checked one level deep
+            if alias != null
+            {
+                return depth > 0 || match_type(alias, value, depth + 1);
+            }
+            return true; // a type variable: it only exists before running
+        }
+        type_literal
+        {
+            var literal = heap.Value.unbound;
+            let first = written.first;
+            return first != null && code.literal_value(first, false, &literal) && heap.equal_values(literal, value);
+        }
+        type_union
+        {
+            for child in vector.items(&written.children)
+            {
+                if child != null && match_type(child, value, depth)
+                {
+                    return true;
+                }
+            }
+            return false;
+        }
+        type_list
+        {
+            if !(value is list)
+            {
+                return false;
+            }
+            let list = value.list;
+            let length = heap.length(list);
+            let children = vector.items(&written.children);
+            let count = children.length;
+            var rest_position = count;
+            for index in 0..count
+            {
+                let child = children[index];
+                if child != null && child.kind == ast.NodeKind.repeat
+                {
+                    rest_position = index;
+                    break;
+                }
+            }
+            if rest_position == count
+            {
+                if length != count
+                {
+                    return false;
+                }
+                for index in 0..count
+                {
+                    let child = children[index];
+                    if child != null && !match_type(child, heap.at(list, index), depth)
+                    {
+                        return false;
+                    }
+                }
+                return true;
+            }
+            let after = count - rest_position - 1;
+            if length < count - 1
+            {
+                return false;
+            }
+            for index in 0..rest_position
+            {
+                let child = children[index];
+                if child != null && !match_type(child, heap.at(list, index), depth)
+                {
+                    return false;
+                }
+            }
+            for index in 0..after
+            {
+                let child = children[rest_position + 1 + index];
+                if child != null && !match_type(child, heap.at(list, length - after + index), depth)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+        type_object
+        {
+            if !(value is object)
+            {
+                return false;
+            }
+            let object = value.object;
+            let shape = object_type(written);
+            let tag = shape.tag;
+            if tag != null
+            {
+                if object.tag != tag
+                {
+                    return false;
+                }
+            }
+            else if object.tag != null && !shape.has_rest
+            {
+                return false;
+            }
+            for field in vector.items(&shape.fields)
+            {
+                let found = heap.find(object, field.key);
+                if found == null
+                {
+                    return false;
+                }
+                let field_type = field.written;
+                if field_type != null && !match_type(field_type, *found, depth)
+                {
+                    return false;
+                }
+            }
+            return shape.has_rest || object.count as usize == shape.fields.length;
+        }
+        type_function { return value is function; }
+        else { return false; }
+    }
+}
+
+// Every object type freed, at the end
+pub fn free_all()
+{
+    free(shapes);
+}

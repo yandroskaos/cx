@@ -102,6 +102,34 @@ pub fn find(text: [*]u8) -> ?*Name
     return names.slots[slot_of(names.slots[..], text)];
 }
 
+// What the program gives a name: its top-level verb, its accessor, its alias
+pub fn set_global(name: *Name, function: ^heap.Function)
+{
+    writable(name).global = function;
+}
+
+pub fn set_accessor(name: *Name, function: ^heap.Function)
+{
+    writable(name).accessor = function;
+}
+
+pub fn set_alias(name: *Name, alias: *ast.Node)
+{
+    writable(name).alias = alias;
+}
+
+// The table's own view of a name, which can change it
+fn writable(name: *Name) -> ^Name
+{
+    let slot = slot_of(names.slots[..], name.text[..]);
+    let found: ?^Name = names.slots[slot];
+    if found == null
+    {
+        abort(); // every name is in the table
+    }
+    return found;
+}
+
 // A name's text
 pub fn text_of(name: *Name) -> [*]u8
 {

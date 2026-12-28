@@ -1,0 +1,48 @@
+You are X. Squares are numbered 1 to 9, left to right, top to bottom.
+. . .
+. . .
+. . .
+
+X to move (1-9):
+X . .
+. . .
+. . .
+
+O plays 5
+X . .
+. O .
+. . .
+
+X to move (1-9):
+That square is taken.
+X to move (1-9):
+X . .
+. O .
+. . X
+
+O plays 2
+X O .
+. O .
+. . X
+
+X to move (1-9):
+X O .
+. O X
+. . X
+
+O plays 3
+X O O
+. O X
+. . X
+
+X to move (1-9):
+X O O
+. O X
+. X X
+
+O plays 7
+X O O
+. O X
+O X X
+
+O wins!

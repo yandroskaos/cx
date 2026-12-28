@@ -1,0 +1,53 @@
+// Errors (fun-lang's c/vm.c, "Errors"): a message with its position, then the program ends with exit code 1, what the
+// error-* tests expect. Messages are built from pieces by the caller (text.cx); these add the position.
+use text;
+
+extern "stdio.h"
+{
+    type FILE;
+    let stdout: ^FILE;
+    fn fwrite(data: *void, size: usize, count: usize, stream: ^FILE) -> usize;
+    fn fflush(stream: ^FILE) -> c_int;
+}
+extern "stdlib.h"
+{
+    fn exit(status: c_int) -> never;
+}
+
+// Where an instruction or a node came from in the source
+pub type Position = struct { line: i32; column: i32; };
+
+fn finish(message: *text.Text) -> never
+{
+    let bytes = text.view(message);
+    fwrite(bytes.items, 1, bytes.length, stdout);
+    let newline: [*]u8 = "\n";
+    fwrite(newline.items, 1, 1, stdout);
+    fflush(stdout);
+    exit(1);
+}
+
+fn located(line: i32, column: i32, kind: [*]u8, message: [*]u8) -> never
+{
+    var full = text.make();
+    text.add(&full, "line ");
+    text.add_integer(&full, line as i64);
+    text.add(&full, ", column ");
+    text.add_integer(&full, column as i64);
+    text.add(&full, ": ");
+    text.add(&full, kind);
+    text.add(&full, message);
+    finish(&full);
+}
+
+// An error while loading, at a node's line and column
+pub fn load_error(line: i32, column: i32, message: [*]u8) -> never
+{
+    located(line, column, "", message);
+}
+
+// An error while running, at an instruction
+pub fn runtime_error(at: Position, message: [*]u8) -> never
+{
+    located(at.line, at.column, "Runtime error: ", message);
+}

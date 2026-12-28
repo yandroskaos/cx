@@ -1,0 +1,581 @@
+// Natives (fun-lang's c/vm.c, "Natives"): the C side of the prelude's (#native lib= name=) clauses. A native reads
+// its inputs in place on the stack and leaves at most one result in out, the slot of its first input, so it reads all
+// its inputs before it writes.
+use code;
+use heap;
+use names;
+use run;
+use show;
+use sort;
+use text;
+
+extern "stdio.h"
+{
+    type FILE;
+    let stdout: ^FILE;
+    let EOF: c_int;
+    fn fwrite(data: *void, size: usize, count: usize, stream: ^FILE) -> usize;
+    fn fflush(stream: ^FILE) -> c_int;
+    fn getchar() -> c_int;
+}
+extern "math.h"
+{
+    fn fmod(x: f64, y: f64) -> f64;
+    fn floor(x: f64) -> f64;
+    fn ceil(x: f64) -> f64;
+}
+
+type Value = heap.Value;
+type Result = heap.NativeResult;
+
+fn value_of(result: Value, out: ^Value) -> Result
+{
+    *out = result;
+    return Result.value;
+}
+
+// Arithmetic on two numbers
+fn native_subtract(arguments: [*]Value, out: ^Value, key: ?*names.Name) -> Result
+{
+    let first = arguments[0];
+    let second = arguments[1];
+    if !(first is number) || !(second is number)
+    {
+        return Result.no_match;
+    }
+    return value_of(Value.number(first.number - second.number), out);
+}
+
+fn native_multiply(arguments: [*]Value, out: ^Value, key: ?*names.Name) -> Result
+{
+    let first = arguments[0];
+    let second = arguments[1];
+    if !(first is number) || !(second is number)
+    {
+        return Result.no_match;
+    }
+    return value_of(Value.number(first.number * second.number), out);
+}
+
+fn native_divide(arguments: [*]Value, out: ^Value, key: ?*names.Name) -> Result
+{
+    let first = arguments[0];
+    let second = arguments[1];
+    if !(first is number) || !(second is number)
+    {
+        return Result.no_match;
+    }
+    return value_of(Value.number(first.number / second.number), out);
+}
+
+fn native_modulo(arguments: [*]Value, out: ^Value, key: ?*names.Name) -> Result
+{
+    let first = arguments[0];
+    let second = arguments[1];
+    if !(first is number) || !(second is number)
+    {
+        return Result.no_match;
+    }
+    return value_of(Value.number(fmod(first.number, second.number)), out);
+}
+
+// Strings by their bytes; a prefix comes first
+pub fn compare_texts(first: [*]u8, second: [*]u8) -> i32
+{
+    let shorter = if first.length < second.length { first.length } else { second.length };
+    for index in 0..shorter
+    {
+        if first[index] != second[index]
+        {
+            return if first[index] < second[index] { -1 } else { 1 };
+        }
+    }
+    return if first.length < second.length { -1 } else if first.length > second.length { 1 } else { 0 };
+}
+
+// Numbers or strings, in order: the comparison, -1, 0 or 1, or no_match for anything else
+fn compare_values(first: Value, second: Value, out: ^i32) -> bool
+{
+    if first is number && second is number
+    {
+        *out = if first.number < second.number { -1 } else if first.number > second.number { 1 } else { 0 };
+        return true;
+    }
+    if first is string && second is string
+    {
+        *out = compare_texts(heap.chars(first.string), heap.chars(second.string));
+        return true;
+    }
+    return false;
+}
+
+// NaN compares as nothing: <, >, <= and >= all give false, as C's operators do
+fn is_nan_pair(first: Value, second: Value) -> bool
+{
+    return first is number && second is number && (first.number != first.number || second.number != second.number);
+}
+
+fn native_less(arguments: [*]Value, out: ^Value, key: ?*names.Name) -> Result
+{
+    var comparison: i32 = 0;
+    if !compare_values(arguments[0], arguments[1], &comparison)
+    {
+        return Result.no_match;
+    }
+    return value_of(Value.boolean(!is_nan_pair(arguments[0], arguments[1]) && comparison < 0), out);
+}
+
+fn native_greater(arguments: [*]Value, out: ^Value, key: ?*names.Name) -> Result
+{
+    var comparison: i32 = 0;
+    if !compare_values(arguments[0], arguments[1], &comparison)
+    {
+        return Result.no_match;
+    }
+    return value_of(Value.boolean(!is_nan_pair(arguments[0], arguments[1]) && comparison > 0), out);
+}
+
+fn native_less_or_equal(arguments: [*]Value, out: ^Value, key: ?*names.Name) -> Result
+{
+    var comparison: i32 = 0;
+    if !compare_values(arguments[0], arguments[1], &comparison)
+    {
+        return Result.no_match;
+    }
+    return value_of(Value.boolean(!is_nan_pair(arguments[0], arguments[1]) && comparison <= 0), out);
+}
+
+fn native_greater_or_equal(arguments: [*]Value, out: ^Value, key: ?*names.Name) -> Result
+{
+    var comparison: i32 = 0;
+    if !compare_values(arguments[0], arguments[1], &comparison)
+    {
+        return Result.no_match;
+    }
+    return value_of(Value.boolean(!is_nan_pair(arguments[0], arguments[1]) && comparison >= 0), out);
+}
+
+// + adds numbers and joins strings
+fn native_add(arguments: [*]Value, out: ^Value, key: ?*names.Name) -> Result
+{
+    let first = arguments[0];
+    let second = arguments[1];
+    if first is number && second is number
+    {
+        return value_of(Value.number(first.number + second.number), out);
+    }
+    if first is string && second is string
+    {
+        var joined = text.make();
+        text.add(&joined, heap.chars(first.string));
+        text.add(&joined, heap.chars(second.string));
+        let made = heap.new_string(text.view(&joined), false);
+        free(joined);
+        return value_of(Value.string(made), out);
+    }
+    return Result.no_match;
+}
+
+fn native_equal(arguments: [*]Value, out: ^Value, key: ?*names.Name) -> Result
+{
+    return value_of(Value.boolean(heap.equal_values(arguments[0], arguments[1])), out);
+}
+
+fn native_not_equal(arguments: [*]Value, out: ^Value, key: ?*names.Name) -> Result
+{
+    return value_of(Value.boolean(!heap.equal_values(arguments[0], arguments[1])), out);
+}
+
+// The text show would print
+fn native_to_string(arguments: [*]Value, out: ^Value, key: ?*names.Name) -> Result
+{
+    let shown = show.show(arguments[0], true);
+    let made = heap.new_string(text.view(&shown), false);
+    free(shown);
+    return value_of(Value.string(made), out);
+}
+
+// get, set, has, keys, remove: a list is a table from indices to values and an object one from strings to values,
+// so one verb works on both. Every value inside a list or an object is already shared, so reading one out needs no
+// marking, and one put in is marked. An update is in place when no one else sees the list or object.
+
+// The list's position for an index, or -1
+fn list_position(list: ^heap.List, index: Value) -> i64
+{
+    if !(index is number)
+    {
+        return -1;
+    }
+    let position = index.number;
+    if position < 0.0 || position >= heap.length(list) as f64 || position != floor(position)
+    {
+        return -1;
+    }
+    return position as i64;
+}
+
+// The object's value at the key, or null
+fn object_slot(object: *heap.Object, key: Value) -> ?*Value
+{
+    if !(key is string)
+    {
+        return null;
+    }
+    let name = names.find(heap.chars(key.string));
+    return if name != null { heap.find(object, name) } else { null };
+}
+
+fn none() -> Value
+{
+    return Value.tag(names.intern("#none"));
+}
+
+// a b range: [a a+1 ... ] while below b, made in one step
+fn native_range(arguments: [*]Value, out: ^Value, key: ?*names.Name) -> Result
+{
+    let first = arguments[0];
+    let second = arguments[1];
+    if !(first is number) || !(second is number)
+    {
+        return Result.no_match;
+    }
+    let from = first.number;
+    let to = second.number;
+    let count = if to > from { ceil(to - from) } else { 0.0 };
+    if count > 4e9
+    {
+        return Result.no_match;
+    }
+    let length = count as usize;
+    var items = new [length]Value;
+    for index in 0..length
+    {
+        items[index] = Value.number(from + index as f64);
+    }
+    return value_of(Value.list(heap.new_list(items, length)), out);
+}
+
+// l i get, o k get: the value there, or #none
+fn native_get(arguments: [*]Value, out: ^Value, key: ?*names.Name) -> Result
+{
+    let first = arguments[0];
+    let second = arguments[1];
+    if first is list && second is number
+    {
+        let position = list_position(first.list, second);
+        return value_of(if position >= 0 { heap.at(first.list, position as usize) } else { none() }, out);
+    }
+    if first is object && second is string
+    {
+        let found = object_slot(first.object, second);
+        return value_of(if found != null { *found } else { none() }, out);
+    }
+    return Result.no_match;
+}
+
+// l i v set: the list with its index i replaced, which must be in it. o k v set: the object with the key k added or
+// replaced, as (o... k= v) does.
+fn native_set(arguments: [*]Value, out: ^Value, key: ?*names.Name) -> Result
+{
+    let first = arguments[0];
+    let value = arguments[2];
+    if first is list
+    {
+        let list = first.list;
+        let position = list_position(list, arguments[1]);
+        if position < 0
+        {
+            return Result.no_match;
+        }
+        let length = heap.length(list);
+        heap.share(value);
+        if list.base == null && !list.header.shared
+        {
+            // No one else sees it: in place, and the result is the list itself
+            list.items[position as usize] = value;
+            list.references = list.references || heap.is_reference(value);
+            return Result.value;
+        }
+        var items = new [length]Value;
+        for index in 0..length
+        {
+            items[index] = heap.at(list, index);
+        }
+        items[position as usize] = value;
+        return value_of(Value.list(heap.new_list(items, length)), out);
+    }
+    let second = arguments[1];
+    if !(first is object) || !(second is string)
+    {
+        return Result.no_match;
+    }
+    var object = first.object;
+    heap.share(value);
+    if object.header.shared
+    {
+        object = heap.copy_object(object);
+    }
+    heap.set(object, names.intern(heap.chars(second.string)), value);
+    return value_of(Value.object(object), out);
+}
+
+// l i has, o k has: whether there's a value there
+fn native_has(arguments: [*]Value, out: ^Value, key: ?*names.Name) -> Result
+{
+    let first = arguments[0];
+    let second = arguments[1];
+    if first is list && second is number
+    {
+        return value_of(Value.boolean(list_position(first.list, second) >= 0), out);
+    }
+    if first is object && second is string
+    {
+        return value_of(Value.boolean(object_slot(first.object, second) != null), out);
+    }
+    return Result.no_match;
+}
+
+// Keys by their bytes, a prefix first
+fn key_before(first: **names.Name, second: **names.Name) -> bool
+{
+    return compare_texts(names.text_of(*first), names.text_of(*second)) < 0;
+}
+
+fn field_before(first: *heap.Field, second: *heap.Field) -> bool
+{
+    return compare_texts(names.text_of(first.key), names.text_of(second.key)) < 0;
+}
+
+// o keys: the object's keys, as strings, sorted by their bytes. An object is a set of keys, so equal objects give
+// equal lists; the order they were written in is only how show prints them.
+fn native_keys(arguments: [*]Value, out: ^Value, key: ?*names.Name) -> Result
+{
+    let first = arguments[0];
+    if !(first is object)
+    {
+        return Result.no_match;
+    }
+    let object = first.object;
+    let count = object.count as usize;
+    var sorted = new [count]*names.Name;
+    defer free(sorted);
+    for index in 0..count
+    {
+        sorted[index] = object.fields[index].key;
+    }
+    sort.sort(sorted, key_before);
+    var items = new [count]Value;
+    for index in 0..count
+    {
+        items[index] = Value.string(heap.new_string(names.text_of(sorted[index]), false));
+    }
+    return value_of(Value.list(heap.new_list(items, count)), out);
+}
+
+// o sort: the same object with its keys in sorted order, the order keys gives. It's == to o: the order is only how
+// show prints it, so this makes equal objects print the same.
+fn native_sort(arguments: [*]Value, out: ^Value, key: ?*names.Name) -> Result
+{
+    let first = arguments[0];
+    if !(first is object)
+    {
+        return Result.no_match;
+    }
+    var object = first.object;
+    if object.header.shared
+    {
+        object = heap.copy_object(object);
+    }
+    sort.sort(object.fields[..object.count as usize], field_before);
+    heap.reindex_object(object); // the fields moved
+    return value_of(Value.object(object), out);
+}
+
+// o k remove: the object without the key k, the same object if it hasn't got it
+fn native_remove(arguments: [*]Value, out: ^Value, key: ?*names.Name) -> Result
+{
+    let first = arguments[0];
+    let second = arguments[1];
+    if !(first is object) || !(second is string)
+    {
+        return Result.no_match;
+    }
+    var object = first.object;
+    let name = names.find(heap.chars(second.string));
+    let position = if name != null { heap.position(object, name) } else { object.count };
+    if position == object.count
+    {
+        return Result.value; // nothing to remove: out already holds the object
+    }
+    if object.header.shared
+    {
+        object = heap.copy_object(object);
+    }
+    // The others keep their order
+    for index in position..object.count - 1
+    {
+        object.fields[index as usize] = object.fields[index as usize + 1];
+    }
+    object.count -= 1;
+    heap.reindex_object(object); // the fields after it moved
+    return value_of(Value.object(object), out);
+}
+
+fn is_space(character: u8) -> bool
+{
+    return character == ' ' || (character >= '\t' && character <= '\r');
+}
+
+fn is_digit(character: u8) -> bool
+{
+    return character >= '0' && character <= '9';
+}
+
+// "12", " -3.5 ": a number; anything else isn't
+fn parse_number(source: [*]u8, out: ^f64) -> bool
+{
+    var index: usize = 0;
+    while index < source.length && is_space(source[index])
+    {
+        index += 1;
+    }
+    let first = index;
+    if index < source.length && source[index] == '-'
+    {
+        index += 1;
+    }
+    let digits = index;
+    while index < source.length && is_digit(source[index])
+    {
+        index += 1;
+    }
+    if index == digits
+    {
+        return false;
+    }
+    if index < source.length && source[index] == '.'
+    {
+        index += 1;
+        let fraction = index;
+        while index < source.length && is_digit(source[index])
+        {
+            index += 1;
+        }
+        if index == fraction
+        {
+            return false;
+        }
+    }
+    let last = index;
+    while index < source.length && is_space(source[index])
+    {
+        index += 1;
+    }
+    if index != source.length
+    {
+        return false;
+    }
+    *out = code.parse_number(source[first..last]);
+    return true;
+}
+
+// The number a string spells, or #none
+fn native_to_number(arguments: [*]Value, out: ^Value, key: ?*names.Name) -> Result
+{
+    let first = arguments[0];
+    if !(first is string)
+    {
+        return Result.no_match;
+    }
+    var number: f64 = 0.0;
+    return value_of(if parse_number(heap.chars(first.string), &number) { Value.number(number) } else { none() }, out);
+}
+
+// Prints a value and a newline; leaves nothing
+fn native_show(arguments: [*]Value, out: ^Value, key: ?*names.Name) -> Result
+{
+    let shown = show.show(arguments[0], true);
+    let bytes = text.view(&shown);
+    fwrite(bytes.items, 1, bytes.length, stdout);
+    let newline: [*]u8 = "\n";
+    fwrite(newline.items, 1, 1, stdout);
+    free(shown);
+    return Result.nothing;
+}
+
+// A line from standard input, without its \n (or \r\n); #eof at the end of the input
+fn native_read_line(arguments: [*]Value, out: ^Value, key: ?*names.Name) -> Result
+{
+    fflush(stdout); // a prompt shows before the answer is read
+    var buffer = text.make();
+    defer free(buffer);
+    var read_any = false;
+    loop
+    {
+        let character = getchar();
+        if character == EOF
+        {
+            break;
+        }
+        read_any = true;
+        if character == '\n' as c_int
+        {
+            break;
+        }
+        text.add_char(&buffer, character as u8);
+    }
+    if !read_any
+    {
+        return value_of(Value.tag(names.intern("#eof")), out);
+    }
+    var line = text.view(&buffer);
+    if line.length > 0 && line[line.length - 1] == '\r'
+    {
+        line = line[..line.length - 1];
+    }
+    return value_of(Value.string(heap.new_string(line, false)), out);
+}
+
+// .x as a function: reads the field x
+pub fn native_access(arguments: [*]Value, out: ^Value, key: ?*names.Name) -> Result
+{
+    if key == null
+    {
+        return Result.no_match;
+    }
+    return value_of(run.field_of(arguments[0], key, run.current_position()), out);
+}
+
+// The native a prelude clause names, by "lib.name"; null if there's none
+pub fn find(library: [*]u8, name: [*]u8) -> ?heap.NativeFunction
+{
+    var key = text.make();
+    defer free(key);
+    text.add(&key, library);
+    text.add_char(&key, '.');
+    text.add(&key, name);
+    let wanted = text.view(&key);
+    if equal(wanted, "core.add") { return native_add; }
+    if equal(wanted, "core.sub") { return native_subtract; }
+    if equal(wanted, "core.mul") { return native_multiply; }
+    if equal(wanted, "core.div") { return native_divide; }
+    if equal(wanted, "core.mod") { return native_modulo; }
+    if equal(wanted, "core.lt") { return native_less; }
+    if equal(wanted, "core.gt") { return native_greater; }
+    if equal(wanted, "core.le") { return native_less_or_equal; }
+    if equal(wanted, "core.ge") { return native_greater_or_equal; }
+    if equal(wanted, "core.eq") { return native_equal; }
+    if equal(wanted, "core.ne") { return native_not_equal; }
+    if equal(wanted, "core.toString") { return native_to_string; }
+    if equal(wanted, "core.get") { return native_get; }
+    if equal(wanted, "core.set") { return native_set; }
+    if equal(wanted, "core.has") { return native_has; }
+    if equal(wanted, "core.keys") { return native_keys; }
+    if equal(wanted, "core.remove") { return native_remove; }
+    if equal(wanted, "core.sort") { return native_sort; }
+    if equal(wanted, "core.range") { return native_range; }
+    if equal(wanted, "core.toNumber") { return native_to_number; }
+    if equal(wanted, "io.show") { return native_show; }
+    if equal(wanted, "io.readLine") { return native_read_line; }
+    return null;
+}

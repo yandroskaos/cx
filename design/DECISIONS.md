@@ -1294,6 +1294,31 @@ Settled in its first stage (values, names, the heap, printing):
     start from untyped ones); after writing an item, reading it back takes a null check ending in `abort()`.
 14. **Fixed in the transpiler**: an alias of a `fn` type crashed the emitter; `x[..]` of an owner field read through a
     `*` view had the owner's C type.
+15. **A struct that owns can be an item, when everything it owns can be emptied**: its owning fields are `?@T`,
+    `[@]T` or such structs, all the way down (not an enum that owns). A slice's spare room is then empty structs; moving
+    an item out leaves an empty one (zeros); writing one into a place not known empty checks each owning field is
+    empty when the program runs (or frees them, with `--assign-frees`); freeing the slice frees each item's fields
+    (`cx_drop_`). Why: the VM's compiled code is vectors of structs that own vectors (`Vector<Clause>`,
+    `Vector<Pattern>`); boxing each item would cost a null check at every use, and leaking the code would lose the
+    count of allocations (some of it grows while running). Extends "owners as items" of deep free. A struct value that
+    owns isn't `const` in C, `let` or `var` (moving a field out writes it): an owner writes like a `^`, as decided
+    with owners (`tests/programs/struct-items.cx`).
+
+### Found finishing the VM's port (2026-12-28)
+
+1. **fun's VM runs in Cx**: `tests/programs/funvm/` (about 4,700 lines in 13 modules, against 3,443 of C) prints what
+   fun's VM prints on its 23 tests (13 programs, 9 errors with exit code 1, tic-tac-toe with its input), each run
+   with allocations counted and freeing everything. Compiled code is owned (vectors of clauses and patterns) and freed
+   at the end; a frame owns its Environment until a closure captures it, then the heap does and the frame keeps a
+   view; the trees and the source are kept until the end. Seven `unsafe`, each a buffer for C or a pointer hashed.
+2. **A parameter the body never reads is `(void)name;` in C**: `-Werror` asks it; in Cx it's fine (a native's
+   signature is its `fn` type's).
+3. **Fixed in the transpiler**: `for` and indexing over a `[*]` slice of owners give views; an alias of an enum or a
+   struct isn't emitted as its declaration; a `fn` where a `?fn` is expected is the same pointer (no adapter); names
+   from `extern` blocks stay as C has them (`EOF`).
+4. **Later, a checker imprecision**: a struct whose owning fields are all empty, lent as `^` inside a loop, is seen
+   owning on the next pass (the loop's rule); lending as `^` should only count as a new value where the callee could
+   write one. The port keeps its chosen match in a global (checked when it runs) meanwhile.
 
 ## Open
 

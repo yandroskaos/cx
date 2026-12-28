@@ -1,2 +1,723 @@
-// The compiled clauses of a function: written in a later stage of the port (a stand-in for now)
-pub type Clauses = struct { length: usize; };
+// Compiling (fun-lang's c/vm.c, "Patterns and instructions", "Scopes", "Compiling patterns" and "Compiling bodies"):
+// every clause's patterns, and its body as a flat list of instructions. Every name is resolved here, to a slot in the
+// Environment of its clause or of one around it. The code is owned: each Clauses is kept in a list freed at the end,
+// and functions hold views of them.
+use ast;
+use fail;
+use heap;
+use names;
+use text;
+use vector;
+
+extern "stdlib.h"
+{
+    fn strtod(text: *c_char, end: ?^?^c_char) -> f64;
+    fn abort() -> never;
+}
+
+// One input of a clause, as in name:type=value. slot: where the value goes in the clause's Environment (-1 for _ and
+// for no name); verb: bound with ' (only matches functions); written: a type node to match; subpattern: a literal, a
+// structure or another name (null for none)
+pub type Pattern = struct
+{
+    slot: i32;
+    verb: bool;
+    written: ?*ast.Node;
+    subpattern: ?@Subpattern;
+};
+
+// A key in an object pattern, and the pattern its value must match
+pub type SubpatternField = struct { key: *names.Name; pattern: Pattern; };
+
+pub type SubpatternKind = enum
+{
+    literal; // =0, ="x", =#red: the value must equal the literal
+    alias;   // =name: the value is bound under a second name too
+    list;    // =[a b rest...]
+    object;  // =(#tag x y=p rest...)
+};
+
+pub type Subpattern = struct
+{
+    kind: SubpatternKind;
+    literal: heap.Value;
+    alias_slot: i32;                       // =name
+    before: vector.Vector<Pattern>;        // lists: the items before the rest...
+    after: vector.Vector<Pattern>;         // and those after it, matched from the end
+    rest: Pattern;                         // lists and objects
+    has_rest: bool;
+    tag: ?*names.Name;                     // objects
+    fields: vector.Vector<SubpatternField>;
+};
+
+// What an instruction does. Builders compile to a start, their contents, and an end: [a b] is mark a b list, and
+// (#t x= 1) is object_begin #t object_tag 1 field x object_end.
+pub type Operation = enum
+{
+    push;          // pushes a literal
+    local;         // a name a pattern bound: pushes its value, or calls it if it's a verb
+    word;          // calls a top-level verb
+    quoted_local;  // 'f for a verb a pattern bound: pushes it as a value
+    quoted_name;   // 'f for a top-level verb, '.x for an accessor, '. for apply: pushes it
+    apply;         // . : calls the function on top
+    access;        // .x : replaces the object on top with its field x
+    spread;        // ... in a list builder: pushes the items of the list on top
+    mark;          // [ : a list builder starts; what's below the mark can't be taken
+    list;          // ] : everything above the mark becomes a list
+    object_begin;  // ( : an object builder starts
+    object_spread; // name... : adds an object's fields to the one being built
+    object_tag;    // at the first key= (or the end): what's above the mark is the tag
+    field;         // after key= code: the one value the code left becomes the field
+    object_end;    // ) : the object is made
+    function_literal; // {...} : pushes a function literal, with the Environment it closes over
+    bind;          // -> p : the top values bound by patterns into this clause's Environment
+};
+
+pub type Instruction = struct
+{
+    operation: Operation;
+    at: fail.Position;           // where it came from in the source, for errors
+    value: heap.Value;           // push: the literal
+    name: ?*names.Name;          // local, word, quoted_local, quoted_name, access, field: the name
+    clauses: ?^Clauses;          // function_literal: the literal's clauses
+    bind: vector.Vector<Pattern>; // bind: the patterns after ->, matched against the top values
+    depth: u32;                  // local, quoted_local: how many Environments up the name is bound, and its slot there
+    slot: u32;
+    verb: bool;                  // local, quoted_local: bound with '
+    move: bool;                  // local: the last read of the name, which hands the value over instead of sharing it
+};
+
+// One clause of a function: its input patterns and its compiled body
+pub type Clause = struct
+{
+    index: usize;                    // its place among its function's clauses
+    order: [@]i8;                    // cached comparisons with the other clauses, by index
+    arity: usize;                    // how many inputs it takes from the stack
+    patterns: vector.Vector<Pattern>;
+    equality_count: i32;             // repeated names: each repetition is an equality, more specific
+    slots: u32;                      // the size of its Environment: a slot per name it binds
+    rec_slot: i32;                   // a literal's clause: where rec goes (-1 if it has none)
+    code: vector.Vector<Instruction>;
+    at: fail.Position;
+};
+
+// Clauses indexed by their literals. For a function whose clauses all take the same number of inputs, the index
+// picks the input where most clauses have a literal, and groups the clauses by it. Each group keeps, in their
+// original order, the clauses with that literal and those with no literal there; a value with no group tries those.
+pub type Bucket = struct { key: heap.Value; group: vector.Vector<usize>; };
+
+pub type ClauseIndex = struct
+{
+    arity: usize;                    // what every clause takes
+    position: usize;                 // the input it looks at, counted from the deepest
+    buckets: vector.Vector<Bucket>;  // a group per literal
+    generic: vector.Vector<usize>;   // the clauses with no literal there, for any other value
+};
+
+// The clauses of a function, in the order they were written
+pub type Clauses = struct
+{
+    items: vector.Vector<Clause>;
+    captures: bool;          // a literal's: it uses a name bound around it, so keeps the Environment it's made in
+    indexed: bool;           // the index was worked out (it may not be worth having)
+    index: ?@ClauseIndex;
+};
+
+// Every Clauses there is: they live until the end, when they're freed
+var kept: vector.Vector<?@Clauses> = vector.Vector<?@Clauses> { items = [], length = 0 };
+
+// A new, empty Clauses, kept until the end
+pub fn new_clauses() -> ^Clauses
+{
+    vector.push(&kept, new Clauses { items = vector.make(), captures = false, indexed = false, index = null });
+    let made: ?^Clauses = kept.items[kept.length - 1];
+    if made == null
+    {
+        abort(); // just put there
+    }
+    return made;
+}
+
+pub fn free_all()
+{
+    free(kept);
+}
+
+// Scopes: the names one clause binds, by slot. Scopes nest as literals do.
+type Scope = struct
+{
+    names: vector.Vector<?*names.Name>; // null: a name -> bound inside a builder, ended with it
+    verbs: vector.Vector<bool>;         // bound with ': a read calls it
+    captured: vector.Vector<bool>;      // read by a literal inside the clause: every read shares the value
+    arrow: ?*ast.Node;                  // while compiling -> : the names before fresh can't be bound again
+    fresh: usize;                       // the first slot -> is binding
+    equality_count: i32;                // names bound again: each repetition is an equality
+    owner: ?^Clauses;                   // the literal the clause belongs to (null at the top level)
+    parent: ?^Scope;
+};
+
+fn load_error(node: *ast.Node, message: [*]u8) -> never
+{
+    fail.load_error(node.line, node.column, message);
+}
+
+// The slot of a name in this scope only, or -1
+fn scope_find(scope: *Scope, name: *names.Name) -> i32
+{
+    let bound = vector.items(&scope.names);
+    for index in 0..bound.length
+    {
+        if bound[index] == name
+        {
+            return index as i32;
+        }
+    }
+    return -1;
+}
+
+// The slot for a name a pattern binds: a name bound again in the same clause means the same value
+fn scope_bind(scope: ^Scope, name: *names.Name, verb: bool) -> i32
+{
+    let found = scope_find(scope, name);
+    let arrow = scope.arrow;
+    if found >= 0 && arrow != null && (found as usize) < scope.fresh
+    {
+        var message = text.make();
+        text.add(&message, names.text_of(name));
+        text.add(&message, " is already bound in this clause, so -> can't bind it again");
+        load_error(arrow, text.view(&message));
+    }
+    if found >= 0
+    {
+        scope.equality_count += 1;
+        return found;
+    }
+    vector.push(&scope.names, name);
+    vector.push(&scope.verbs, verb);
+    vector.push(&scope.captured, false);
+    return scope.names.length as i32 - 1;
+}
+
+// The names -> bound inside a builder end with it: their slots stay, but no name finds them
+fn scope_hide(scope: ^Scope, from: usize)
+{
+    for index in from..scope.names.length
+    {
+        scope.names.items[index] = null;
+    }
+}
+
+// Where a name used in a body is bound: how many Environments up, and in which slot. False for a global. Each
+// literal the name crosses on the way out uses a name bound around it, so it keeps the Environment it's made in.
+fn resolve(scope: ^Scope, name: *names.Name, instruction: ^Instruction) -> bool
+{
+    var depth: u32 = 0;
+    var outer: ?^Scope = scope;
+    while outer != null
+    {
+        let found = scope_find(outer, name);
+        if found >= 0
+        {
+            var inner: ?^Scope = scope;
+            while inner != null && inner != outer
+            {
+                let owner = inner.owner;
+                if owner != null
+                {
+                    owner.captures = true;
+                }
+                inner = inner.parent;
+            }
+            if outer != scope
+            {
+                outer.captured.items[found as usize] = true;
+            }
+            instruction.depth = depth;
+            instruction.slot = found as u32;
+            instruction.verb = outer.verbs.items[found as usize];
+            return true;
+        }
+        outer = outer.parent;
+        depth += 1;
+    }
+    return false;
+}
+
+// Literals
+
+// A number's text, as strtod reads it (it wants a terminated string)
+pub fn parse_number(written: [*]u8) -> f64
+{
+    var buffer: [64]u8 = [..];
+    let count = if written.length < 63 { written.length } else { 63 };
+    for index in 0..count
+    {
+        buffer[index] = written[index];
+    }
+    return unsafe { strtod(buffer[..].items as *c_char, null) };
+}
+
+// The value of a literal node, if it's one (a number, a string, a boolean or a tag). Literals in the code are
+// permanent; one made while running (a literal type being matched) is collectable.
+pub fn literal_value(node: *ast.Node, permanent: bool, out: ^heap.Value) -> bool
+{
+    match node.kind
+    {
+        number
+        {
+            *out = heap.Value.number(parse_number(node.text));
+            return true;
+        }
+        string
+        {
+            *out = heap.Value.string(heap.new_string(node.text[1..node.text.length - 1], permanent));
+            return true;
+        }
+        boolean
+        {
+            *out = heap.Value.boolean(equal(node.text, "true"));
+            return true;
+        }
+        tag
+        {
+            *out = heap.Value.tag(names.intern(node.text));
+            return true;
+        }
+        else { return false; }
+    }
+}
+
+// Compiling patterns
+
+fn empty_pattern(written: ?*ast.Node) -> Pattern
+{
+    return Pattern { slot = -1, verb = false, written = written, subpattern = null };
+}
+
+fn new_subpattern(kind: SubpatternKind) -> @Subpattern
+{
+    return new Subpattern { kind = kind, literal = heap.Value.unbound, alias_slot = -1, before = vector.make(), after = vector.make(), rest = empty_pattern(null), has_rest = false, tag = null, fields = vector.make() };
+}
+
+// name:type=value, 'name (a verb) or _: the pattern for one input
+fn compile_pattern(item: *ast.Node, scope: ^Scope) -> Pattern
+{
+    var pattern = empty_pattern(item.first);
+    var name: ?*names.Name = null;
+    let written = item.text;
+    if written.length > 0
+    {
+        if written[0] == '\''
+        {
+            name = names.intern(written[1..]);
+            pattern.verb = true;
+        }
+        else if !equal(written, "_")
+        {
+            name = names.intern(written);
+        }
+    }
+    let second = item.second;
+    if second != null
+    {
+        pattern.subpattern = compile_subpattern(second, scope);
+    }
+    if name != null
+    {
+        pattern.slot = scope_bind(scope, name, pattern.verb);
+    }
+    return pattern;
+}
+
+// The value part of a pattern: a literal, =name, a list or an object pattern. Null for _, which matches anything.
+fn compile_subpattern(node: *ast.Node, scope: ^Scope) -> ?@Subpattern
+{
+    var literal = heap.Value.unbound;
+    if literal_value(node, true, &literal)
+    {
+        let subpattern = new_subpattern(SubpatternKind.literal);
+        subpattern.literal = literal;
+        return subpattern;
+    }
+    match node.kind
+    {
+        any { return null; }
+        name
+        {
+            // =name: binds the same value under another name
+            let subpattern = new_subpattern(SubpatternKind.alias);
+            subpattern.alias_slot = scope_bind(scope, names.intern(node.text), false);
+            return subpattern;
+        }
+        list
+        {
+            let subpattern = new_subpattern(SubpatternKind.list);
+            for item in vector.items(&node.children)
+            {
+                if item == null
+                {
+                    continue;
+                }
+                if item.kind == ast.NodeKind.repeat
+                {
+                    if subpattern.has_rest
+                    {
+                        load_error(item, "a list pattern can have only one ...");
+                    }
+                    subpattern.has_rest = true;
+                    let first = item.first;
+                    if first != null
+                    {
+                        subpattern.rest = compile_pattern(first, scope);
+                    }
+                }
+                else if subpattern.has_rest
+                {
+                    vector.push(&subpattern.after, compile_pattern(item, scope));
+                }
+                else
+                {
+                    vector.push(&subpattern.before, compile_pattern(item, scope));
+                }
+            }
+            return subpattern;
+        }
+        object
+        {
+            let subpattern = new_subpattern(SubpatternKind.object);
+            for child in vector.items(&node.children)
+            {
+                if child == null
+                {
+                    continue;
+                }
+                let second = child.second;
+                if child.kind == ast.NodeKind.repeat
+                {
+                    if subpattern.has_rest
+                    {
+                        load_error(child, "an object pattern can have only one ...");
+                    }
+                    subpattern.has_rest = true;
+                    let first = child.first;
+                    if first != null
+                    {
+                        subpattern.rest = compile_pattern(first, scope);
+                    }
+                }
+                else if child.text.length == 0 && second != null && second.kind == ast.NodeKind.tag
+                {
+                    subpattern.tag = names.intern(second.text);
+                }
+                else if child.text.length > 0 && !equal(child.text, "_") && child.text[0] != '\''
+                {
+                    // (x): key x, bound to x; (x=p): bound to p; (x=0), (pos=(...)): the field must match
+                    let key = names.intern(child.text);
+                    var name: ?*names.Name = key;
+                    var pattern = empty_pattern(child.first);
+                    if second != null && second.kind == ast.NodeKind.name
+                    {
+                        name = names.intern(second.text);
+                    }
+                    else if second != null
+                    {
+                        name = null;
+                        pattern.subpattern = compile_subpattern(second, scope);
+                    }
+                    if name != null
+                    {
+                        pattern.slot = scope_bind(scope, name, false);
+                    }
+                    for existing in vector.items(&subpattern.fields)
+                    {
+                        if existing.key == key
+                        {
+                            var message = text.make();
+                            text.add(&message, "the key ");
+                            text.add(&message, child.text);
+                            text.add(&message, " appears twice");
+                            load_error(child, text.view(&message));
+                        }
+                    }
+                    vector.push(&subpattern.fields, SubpatternField { key = key, pattern = pattern });
+                }
+                else
+                {
+                    load_error(child, "an object pattern holds keys, a tag and one ...");
+                }
+            }
+            return subpattern;
+        }
+        else { load_error(node, "this kind of pattern isn't supported yet"); }
+    }
+}
+
+// Compiling bodies to instructions
+
+// An instruction, with the node's position for errors
+fn make_instruction(operation: Operation, node: *ast.Node) -> Instruction
+{
+    return Instruction { operation = operation, at = fail.Position { line = node.line, column = node.column }, value = heap.Value.unbound, name = null, clauses = null, bind = vector.make(), depth = 0, slot = 0, verb = false, move = false };
+}
+
+// An instruction that carries a name
+fn named_instruction(operation: Operation, node: *ast.Node, name: [*]u8) -> Instruction
+{
+    var made = make_instruction(operation, node);
+    made.name = names.intern(name);
+    return made;
+}
+
+// A name in a body: a local (pushed, or called if it's a verb) or a global verb
+fn compile_word(node: *ast.Node, name: [*]u8, code: ^vector.Vector<Instruction>, scope: ^Scope)
+{
+    var made = named_instruction(Operation.word, node, name);
+    let interned = made.name;
+    if interned != null && resolve(scope, interned, &made)
+    {
+        made.operation = Operation.local;
+    }
+    vector.push(code, made);
+}
+
+// One clause: items are its input patterns, body its code. parent is the scope around it (null at the top level),
+// owner the literal it belongs to. literal: the clause belongs to a function literal, so it binds rec.
+pub fn compile_clause(items: [*]?@ast.Node, body: [*]?@ast.Node, at: *ast.Node, parent: ?^Scope, owner: ?^Clauses, literal: bool) -> Clause
+{
+    var clause = Clause { index = 0, order = [], arity = 0, patterns = vector.make(), equality_count = 0, slots = 0, rec_slot = -1, code = vector.make(), at = fail.Position { line = at.line, column = at.column } };
+    var scope = Scope { names = vector.make(), verbs = vector.make(), captured = vector.make(), arrow = null, fresh = 0, equality_count = 0, owner = owner, parent = parent };
+    for item in items
+    {
+        if item != null
+        {
+            vector.push(&clause.patterns, compile_pattern(item, &scope));
+        }
+    }
+    clause.arity = clause.patterns.length;
+    clause.equality_count = scope.equality_count;
+    let rec = names.intern("rec");
+    if literal && scope_find(&scope, rec) < 0
+    {
+        clause.rec_slot = scope_bind(&scope, rec, true); // a pattern's rec wins
+    }
+    for expression in body
+    {
+        if expression != null
+        {
+            compile_expression(expression, &clause.code, &scope);
+        }
+    }
+    clause.slots = scope.names.length as u32;
+    // The last read of each name moves the value: the body is straight-line code, so nothing reads it after
+    for slot in 0..clause.slots
+    {
+        if scope.captured.items[slot as usize]
+        {
+            continue;
+        }
+        for index in 0..clause.code.length reversed
+        {
+            let instruction = &clause.code.items[index];
+            if instruction.operation == Operation.local && instruction.depth == 0 && instruction.slot == slot
+            {
+                instruction.move = true;
+                break;
+            }
+        }
+    }
+    free(scope);
+    return clause;
+}
+
+// Adds a clause last, numbering it: its index is how the comparisons cache finds it
+pub fn push_clause(clauses: ^Clauses, clause: Clause)
+{
+    var numbered = clause;
+    numbered.index = clauses.items.length;
+    vector.push(&clauses.items, numbered);
+    clauses.indexed = false; // the index, if any, is worked out again
+    free(clauses.index);
+}
+
+// The clauses of {patterns => body ; ...}, or the one clause with no inputs of a block {code}
+pub fn compile_function(node: *ast.Node, parent: ?^Scope, literal: bool) -> ^Clauses
+{
+    let clauses = new_clauses();
+    let none: [*]?@ast.Node = [];
+    if node.kind == ast.NodeKind.block
+    {
+        push_clause(clauses, compile_clause(none, vector.items(&node.children), node, parent, clauses, literal));
+        return clauses;
+    }
+    for clause_node in vector.items(&node.children)
+    {
+        if clause_node == null
+        {
+            continue;
+        }
+        let patterns = clause_node.first;
+        let body = clause_node.second;
+        if patterns != null && body != null
+        {
+            push_clause(clauses, compile_clause(vector.items(&patterns.children), vector.items(&body.children), clause_node, parent, clauses, literal));
+        }
+    }
+    return clauses;
+}
+
+// (tag  spreads...  key= code  name...  key= code ...)
+// Before the first key: code that leaves the tag, and computed spreads (code then ...). Written keys win over spreads
+// wherever they are, and between spreads the later one wins.
+fn compile_object_builder(node: *ast.Node, code: ^vector.Vector<Instruction>, scope: ^Scope)
+{
+    vector.push(code, make_instruction(Operation.object_begin, node));
+    var before = true;
+    var keys: vector.Vector<*names.Name> = vector.make();
+    for child in vector.items(&node.children)
+    {
+        if child == null
+        {
+            continue;
+        }
+        if child.kind == ast.NodeKind.field
+        {
+            let key = names.intern(child.text);
+            for existing in vector.items(&keys)
+            {
+                if existing == key
+                {
+                    var message = text.make();
+                    text.add(&message, "the key ");
+                    text.add(&message, child.text);
+                    text.add(&message, " appears twice");
+                    load_error(child, text.view(&message));
+                }
+            }
+            vector.push(&keys, key);
+            if before
+            {
+                vector.push(code, make_instruction(Operation.object_tag, child));
+            }
+            before = false;
+            for expression in vector.items(&child.children)
+            {
+                if expression != null
+                {
+                    compile_expression(expression, code, scope);
+                }
+            }
+            vector.push(code, named_instruction(Operation.field, child, child.text));
+        }
+        else if child.kind == ast.NodeKind.spread
+        {
+            let first = child.first;
+            if first != null
+            {
+                compile_word(first, first.text, code, scope);
+            }
+            vector.push(code, make_instruction(Operation.object_spread, child));
+        }
+        else
+        {
+            compile_expression(child, code, scope);
+        }
+    }
+    free(keys);
+    if before
+    {
+        vector.push(code, make_instruction(Operation.object_tag, node));
+    }
+    vector.push(code, make_instruction(Operation.object_end, node));
+}
+
+// Compiles one element of a body. Names bound by -> inside a builder end with it: scope_hide.
+fn compile_expression(node: *ast.Node, code: ^vector.Vector<Instruction>, scope: ^Scope)
+{
+    var literal = heap.Value.unbound;
+    if literal_value(node, true, &literal)
+    {
+        var made = make_instruction(Operation.push, node);
+        made.value = literal;
+        vector.push(code, made);
+        return;
+    }
+    match node.kind
+    {
+        name
+        {
+            if equal(node.text, ".")
+            {
+                vector.push(code, make_instruction(Operation.apply, node));
+            }
+            else
+            {
+                compile_word(node, node.text, code, scope);
+            }
+        }
+        quoted_name
+        {
+            // 'name: a local verb, a global one, an accessor ('.x) or apply ('.)
+            var made = named_instruction(Operation.quoted_name, node, node.text[1..]);
+            let interned = made.name;
+            if node.text[1] != '.' && interned != null && resolve(scope, interned, &made)
+            {
+                made.operation = Operation.quoted_local;
+            }
+            vector.push(code, made);
+        }
+        access { vector.push(code, named_instruction(Operation.access, node, node.text[1..])); }
+        spread { vector.push(code, make_instruction(Operation.spread, node)); }
+        list
+        {
+            let bound = scope.names.length;
+            vector.push(code, make_instruction(Operation.mark, node));
+            for item in vector.items(&node.children)
+            {
+                if item != null
+                {
+                    compile_expression(item, code, scope);
+                }
+            }
+            vector.push(code, make_instruction(Operation.list, node));
+            scope_hide(scope, bound);
+        }
+        object
+        {
+            let bound = scope.names.length;
+            compile_object_builder(node, code, scope);
+            scope_hide(scope, bound);
+        }
+        bind
+        {
+            // The values go into new slots of this clause's Environment: no closure, no call
+            var made = make_instruction(Operation.bind, node);
+            scope.arrow = node;
+            scope.fresh = scope.names.length;
+            for item in vector.items(&node.children)
+            {
+                if item != null
+                {
+                    vector.push(&made.bind, compile_pattern(item, scope));
+                }
+            }
+            scope.arrow = null;
+            vector.push(code, made);
+        }
+        function, block
+        {
+            var made = make_instruction(Operation.function_literal, node);
+            made.clauses = compile_function(node, scope, true);
+            vector.push(code, made);
+        }
+        typed
+        {
+            // :type=value: the type is a promise
+            let second = node.second;
+            if second != null
+            {
+                compile_expression(second, code, scope);
+            }
+        }
+        else { load_error(node, "this can't be run yet"); }
+    }
+}

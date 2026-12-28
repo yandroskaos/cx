@@ -1,0 +1,1335 @@
+// The VM (fun-lang's c/vm.c, "The VM's state", "Loading", "Calling" and "Running"): loads the prelude and a program,
+// then runs main. Each body is compiled to a flat list of instructions; frames hold (code, the next instruction, an
+// Environment), and a call that is the last instruction of its frame replaces it, so every tail call runs in constant
+// space. Builders mark the stack's height (the floor): taking a value from below it is an error.
+//
+// A frame's Environment is the frame's own until a closure captures it; then it joins the heap, and the frame keeps
+// a view. One no closure captured goes back to its pool as soon as its frame ends.
+use ast;
+use code;
+use fail;
+use heap;
+use names;
+use natives;
+use parser;
+use prelude;
+use show;
+use specificity;
+use text;
+use types;
+use vector;
+
+extern "stdio.h"
+{
+    type FILE;
+    let stdout: ^FILE;
+    fn fwrite(data: *void, size: usize, count: usize, stream: ^FILE) -> usize;
+    fn fflush(stream: ^FILE) -> c_int;
+}
+extern "stdlib.h"
+{
+    fn exit(status: c_int) -> never;
+    fn abort() -> never;
+}
+
+type Value = heap.Value;
+type Position = fail.Position;
+
+// A running body: its code, where it is in it, and the Environment of the clause it's the body of (the frame's own
+// until a closure captures it)
+type Frame = struct
+{
+    code: [*]code.Instruction;
+    next: usize;                  // the next instruction to run
+    environment: ?^heap.Environment;
+    owned: ?@heap.Environment;    // the same Environment, while no closure has captured it
+};
+
+// An object builder being run: ( ... ) collects its parts here, and makes the object at the )
+type Builder = struct
+{
+    tag: ?*names.Name;              // the written tag, which wins
+    spread_tag: ?*names.Name;       // the tag of the last object spread
+    base: ?^heap.Object;            // what the spreads add up to: the first one itself when no one else sees it, or a copy
+    fields: vector.Vector<heap.Field>; // the written keys, which win over spreads wherever they are
+};
+
+// A clause that matched, with the Environment its patterns bound
+type Match = struct { clause: ?^code.Clause; environment: ?@heap.Environment; };
+
+var stack: vector.Vector<Value> = vector.Vector<Value> { items = [], length = 0 };
+var stack_floor: usize = 0;                    // the innermost builder's mark: values below it can't be taken
+var marks: vector.Vector<usize> = vector.Vector<usize> { items = [], length = 0 }; // the floors of the builders around it
+var builders: vector.Vector<Builder> = vector.Vector<Builder> { items = [], length = 0 };
+var frames: vector.Vector<Frame> = vector.Vector<Frame> { items = [], length = 0 };
+var others: vector.Vector<Match> = vector.Vector<Match> { items = [], length = 0 }; // invoke's: the matching clauses, when more than one matches
+var pending: ?@heap.Environment = null;       // the Environment the next clause tried binds into
+var chosen = Match { clause = null, environment = null }; // invoke's: the clause that runs, and its Environment
+var apply_function: ?^heap.Function = null;   // '. as a value: calling it calls the function on top
+var no_clauses: ?^code.Clauses = null;        // for functions made only of a native clause
+var current = Position { line = 1, column = 1 }; // the instruction running, for errors raised inside natives
+var trees: vector.Vector<?@ast.Node> = vector.Vector<?@ast.Node> { items = [], length = 0 }; // the programs loaded: types and aliases point into them
+var work: vector.Vector<heap.Reference> = vector.Vector<heap.Reference> { items = [], length = 0 }; // kept between collections
+
+pub fn current_position() -> Position
+{
+    return current;
+}
+
+// Messages
+
+fn add_shown(message: ^text.Text, value: Value)
+{
+    let shown = show.show(value, false);
+    text.add(message, text.view(&shown));
+    free(shown);
+}
+
+// The top values (those above the floor, up to count), for error messages
+fn add_top(message: ^text.Text, count: usize)
+{
+    var from: usize = if stack.length >= count { stack.length - count } else { 0 };
+    if from < stack_floor
+    {
+        from = stack_floor;
+    }
+    if from >= stack.length
+    {
+        text.add(message, "an empty stack");
+        return;
+    }
+    for index in from..stack.length
+    {
+        if index > from
+        {
+            text.add_char(message, ' ');
+        }
+        add_shown(message, stack.items[index]);
+    }
+}
+
+// A function's name for error messages; a literal has none
+fn function_name(function: *heap.Function) -> [*]u8
+{
+    return if function.name.length > 0 { function.name } else { "the function" };
+}
+
+// The stack
+
+// Takes the top value; an error if there's none above the floor
+fn pop(at: Position) -> Value
+{
+    if stack.length <= stack_floor
+    {
+        fail.runtime_error(at, if stack.length == 0 { "the stack is empty" } else { "this takes a value from below the builder's mark" });
+    }
+    stack.length -= 1;
+    return stack.items[stack.length];
+}
+
+fn push(value: Value)
+{
+    vector.push(&stack, value);
+}
+
+// The field key of an object: an error if it isn't an object or hasn't got the key
+pub fn field_of(object: Value, key: *names.Name, at: Position) -> Value
+{
+    if !(object is object)
+    {
+        var message = text.make();
+        text.add_char(&message, '.');
+        text.add(&message, names.text_of(key));
+        text.add(&message, " needs an object, found ");
+        add_shown(&message, object);
+        fail.runtime_error(at, text.view(&message));
+    }
+    let found = heap.find(object.object, key);
+    if found == null
+    {
+        var message = text.make();
+        add_shown(&message, object);
+        text.add(&message, " has no ");
+        text.add(&message, names.text_of(key));
+        fail.runtime_error(at, text.view(&message));
+    }
+    return *found;
+}
+
+// Sets a key in a builder's written fields, replacing it if it's there
+fn set_field(fields: ^vector.Vector<heap.Field>, key: *names.Name, value: Value)
+{
+    for index in 0..fields.length
+    {
+        if fields.items[index].key == key
+        {
+            fields.items[index].value = value;
+            return;
+        }
+    }
+    vector.push(fields, heap.Field { key = key, value = value });
+}
+
+// Loading
+
+// The top-level verb with this name, made empty the first time: every clause of it, wherever it's written, joins the
+// same one
+fn verb(name_text: [*]u8) -> ^heap.Function
+{
+    let name = names.intern(name_text);
+    let existing = name.global;
+    if existing != null
+    {
+        return existing;
+    }
+    let function = heap.new_function(true);
+    function.name = names.text_of(name);
+    function.clauses = code.new_clauses();
+    names.set_global(name, function);
+    return function;
+}
+
+fn load_error(node: *ast.Node, message: [*]u8) -> never
+{
+    fail.load_error(node.line, node.column, message);
+}
+
+// inputs... name => body ;
+fn load_clause(definition: *ast.Node)
+{
+    let items = definition.first;
+    let body = definition.second;
+    if items == null || body == null
+    {
+        return;
+    }
+    let all = vector.items(&items.children);
+    let name_item = all[all.length - 1];
+    if name_item == null || name_item.text.length == 0 || equal(name_item.text, "_") || name_item.second != null
+    {
+        if name_item != null
+        {
+            load_error(name_item, "a definition ends with the name it defines");
+        }
+        return;
+    }
+    let clause = code.compile_clause(all[..all.length - 1], vector.items(&body.children), definition, null, null, false);
+    let clauses = verb(name_item.text).clauses;
+    if clauses == null
+    {
+        free(clause);
+        return;
+    }
+    code.push_clause(clauses, clause);
+}
+
+// 'f : {ins => outs} = (#native lib="..." name="...") ; finds the C function a native clause names; its arity is
+// the number of inputs its signature declares
+fn native_clause(item: *ast.Node) -> heap.Native
+{
+    let object = item.second;
+    if object == null
+    {
+        load_error(item, "a clause given as an object must be (#native lib= name=)");
+    }
+    var library: [*]u8 = "undefined";
+    var name: [*]u8 = "undefined";
+    var is_native = false;
+    for child in vector.items(&object.children)
+    {
+        if child == null
+        {
+            continue;
+        }
+        let second = child.second;
+        if child.text.length == 0 && second != null && second.kind == ast.NodeKind.tag && equal(second.text, "#native")
+        {
+            is_native = true;
+        }
+        if child.text.length > 0 && second != null && second.kind == ast.NodeKind.string
+        {
+            let written = second.text[1..second.text.length - 1];
+            if equal(child.text, "lib")
+            {
+                library = written;
+            }
+            if equal(child.text, "name")
+            {
+                name = written;
+            }
+        }
+    }
+    if !is_native
+    {
+        load_error(object, "a clause given as an object must be (#native lib= name=)");
+    }
+    let signature = item.first;
+    if signature == null || signature.kind != ast.NodeKind.type_function
+    {
+        load_error(item, "a native clause needs a signature, {inputs => results}");
+    }
+    let implementation = natives.find(library, name);
+    if implementation == null
+    {
+        var message = text.make();
+        text.add(&message, "there's no native ");
+        text.add(&message, library);
+        text.add_char(&message, '.');
+        text.add(&message, name);
+        load_error(object, text.view(&message));
+    }
+    let inputs = signature.first;
+    let arity: usize = if inputs != null { inputs.children.length } else { 0 };
+    return heap.Native { arity = arity, implementation = implementation, key = null };
+}
+
+// A definition without a body: a literal ('f = {...}), a native clause, an alias (name:type = T) or a promise
+fn load_declaration(definition: *ast.Node)
+{
+    let items = definition.first;
+    if items == null || items.children.length != 1
+    {
+        return; // a head without a body: a promise
+    }
+    let item = vector.items(&items.children)[0];
+    if item == null
+    {
+        return;
+    }
+    let second = item.second;
+    if item.text.length > 0 && item.text[0] == '\''
+    {
+        let function = verb(item.text[1..]);
+        if second == null
+        {
+            return; // 'f : type ; a promise
+        }
+        match second.kind
+        {
+            function, block
+            {
+                let literal = code.compile_function(second, null, false);
+                let clauses = function.clauses;
+                if clauses != null
+                {
+                    // The literal's clauses join the verb: moved out of the literal, which is left empty
+                    for index in 0..literal.items.length
+                    {
+                        code.push_clause(clauses, literal.items.items[index]);
+                    }
+                }
+                return;
+            }
+            object
+            {
+                function.native = native_clause(item);
+                function.has_native = true;
+                return;
+            }
+            else
+            {
+                var message = text.make();
+                text.add_char(&message, '\'');
+                text.add(&message, function.name);
+                text.add(&message, " = needs a function literal or a native clause");
+                load_error(second, text.view(&message));
+            }
+        }
+    }
+    let first = item.first;
+    if item.text.length > 0 && first != null && first.kind == ast.NodeKind.type_name && equal(first.text, "type") && second != null
+    {
+        names.set_alias(names.intern(item.text), second); // name:type = T ;
+    }
+    // Anything else, like pi:number ; is a promise
+}
+
+// Parses a program and loads its definitions; a syntax error ends the program (it's printed already)
+fn load(source: [*]u8)
+{
+    let program = parser.parse_program(source) catch problem
+    {
+        fflush(stdout);
+        exit(1);
+    };
+    for definition in vector.items(&program.children)
+    {
+        if definition == null
+        {
+            continue;
+        }
+        if definition.kind == ast.NodeKind.clause
+        {
+            load_clause(definition);
+        }
+        else
+        {
+            load_declaration(definition);
+        }
+    }
+    vector.push(&trees, program); // kept: types and aliases point into it
+}
+
+// Matching
+
+// A name seen before in the same clause means the same value
+fn bind(slot: i32, value: Value, environment: ^heap.Environment) -> bool
+{
+    if slot < 0
+    {
+        return true;
+    }
+    let place = heap.slot_at(environment, slot as u32);
+    if *place is unbound
+    {
+        *place = value;
+        return true;
+    }
+    return heap.equal_values(*place, value);
+}
+
+// Matches the value part of a pattern, binding what it names. A list's rest is a view (no copy); an object's rest is
+// a new object with the other keys.
+fn match_subpattern(subpattern: *code.Subpattern, value: Value, environment: ^heap.Environment) -> bool
+{
+    match subpattern.kind
+    {
+        literal { return heap.equal_values(subpattern.literal, value); }
+        alias
+        {
+            // The same value under two names
+            heap.share(value);
+            return bind(subpattern.alias_slot, value, environment);
+        }
+        list
+        {
+            if !(value is list)
+            {
+                return false;
+            }
+            let list = value.list;
+            let length = heap.length(list);
+            let before = vector.items(&subpattern.before);
+            let after = vector.items(&subpattern.after);
+            let fixed = before.length + after.length;
+            if (subpattern.has_rest && length < fixed) || (!subpattern.has_rest && length != fixed)
+            {
+                return false;
+            }
+            for index in 0..before.length
+            {
+                if !match_pattern(&before[index], heap.at(list, index), environment)
+                {
+                    return false;
+                }
+            }
+            let tail = length - after.length;
+            for index in 0..after.length
+            {
+                if !match_pattern(&after[index], heap.at(list, tail + index), environment)
+                {
+                    return false;
+                }
+            }
+            if !subpattern.has_rest
+            {
+                return true;
+            }
+            // The type of a repeated item is a promise: at runtime, matchers don't iterate over repetitions
+            if subpattern.rest.slot < 0
+            {
+                return true;
+            }
+            return bind(subpattern.rest.slot, Value.list(heap.sublist(list, before.length, tail)), environment);
+        }
+        object
+        {
+            if !(value is object)
+            {
+                return false;
+            }
+            let object = value.object;
+            let tag = subpattern.tag;
+            if tag != null
+            {
+                if object.tag != tag
+                {
+                    return false;
+                }
+            }
+            else if object.tag != null && !subpattern.has_rest
+            {
+                return false;
+            }
+            let fields = vector.items(&subpattern.fields);
+            for index in 0..fields.length
+            {
+                let found = heap.find(object, fields[index].key);
+                if found == null || !match_pattern(&fields[index].pattern, *found, environment)
+                {
+                    return false;
+                }
+            }
+            if !subpattern.has_rest
+            {
+                return object.count as usize == fields.length;
+            }
+            if subpattern.rest.slot < 0
+            {
+                return true;
+            }
+            let rest = heap.new_object();
+            rest.tag = if tag != null { null } else { object.tag };
+            for index in 0..object.count
+            {
+                let field = object.fields[index as usize];
+                var listed = false;
+                for wanted in fields
+                {
+                    if wanted.key == field.key
+                    {
+                        listed = true;
+                    }
+                }
+                if !listed
+                {
+                    heap.append(rest, field.key, field.value);
+                }
+            }
+            return bind(subpattern.rest.slot, Value.object(rest), environment);
+        }
+    }
+}
+
+// Matches one input: it must be a function if it's a verb, fit the type, match the subpattern; then it's bound
+fn match_pattern(pattern: *code.Pattern, value: Value, environment: ^heap.Environment) -> bool
+{
+    if pattern.verb && !(value is function)
+    {
+        return false;
+    }
+    let written = pattern.written;
+    if written != null && !types.match_type(written, value, 0)
+    {
+        return false;
+    }
+    let subpattern = pattern.subpattern;
+    if subpattern != null && !match_subpattern(subpattern, value, environment)
+    {
+        return false;
+    }
+    return bind(pattern.slot, value, environment);
+}
+
+// Matches a clause's patterns against the stack from base up
+fn match_clause(clause: *code.Clause, base: usize, environment: ^heap.Environment) -> bool
+{
+    let patterns = vector.items(&clause.patterns);
+    for index in 0..clause.arity
+    {
+        if !match_pattern(&patterns[index], stack.items[base + index], environment)
+        {
+            return false;
+        }
+    }
+    return true;
+}
+
+// The clause index
+
+fn literal_at(clause: *code.Clause, position: usize) -> ?*code.Subpattern
+{
+    let pattern = &vector.items(&clause.patterns)[position];
+    if !specificity.is_literal(pattern)
+    {
+        return null;
+    }
+    return pattern.subpattern;
+}
+
+// The index for a function's clauses, or null when it wouldn't help: fewer than two clauses, clauses taking different
+// numbers of inputs, or no literals to index by
+fn build_index(clauses: *code.Clauses) -> ?@code.ClauseIndex
+{
+    let all = vector.items(&clauses.items);
+    if all.length < 2
+    {
+        return null;
+    }
+    let arity = all[0].arity;
+    if arity == 0
+    {
+        return null;
+    }
+    for clause in all
+    {
+        if clause.arity != arity
+        {
+            return null;
+        }
+    }
+    var position: usize = 0;
+    var most: usize = 0;
+    for candidate in 0..arity
+    {
+        var count: usize = 0;
+        for index in 0..all.length
+        {
+            if literal_at(&all[index], candidate) != null
+            {
+                count += 1;
+            }
+        }
+        if count > most
+        {
+            most = count;
+            position = candidate;
+        }
+    }
+    if most == 0
+    {
+        return null;
+    }
+    let index = new code.ClauseIndex { arity = arity, position = position, buckets = vector.make(), generic = vector.make() };
+    for clause in 0..all.length
+    {
+        if literal_at(&all[clause], position) == null
+        {
+            vector.push(&index.generic, clause);
+        }
+    }
+    for clause in 0..all.length
+    {
+        let literal = literal_at(&all[clause], position);
+        if literal == null
+        {
+            continue;
+        }
+        let key = literal.literal;
+        var seen = false;
+        for bucket in vector.items(&index.buckets)
+        {
+            if heap.equal_values(bucket.key, key)
+            {
+                seen = true;
+            }
+        }
+        if seen
+        {
+            continue;
+        }
+        var group: vector.Vector<usize> = vector.make();
+        for other in 0..all.length
+        {
+            let other_literal = literal_at(&all[other], position);
+            if other_literal == null || heap.equal_values(other_literal.literal, key)
+            {
+                vector.push(&group, other);
+            }
+        }
+        vector.push(&index.buckets, code.Bucket { key = key, group = group });
+    }
+    return index;
+}
+
+// The clauses worth trying, by number, or null for all of them. With an index: those whose literal at the indexed
+// input is the value there, and those with no literal there. The others can't match, so the result is the same.
+fn candidates(clauses: ^code.Clauses, available: usize) -> ?*vector.Vector<usize>
+{
+    if !clauses.indexed
+    {
+        clauses.index = build_index(clauses);
+        clauses.indexed = true;
+    }
+    let index: ?*code.ClauseIndex = clauses.index;
+    if index == null || index.arity > available
+    {
+        return null;
+    }
+    let value = stack.items[stack.length - index.arity + index.position];
+    if value is number || value is boolean || value is tag || value is string
+    {
+        let buckets = vector.items(&index.buckets);
+        for bucket in 0..buckets.length
+        {
+            if heap.equal_values(buckets[bucket].key, value)
+            {
+                return &buckets[bucket].group;
+            }
+        }
+    }
+    return &index.generic;
+}
+
+// Calling
+
+// Runs a function's native clause on the top values: the result is written in the place of the first input
+fn call_native(function: *heap.Function, at: Position)
+{
+    let native = function.native;
+    let implementation = native.implementation;
+    if implementation == null
+    {
+        return;
+    }
+    vector.push(&stack, Value.unbound); // room: a native with no inputs writes past the top
+    stack.length -= 1;
+    let base = stack.length - native.arity;
+    let result = implementation(stack.items[base..stack.length], &stack.items[base], native.key);
+    if result == heap.NativeResult.no_match
+    {
+        var message = text.make();
+        text.add(&message, "no clause of ");
+        text.add(&message, function.name);
+        text.add(&message, " matches ");
+        add_top(&message, native.arity);
+        fail.runtime_error(at, text.view(&message));
+    }
+    stack.length -= native.arity;
+    if result == heap.NativeResult.value
+    {
+        stack.length += 1;
+    }
+}
+
+// Ends the running body, and its Environment goes back to its pool if no closure captured it
+fn pop_frame()
+{
+    frames.length -= 1;
+    let owned = frames.items[frames.length].owned;
+    if owned != null
+    {
+        heap.release_environment(owned);
+    }
+    frames.items[frames.length].environment = null;
+}
+
+// Tries one clause: its bindings go straight into an Environment, which becomes the frame's if this clause runs
+fn try_clause(clause: ^code.Clause, available: usize)
+{
+    if clause.arity > available
+    {
+        return;
+    }
+    if pending == null
+    {
+        pending = heap.new_environment();
+    }
+    let environment = pending; // moved out: pending is left empty
+    heap.reset(environment, clause.slots);
+    if !match_clause(clause, stack.length - clause.arity, environment)
+    {
+        pending = environment;
+        return;
+    }
+    if chosen.clause == null
+    {
+        chosen.clause = clause;
+        chosen.environment = environment;
+        return;
+    }
+    if others.length == 0
+    {
+        vector.push(&others, Match { clause = chosen.clause, environment = chosen.environment });
+    }
+    vector.push(&others, Match { clause = clause, environment = environment });
+}
+
+// Calls a function: tries its clauses on the top values, picks the most specific one that matches (two that match and
+// neither wins is an error), takes its inputs off the stack and starts its body. The body runs in execute; invoke only
+// pushes the frame. With no clause matching, the native clause runs, if there is one.
+fn invoke(given: ^heap.Function, at: Position)
+{
+    var function = given;
+    while function.apply
+    {
+        let target = pop(at);
+        if !(target is function)
+        {
+            var message = text.make();
+            text.add(&message, ". needs a function on top, found ");
+            add_shown(&message, target);
+            fail.runtime_error(at, text.view(&message));
+        }
+        function = target.function;
+    }
+    let clauses = function.clauses;
+    if clauses == null
+    {
+        return;
+    }
+    let available = stack.length - stack_floor;
+    chosen.clause = null;
+    others.length = 0;
+    let some = candidates(clauses, available);
+    if some != null
+    {
+        for clause in vector.items(some)
+        {
+            try_clause(&clauses.items.items[clause], available);
+        }
+    }
+    else
+    {
+        for clause in 0..clauses.items.length
+        {
+            try_clause(&clauses.items.items[clause], available);
+        }
+    }
+    // Only needed for errors: the most inputs a clause takes, and whether one would reach below the mark
+    var below_mark = false;
+    var max_arity: usize = 0;
+    if chosen.clause == null || others.length > 0
+    {
+        for clause in vector.items(&clauses.items)
+        {
+            if clause.arity > max_arity
+            {
+                max_arity = clause.arity;
+            }
+            if clause.arity > available && clause.arity <= stack.length
+            {
+                below_mark = true;
+            }
+        }
+    }
+    // Several matched: the winner is the one more specific than every other
+    if others.length > 0
+    {
+        var winners: usize = 0;
+        var winner: usize = 0;
+        for candidate in 0..others.length
+        {
+            var wins = true;
+            for other in 0..others.length
+            {
+                let first = others.items[candidate].clause;
+                let second = others.items[other].clause;
+                if wins && other != candidate && first != null && second != null && specificity.compare_clauses(first, second) != 1
+                {
+                    wins = false;
+                }
+            }
+            if wins
+            {
+                winners += 1;
+                winner = candidate;
+            }
+        }
+        if winners != 1
+        {
+            var message = text.make();
+            text.add(&message, function_name(function));
+            text.add(&message, " is ambiguous for ");
+            add_top(&message, max_arity);
+            text.add(&message, ": the clauses at ");
+            for candidate in 0..others.length
+            {
+                text.add(&message, if candidate > 0 { ", line " } else { "line " });
+                let clause = others.items[candidate].clause;
+                if clause != null
+                {
+                    text.add_integer(&message, clause.at.line as i64);
+                }
+            }
+            text.add(&message, " all match");
+            fail.runtime_error(at, text.view(&message));
+        }
+        chosen.clause = others.items[winner].clause;
+        chosen.environment = others.items[winner].environment;
+        for candidate in 0..others.length
+        {
+            let loser = others.items[candidate].environment;
+            if loser != null
+            {
+                heap.release_environment(loser);
+            }
+        }
+        others.length = 0;
+    }
+    let clause = chosen.clause;
+    if clause == null
+    {
+        if function.has_native && function.native.arity <= available
+        {
+            call_native(function, at);
+            return;
+        }
+        if function.has_native && function.native.arity > max_arity
+        {
+            max_arity = function.native.arity;
+        }
+        if below_mark || (function.has_native && function.native.arity <= stack.length)
+        {
+            var message = text.make();
+            text.add(&message, function_name(function));
+            text.add(&message, " takes values from below the builder's mark");
+            fail.runtime_error(at, text.view(&message));
+        }
+        if clauses.items.length == 0 && !function.has_native
+        {
+            var message = text.make();
+            text.add(&message, function.name);
+            text.add(&message, " has no clauses");
+            fail.runtime_error(at, text.view(&message));
+        }
+        var message = text.make();
+        text.add(&message, "no clause of ");
+        text.add(&message, function_name(function));
+        text.add(&message, " matches ");
+        add_top(&message, max_arity);
+        fail.runtime_error(at, text.view(&message));
+    }
+    let environment = chosen.environment;
+    if environment == null
+    {
+        return;
+    }
+    stack.length -= clause.arity;
+    environment.parent = function.environment;
+    if clause.rec_slot >= 0
+    {
+        *heap.slot_at(environment, clause.rec_slot as u32) = Value.function(function); // a literal's clause
+    }
+    // A tail call: the caller has nothing left to do, so its frame goes
+    if frames.length > 0 && frames.items[frames.length - 1].next >= frames.items[frames.length - 1].code.length
+    {
+        pop_frame();
+    }
+    let view: ^heap.Environment = environment;
+    vector.push(&frames, Frame { code = vector.items(&clause.code), next = 0, environment = view, owned = environment });
+}
+
+// '.x as a function: made once per key, a function with only a native clause that reads the field
+fn accessor(key: *names.Name) -> ^heap.Function
+{
+    let existing = key.accessor;
+    if existing != null
+    {
+        return existing;
+    }
+    let function = heap.new_function(true);
+    var name = text.make();
+    text.add_char(&name, '.');
+    text.add(&name, names.text_of(key));
+    function.name = names.text_of(names.intern(text.view(&name))); // kept for good, as names are
+    free(name);
+    function.clauses = no_clauses;
+    function.has_native = true;
+    function.native = heap.Native { arity = 1, implementation = natives.native_access, key = key };
+    names.set_accessor(key, function);
+    return function;
+}
+
+// The roots: the stack, the frames' Environments, the builders and the Environment being bound into. Top-level verbs,
+// accessors and literals are permanent, so they aren't roots.
+fn collect()
+{
+    work.length = 0;
+    for index in 0..stack.length
+    {
+        heap.add_value(&work, stack.items[index]);
+    }
+    for frame in vector.items(&frames)
+    {
+        let environment = frame.environment;
+        if environment != null
+        {
+            vector.push(&work, heap.Reference.environment(environment));
+        }
+    }
+    for builder in vector.items(&builders)
+    {
+        let base = builder.base;
+        if base != null
+        {
+            vector.push(&work, heap.Reference.object(base));
+        }
+        for field in vector.items(&builder.fields)
+        {
+            heap.add_value(&work, field.value);
+        }
+    }
+    let waiting: ?^heap.Environment = pending;
+    if waiting != null
+    {
+        vector.push(&work, heap.Reference.environment(waiting));
+    }
+    heap.collect(&work);
+}
+
+// Running
+
+// The Environment depth levels up from a frame's
+fn environment_up(frame: *Frame, depth: u32) -> ^heap.Environment
+{
+    var environment = frame.environment;
+    for level in 0..depth
+    {
+        if environment != null
+        {
+            environment = environment.parent;
+        }
+    }
+    if environment == null
+    {
+        abort(); // the compiler resolved the name to an Environment that's there
+    }
+    return environment;
+}
+
+// Runs instructions until there are no frames left: the main loop. Calls don't recurse; invoke pushes a frame and the
+// loop goes on with it.
+fn execute()
+{
+    while frames.length > 0
+    {
+        if heap.wants_collection()
+        {
+            collect(); // between instructions: every live value is in a root
+        }
+        let top = frames.length - 1;
+        if frames.items[top].next >= frames.items[top].code.length
+        {
+            pop_frame();
+            continue;
+        }
+        let instruction = &frames.items[top].code[frames.items[top].next];
+        frames.items[top].next += 1;
+        current = instruction.at;
+        let at = instruction.at;
+        match instruction.operation
+        {
+            push { push(instruction.value); }
+            local
+            {
+                // A name bound by a pattern: pushed, or called if it's a verb
+                let value = *heap.slot_at(environment_up(&frames.items[top], instruction.depth), instruction.slot);
+                if instruction.verb && value is function
+                {
+                    invoke(value.function, at);
+                }
+                else
+                {
+                    if !instruction.move
+                    {
+                        heap.share(value);
+                    }
+                    push(value);
+                }
+            }
+            word
+            {
+                // A global verb
+                let name = instruction.name;
+                if name == null
+                {
+                    continue;
+                }
+                let global = name.global;
+                if global == null
+                {
+                    var message = text.make();
+                    text.add(&message, "unknown word ");
+                    text.add(&message, names.text_of(name));
+                    fail.runtime_error(at, text.view(&message));
+                }
+                invoke(global, at);
+            }
+            quoted_local
+            {
+                // 'f for a verb bound by a pattern
+                let name = instruction.name;
+                if !instruction.verb && name != null
+                {
+                    var message = text.make();
+                    text.add_char(&message, '\'');
+                    text.add(&message, names.text_of(name));
+                    text.add(&message, ": ");
+                    text.add(&message, names.text_of(name));
+                    text.add(&message, " is a value, not a verb");
+                    fail.runtime_error(at, text.view(&message));
+                }
+                push(*heap.slot_at(environment_up(&frames.items[top], instruction.depth), instruction.slot));
+            }
+            quoted_name
+            {
+                // '. , '.x or a global verb
+                let name = instruction.name;
+                if name == null
+                {
+                    continue;
+                }
+                let written = names.text_of(name);
+                let applying = apply_function;
+                if equal(written, ".") && applying != null
+                {
+                    push(Value.function(applying));
+                }
+                else if written.length > 0 && written[0] == '.'
+                {
+                    push(Value.function(accessor(names.intern(written[1..]))));
+                }
+                else
+                {
+                    let global = name.global;
+                    if global == null
+                    {
+                        var message = text.make();
+                        text.add(&message, "unknown word ");
+                        text.add(&message, written);
+                        fail.runtime_error(at, text.view(&message));
+                    }
+                    push(Value.function(global));
+                }
+            }
+            apply
+            {
+                let value = pop(at);
+                if !(value is function)
+                {
+                    var message = text.make();
+                    text.add(&message, ". needs a function on top, found ");
+                    add_shown(&message, value);
+                    fail.runtime_error(at, text.view(&message));
+                }
+                invoke(value.function, at);
+            }
+            access
+            {
+                let object = pop(at);
+                let name = instruction.name;
+                if name != null
+                {
+                    push(field_of(object, name, at));
+                }
+            }
+            spread
+            {
+                let value = pop(at);
+                if value is list
+                {
+                    for index in 0..heap.length(value.list)
+                    {
+                        push(heap.at(value.list, index));
+                    }
+                }
+                else if value is object
+                {
+                    fail.runtime_error(at, "an object can only be spread in an object builder");
+                }
+                else
+                {
+                    var message = text.make();
+                    text.add(&message, "... needs a list, found ");
+                    add_shown(&message, value);
+                    fail.runtime_error(at, text.view(&message));
+                }
+            }
+            mark
+            {
+                vector.push(&marks, stack_floor);
+                stack_floor = stack.length;
+            }
+            list
+            {
+                let count = stack.length - stack_floor;
+                var items = new [count]Value;
+                for index in 0..count
+                {
+                    items[index] = stack.items[stack_floor + index];
+                    heap.share(items[index]);
+                }
+                stack.length = stack_floor;
+                marks.length -= 1;
+                stack_floor = marks.items[marks.length];
+                push(Value.list(heap.new_list(items, count)));
+            }
+            object_begin
+            {
+                vector.push(&marks, stack_floor);
+                stack_floor = stack.length;
+                vector.push(&builders, Builder { tag = null, spread_tag = null, base = null, fields = vector.make() });
+            }
+            object_spread
+            {
+                let value = pop(at);
+                if !(value is object)
+                {
+                    var message = text.make();
+                    text.add(&message, "only objects can be spread here, found ");
+                    add_shown(&message, value);
+                    fail.runtime_error(at, text.view(&message));
+                }
+                let builder = &builders.items[builders.length - 1];
+                let source = value.object;
+                let base = builder.base;
+                if base == null
+                {
+                    // The first spread: built on, or on a copy
+                    builder.base = if source.header.shared { heap.copy_object(source) } else { source };
+                }
+                else
+                {
+                    // A later one wins over the earlier ones
+                    for index in 0..source.count
+                    {
+                        heap.set(base, source.fields[index as usize].key, source.fields[index as usize].value);
+                    }
+                }
+                let tag = source.tag;
+                if tag != null
+                {
+                    builder.spread_tag = tag;
+                }
+            }
+            object_tag
+            {
+                // What's left before the first key: the tag
+                let builder = &builders.items[builders.length - 1];
+                for index in stack_floor..stack.length
+                {
+                    let value = stack.items[index];
+                    if !(value is tag)
+                    {
+                        var message = text.make();
+                        text.add(&message, "before the first key, an object builder takes a tag or spreads, found ");
+                        add_shown(&message, value);
+                        fail.runtime_error(at, text.view(&message));
+                    }
+                    if builder.tag != null
+                    {
+                        fail.runtime_error(at, "an object has at most one tag");
+                    }
+                    builder.tag = value.tag;
+                }
+                stack.length = stack_floor;
+            }
+            field
+            {
+                let left = stack.length - stack_floor;
+                let name = instruction.name;
+                if left != 1 && name != null
+                {
+                    var message = text.make();
+                    text.add(&message, names.text_of(name));
+                    text.add(&message, "= must leave one value, it left ");
+                    text.add_integer(&message, left as i64);
+                    fail.runtime_error(at, text.view(&message));
+                }
+                let value = stack.items[stack.length - 1];
+                heap.share(value); // it goes inside the object
+                if name != null
+                {
+                    set_field(&builders.items[builders.length - 1].fields, name, value);
+                }
+                stack.length -= 1;
+            }
+            object_end
+            {
+                builders.length -= 1;
+                let builder = builders.items[builders.length]; // moved out: the builder's place is left empty
+                let base = builder.base;
+                let object = if base != null { base } else { heap.new_object() };
+                for field in vector.items(&builder.fields)
+                {
+                    heap.set(object, field.key, field.value);
+                }
+                let tag = builder.tag;
+                object.tag = if tag != null { tag } else { builder.spread_tag };
+                free(builder);
+                marks.length -= 1;
+                stack_floor = marks.items[marks.length];
+                push(Value.object(object));
+            }
+            bind
+            {
+                // -> p: the top values, bound by patterns into this clause's Environment
+                let patterns = vector.items(&instruction.bind);
+                let count = patterns.length;
+                if stack.length - stack_floor < count
+                {
+                    if stack.length >= count
+                    {
+                        fail.runtime_error(at, "-> takes values from below the builder's mark");
+                    }
+                    var message = text.make();
+                    text.add(&message, "-> needs ");
+                    text.add_integer(&message, count as i64);
+                    text.add(&message, if count == 1 { " value, found " } else { " values, found " });
+                    add_top(&message, count);
+                    fail.runtime_error(at, text.view(&message));
+                }
+                let base = stack.length - count;
+                let environment = environment_up(&frames.items[top], 0);
+                for index in 0..count
+                {
+                    if !match_pattern(&patterns[index], stack.items[base + index], environment)
+                    {
+                        var message = text.make();
+                        add_top(&message, count);
+                        text.add(&message, " doesn't match the pattern after ->");
+                        fail.runtime_error(at, text.view(&message));
+                    }
+                }
+                stack.length = base;
+            }
+            function_literal
+            {
+                let function = heap.new_function(false);
+                let clauses = instruction.clauses;
+                function.clauses = clauses;
+                // A literal that uses none of the names bound around it needs no Environment, and leaves it uncaptured
+                if clauses != null && clauses.captures
+                {
+                    function.environment = frames.items[top].environment;
+                    let owned = frames.items[top].owned;
+                    if owned != null
+                    {
+                        heap.capture(owned); // captured: the heap owns it now, and the frame keeps its view
+                    }
+                }
+                function.literal = true;
+                push(Value.function(function));
+            }
+        }
+    }
+}
+
+// Sets up the built-in names, loads the prelude and the program, and runs main
+pub fn run_program(source: [*]u8)
+{
+    let applying = heap.new_function(true);
+    applying.name = ".";
+    no_clauses = code.new_clauses();
+    applying.clauses = no_clauses;
+    applying.apply = true;
+    apply_function = applying;
+    load(prelude.source);
+    load(source);
+    let main_function = names.intern("main").global;
+    if main_function == null
+    {
+        let message: [*]u8 = "there's no main to run\n";
+        fwrite(message.items, 1, message.length, stdout);
+        fflush(stdout);
+        exit(1);
+    }
+    invoke(main_function, Position { line = 1, column = 1 });
+    execute();
+    fflush(stdout);
+}
+
+// Everything freed, at the end
+pub fn free_all()
+{
+    free(stack);
+    free(marks);
+    free(builders);
+    free(frames);
+    free(others);
+    free(chosen);
+    free(pending);
+    free(trees);
+    free(work);
+}

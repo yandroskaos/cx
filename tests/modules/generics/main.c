@@ -20,8 +20,8 @@ size_t vector_length_Slice_u8(vector_Vector_Slice_u8 const* const vector);
 
 int main(void)
 {
-    vector_Vector_i32 const numbers = vector_make_i32();
-    vector_Vector_Slice_u8 const names = vector_make_Slice_u8();
+    vector_Vector_i32 numbers = vector_make_i32();
+    vector_Vector_Slice_u8 names = vector_make_Slice_u8();
     size_t const cx_value_1 = vector_length_i32(&numbers);
     size_t const count = cx_add_usize(cx_value_1, vector_length_Slice_u8(&names), CX_FILE ":9:41");
     SliceMut_i32 const cx_moved_2 = numbers.items;
