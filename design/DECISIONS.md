@@ -849,7 +849,8 @@ Taken while writing the path-following pass, then agreed:
 1. **`free(x)` of a struct with owning fields needs each of them known empty**: moved out, `null` in its literal
    (or left out after `..`), `take`n, set `= null`, or checked `== null`. Lending `x` as `^` forgets what was
    known. Freeing such a struct that isn't in a variable (`free(take(&n.next))`) is an error.
-2. **No owning globals for now**: an owner lives in a function and is lent from there.
+2. **No owning globals for now**: an owner lives in a function and is lent from there. (Replaced by milestone 8:
+   a global may own, as a place.)
 3. **A call that gives an owner can't be dropped as a statement**: it would be lost.
 4. **`try f();` and `f() catch e { ... };` stand as statements.**
 5. **A defer body**: no `return`, `break`, `continue`, `try` or nested defer; what's known about `?` places doesn't
@@ -1253,6 +1254,46 @@ This answers the review's 2.1, 2.2 and 2.6; its other points are still open.
 4. **Found on the way**: a `cx_resize` from no buffer (`[]`) is a new allocation, and is counted now; an `if` or
    `match` value counts the owners made by each arm from where it starts (only one arm runs), so `try` in both arms
    is no longer refused.
+
+### The eighth milestone (2026-12-28)
+
+A port of fun-lang's VM (`c/vm.c`, the prelude and `c/fun.c`): `tests/programs/funvm/`, with funparse's lexer, tree and
+parser, and the VM in modules (values and the heap, names, compiling, matching and types, natives, running). It
+must print what fun's VM prints on fun-lang's 23 VM tests (`c/tests/vm/*.fun` and their `.out`, the `error-` ones
+exiting with 1) and on the tic-tac-toe sketch with its input.
+
+1. **A global may own, as a place**: `?@T` or `[@]T`, as a field; moving out of it empties it, writing into it is
+   checked as any place, and `main` frees it or it lives until the program ends. Why: it follows from places (deep
+   free), and the port keeps fun's globals; a `Vm` passed everywhere would bend the port. (Milestone 2's "no owning
+   globals" was "for now".)
+2. **A heap object is one `Cell`**: the header's fields and a sum type for what it is (string, list, object, function,
+   environment); `match` instead of casts. A string's characters are a `[@]u8` (two allocations where C has one).
+3. **The heap owns every cell** (a list of owners); values hold views (`^Cell`), unchecked for dangling, as decided for
+   shared shapes. The sweep unlinks a dead cell and frees it, deeply; permanent cells are leaked.
+4. **The free lists hold owners** (`?@Cell`); a reused cell is filled again.
+5. **Messages are built from pieces** by a small text module; the error functions take the finished message. No
+   variadic Cx functions yet.
+6. **Natives are typed**: `fn(arguments: [*]Value, out: ^Value, key: ?*Name) -> NativeResult`; the eight from macros
+   are written out.
+7. **`qsort` becomes a generic `sort<T>` in Cx**: keys are interned and unique, so the order is the same.
+8. **`test.sh` gives a folder program `X.fun` as its argument when there is one**, and `X.in` as stdin.
+9. **Staged, with the comparison at the end** (the VM runs only whole); what Cx lacks is proposed as it's found.
+10. **Later**: variadic functions and formatting, a standard library, fun-lang's newer VM features.
+
+Settled in its first stage (values, names, the heap, printing):
+
+11. **Each kind of heap object is a struct of its own, with a `Header`** (revising point 2): `String`, `List`, `Object`,
+    `Function`, `Environment`; the heap keeps a list of owners for each kind, and a value points to a typed one
+    (`string: ^String`), so `value.string.length` reads as C's. The collector walks mixed objects through a small
+    `Reference` enum. Why: one `Cell` sum type would need a `match` at every access.
+12. **A buffer's spare room isn't a value until it's written, for now**: `new [n]T` and `resize` give zeros whatever
+    `T` is (a `*Name` there is null, an enum has no zero), and reading it is a bug, unchecked, like uninitialized
+    memory in C. Enforcing "zeros are a value of `T`" would put null checks on memory never read.
+13. **Found, and kept as decided**: built-in names (`slice`) can't name a module's functions (`heap.sublist`); no
+    shadowing between a module's functions and parameters (three renames); a typed `let` isn't a constant (globals
+    start from untyped ones); after writing an item, reading it back takes a null check ending in `abort()`.
+14. **Fixed in the transpiler**: an alias of a `fn` type crashed the emitter; `x[..]` of an owner field read through a
+    `*` view had the owner's C type.
 
 ## Open
 

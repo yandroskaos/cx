@@ -1,1 +1,0 @@
-tests/checker/error-owner.cx:1:1: error: a global can't own (for now): an owner lives in a function, and is lent from there

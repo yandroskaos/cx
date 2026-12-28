@@ -1,0 +1,858 @@
+// The heap (fun-lang's c/vm.c, "The heap" and "Equality and printing"): strings, lists, objects, functions and
+// environments, collected by mark and sweep. Each kind is a struct of its own with a header; the heap owns every one,
+// in a list of owners for each kind, and values hold views of them, which a collection keeps alive by reaching them
+// (views into the heap are unchecked for dangling, as decided for shared shapes). Permanent objects (top-level verbs,
+// the literals in the code) are leaked: never collected.
+use code;
+use names;
+use vector;
+
+let heap_minimum = 100000; // objects made before the first collection
+
+pub type Header = struct
+{
+    marked: bool;    // reached in the current collection
+    permanent: bool; // never collected, and holds nothing collectable
+    listed: bool;    // in the heap's lists; an Environment no closure captured isn't
+    shared: bool;    // a list or object something else may see: updates copy it. It never goes back.
+};
+
+// A value: a kind and a payload, copied as plain bytes
+pub type Value = enum
+{
+    number: f64;
+    boolean: bool;
+    tag: *names.Name;
+    string: ^String;
+    list: ^List;
+    object: ^Object;
+    function: ^Function;
+    unbound; // a slot not bound yet: never a value
+};
+
+pub type String = struct
+{
+    header: Header;
+    next: ?@String;
+    chars: [@]u8;
+};
+
+// A list: its own items, or a view of another list's. Taking the rest of a list ([x xs...]) makes a view, without
+// copying the items.
+pub type List = struct
+{
+    header: Header;
+    next: ?@List;
+    base: ?^List;    // the list that owns the items, if this is a view of it (null: this one owns them)
+    items: [@]Value; // only in a list that owns its items
+    begin: u32;      // the items are those of the base from begin up to (not including) end
+    end: u32;
+    references: bool; // in a list that owns its items: some item points into the heap, so tracing looks at them
+};
+
+pub type Field = struct { key: *names.Name; value: Value; };
+
+// An object is an ordered table from keys to values. Its fields are in the order the keys were added, searched in
+// order while there are few. Past object_linear_limit keys it also gets a hash index: open addressing, each slot
+// holding a field's position plus one (0 is empty). Keys are interned, so a key hashes by its address.
+let object_linear_limit = 8;
+
+pub type Object = struct
+{
+    header: Header;
+    next: ?@Object;
+    tag: ?*names.Name; // (#circle r=1) has the tag #circle; null for an untagged object
+    fields: [@]Field;  // in the order the keys were added: count of them are in use
+    count: u32;
+    index: [@]u32;     // empty while count <= object_linear_limit; its length is a power of two, at least twice count
+};
+
+// A native clause reads its inputs in place on the stack and leaves at most one result. out is where the result goes:
+// the slot of its first input, so a native reads all its inputs before it writes the result.
+pub type NativeResult = enum { nothing; value; no_match; };
+pub type NativeFunction = fn([*]Value, ^Value, ?*names.Name) -> NativeResult;
+
+pub type Native = struct
+{
+    arity: usize;                       // how many inputs it reads from the stack
+    implementation: ?NativeFunction;
+    key: ?*names.Name;                  // passed to the implementation: the key, for an accessor
+};
+
+// A function: a set of clauses, with the environment a literal closes over (null for top-level verbs)
+pub type Function = struct
+{
+    header: Header;
+    next: ?@Function;
+    name: [*]u8;                 // empty for a literal
+    clauses: ?^code.Clauses;
+    environment: ?^Environment;
+    literal: bool;               // a function literal binds rec
+    apply: bool;                 // '.
+    has_native: bool;            // the native clause, tried when no clause in Fun matches
+    native: Native;
+};
+
+// The values one clause binds, a slot per name, its slots known when it's compiled: inline up to six, so most calls
+// allocate nothing but their Environment. The parent is the Environment of the clause around it, for a literal that
+// uses it.
+pub let inline_slots = 6;
+
+pub type Environment = struct
+{
+    header: Header;
+    next: ?@Environment;
+    parent: ?^Environment;
+    count: u32;            // slots in use: inline first, then extra
+    inline_values: [6]Value;
+    extra_values: [@]Value; // slots past the inline ones, for clauses that bind more
+};
+
+// Every collectable object, a list for each kind. A collection runs when since (objects made since the last one)
+// reaches threshold, which then becomes how many survived (never below heap_minimum): the heap can double before the
+// next collection, so collecting costs a constant per object made.
+type Heap = struct
+{
+    strings: ?@String;
+    lists: ?@List;
+    objects: ?@Object;
+    functions: ?@Function;
+    environments: ?@Environment;
+    since: usize;
+    threshold: usize;
+};
+
+var heap = Heap { strings = null, lists = null, objects = null, functions = null, environments = null, since = 0, threshold = heap_minimum };
+
+// A free list for each kind of object (but strings: their size varies), as objects are made and dropped all the time
+var list_pool: ?@List = null;
+var object_pool: ?@Object = null;
+var function_pool: ?@Function = null;
+var environment_pool: ?@Environment = null;
+
+fn fresh_header(permanent: bool) -> Header
+{
+    return Header { marked = false, permanent = permanent, listed = !permanent, shared = false };
+}
+
+// Whether a collection is due: the VM collects between instructions, where it can name every root
+pub fn wants_collection() -> bool
+{
+    return heap.since >= heap.threshold;
+}
+
+// Strings
+
+// A string with a copy of the text; a permanent one is never collected
+pub fn new_string(characters: [*]u8, permanent: bool) -> ^String
+{
+    let string = new String { header = fresh_header(permanent), next = null, chars = copy(characters) };
+    if permanent
+    {
+        return leak(string);
+    }
+    string.next = heap.strings;
+    heap.strings = string;
+    heap.since += 1;
+    return heap.strings; // just put there: not null
+}
+
+pub fn chars(string: *String) -> [*]u8
+{
+    return string.chars[..];
+}
+
+// Lists
+
+// Does the value point into the heap? Numbers, booleans and tags live in the value itself.
+pub fn is_reference(value: Value) -> bool
+{
+    return match value { string, list, object, function { true } else { false } };
+}
+
+fn take_list() -> @List
+{
+    let pooled = list_pool;
+    if pooled != null
+    {
+        list_pool = pooled.next;
+        return pooled;
+    }
+    return new List { header = fresh_header(false), next = null, base = null, items = [], begin = 0, end = 0, references = false };
+}
+
+fn link_list(list: @List) -> ^List
+{
+    list.next = heap.lists;
+    heap.lists = list;
+    heap.since += 1;
+    return heap.lists; // just put there: not null
+}
+
+// A list that owns its items, count of them: it notes whether any item points into the heap, so a list of numbers
+// costs a collection nothing, however long it is
+pub fn new_list(items: [@]Value, count: usize) -> ^List
+{
+    let list = take_list();
+    list.header = fresh_header(false);
+    list.base = null;
+    var references = false;
+    for index in 0..count
+    {
+        if !references
+        {
+            references = is_reference(items[index]);
+        }
+    }
+    list.items = items;
+    list.begin = 0;
+    list.end = count as u32;
+    list.references = references;
+    return link_list(list);
+}
+
+// The list that owns a list's items: itself, or the one it's a view of
+pub fn base_of(list: ^List) -> ^List
+{
+    let base = list.base;
+    return if base != null { base } else { list };
+}
+
+pub fn length(list: *List) -> usize
+{
+    return (list.end - list.begin) as usize;
+}
+
+// Item index of a list
+pub fn at(list: ^List, index: usize) -> Value
+{
+    let base = base_of(list);
+    return base.items[list.begin as usize + index];
+}
+
+// A view of the items from up to to of a list, sharing them: making it costs the same whatever the length
+pub fn sublist(list: ^List, from: usize, to: usize) -> ^List
+{
+    let base = base_of(list);
+    let view = take_list();
+    view.header = fresh_header(false);
+    view.base = base;
+    view.begin = list.begin + from as u32;
+    view.end = list.begin + to as u32;
+    view.references = false;
+    base.header.shared = true; // the view sees its items
+    return link_list(view);
+}
+
+// Objects
+
+// Fibonacci hashing of the key's address: the high bits of address times 2^64 / golden ratio
+fn key_hash(key: *names.Name) -> u32
+{
+    let address = unsafe { key as usize } as u64;
+    return ((address *% 11400714819323198485) >> 32) as u32;
+}
+
+// The field's position, or count when it has no such key
+pub fn position(object: *Object, key: *names.Name) -> u32
+{
+    if object.index.length == 0
+    {
+        for index in 0..object.count
+        {
+            if object.fields[index as usize].key == key
+            {
+                return index;
+            }
+        }
+        return object.count;
+    }
+    let mask = object.index.length as u32 - 1;
+    var slot = key_hash(key) & mask;
+    while object.index[slot as usize] != 0
+    {
+        let field = object.index[slot as usize] - 1;
+        if object.fields[field as usize].key == key
+        {
+            return field;
+        }
+        slot = (slot + 1) & mask;
+    }
+    return object.count;
+}
+
+// The value under the key, or null
+pub fn find(object: *Object, key: *names.Name) -> ?*Value
+{
+    let index = position(object, key);
+    return if index < object.count { &object.fields[index as usize].value } else { null };
+}
+
+// Records a field's position in the index, at the first free slot from the key's hash
+fn index_put(index: [^]u32, key: *names.Name, field: u32)
+{
+    let mask = index.length as u32 - 1;
+    var slot = key_hash(key) & mask;
+    while index[slot as usize] != 0
+    {
+        slot = (slot + 1) & mask;
+    }
+    index[slot as usize] = field + 1;
+}
+
+// Builds the index again from the fields, or drops it when the object is small enough to search in order
+fn reindex(object: ^Object)
+{
+    free(object.index);
+    if object.count <= object_linear_limit
+    {
+        return;
+    }
+    var capacity: u32 = 16;
+    while capacity < object.count * 2
+    {
+        capacity *= 2;
+    }
+    var index = new [capacity as usize]u32;
+    for field in 0..object.count
+    {
+        index_put(index, object.fields[field as usize].key, field);
+    }
+    object.index = index;
+}
+
+fn take_object() -> @Object
+{
+    let pooled = object_pool;
+    if pooled != null
+    {
+        object_pool = pooled.next;
+        return pooled;
+    }
+    return new Object { header = fresh_header(false), next = null, tag = null, fields = [], count = 0, index = [] };
+}
+
+// An empty object, without a tag
+pub fn new_object() -> ^Object
+{
+    let object = take_object();
+    object.header = fresh_header(false);
+    object.tag = null;
+    object.count = 0;
+    object.next = heap.objects;
+    heap.objects = object;
+    heap.since += 1;
+    return heap.objects; // just put there: not null
+}
+
+// Adds a key the object hasn't got, last
+pub fn append(object: ^Object, key: *names.Name, value: Value)
+{
+    if object.count as usize == object.fields.length
+    {
+        let size: usize = if object.fields.length == 0 { 4 } else { object.fields.length * 2 };
+        resize(&object.fields, size);
+    }
+    object.fields[object.count as usize] = Field { key = key, value = value };
+    object.count += 1;
+    // The index stays at most half full: add to it while there's room, build a bigger one when there isn't
+    if object.index.length > 0 && (object.count * 2) as usize <= object.index.length
+    {
+        index_put(object.index, key, object.count - 1);
+    }
+    else if object.count > object_linear_limit
+    {
+        reindex(object); // the first index, or a bigger one
+    }
+}
+
+// Sets a field of an object being built, or of one no one else can see
+pub fn set(object: ^Object, key: *names.Name, value: Value)
+{
+    let index = position(object, key);
+    if index < object.count
+    {
+        object.fields[index as usize].value = value;
+    }
+    else
+    {
+        append(object, key, value);
+    }
+}
+
+// A copy of the object no one else sees
+pub fn copy_object(object: *Object) -> ^Object
+{
+    let made = new_object();
+    made.tag = object.tag;
+    resize(&made.fields, object.count as usize + 1);
+    for index in 0..object.count
+    {
+        made.fields[index as usize] = object.fields[index as usize];
+    }
+    made.count = object.count;
+    if object.index.length > 0
+    {
+        // The fields are where they were, so the index stays right
+        made.index = copy(object.index[..]);
+    }
+    return made;
+}
+
+// A second reference to the value is made: from now on, an update copies it. Only lists and objects are ever
+// updated, so they're the only ones that carry the mark.
+pub fn share(value: Value)
+{
+    match value
+    {
+        list { value.list.header.shared = true; }
+        object { value.object.header.shared = true; }
+        else { }
+    }
+}
+
+// Functions and Environments
+
+fn take_function() -> @Function
+{
+    let pooled = function_pool;
+    if pooled != null
+    {
+        function_pool = pooled.next;
+        return pooled;
+    }
+    return new Function { header = fresh_header(false), next = null, name = "", clauses = null, environment = null, literal = false, apply = false, has_native = false, native = Native { arity = 0, implementation = null, key = null } };
+}
+
+// A function with no clauses yet: top-level verbs are permanent, literals made while running are collectable
+pub fn new_function(permanent: bool) -> ^Function
+{
+    let function = take_function();
+    function.header = fresh_header(permanent);
+    function.name = "";
+    function.clauses = null;
+    function.environment = null;
+    function.literal = false;
+    function.apply = false;
+    function.has_native = false;
+    function.native = Native { arity = 0, implementation = null, key = null };
+    if permanent
+    {
+        return leak(function);
+    }
+    function.next = heap.functions;
+    heap.functions = function;
+    heap.since += 1;
+    return heap.functions; // just put there: not null
+}
+
+// A frame's Environment: the frame owns it, outside the heap, until a closure captures it
+pub fn new_environment() -> @Environment
+{
+    let pooled = environment_pool;
+    if pooled != null
+    {
+        environment_pool = pooled.next;
+        pooled.header = Header { marked = false, permanent = false, listed = false, shared = false };
+        pooled.parent = null;
+        pooled.count = 0;
+        return pooled;
+    }
+    let unbound = Value.unbound;
+    return new Environment { header = Header { marked = false, permanent = false, listed = false, shared = false }, next = null, parent = null, count = 0, inline_values = [unbound, unbound, unbound, unbound, unbound, unbound], extra_values = [] };
+}
+
+// A captured Environment joins the heap: from now on a collection frees it
+pub fn capture(environment: @Environment) -> ^Environment
+{
+    environment.header.listed = true;
+    environment.next = heap.environments;
+    heap.environments = environment;
+    heap.since += 1;
+    return heap.environments; // just put there: not null
+}
+
+// An Environment no closure captured has nothing left that can reach it: back to its pool
+pub fn release_environment(environment: @Environment)
+{
+    environment.next = environment_pool;
+    environment_pool = environment;
+}
+
+// Slot k of an Environment: the first inline_slots inline, the rest in extra_values
+pub fn slot_at(environment: ^Environment, index: u32) -> ^Value
+{
+    if index < inline_slots
+    {
+        return &environment.inline_values[index as usize];
+    }
+    return &environment.extra_values[(index - inline_slots) as usize];
+}
+
+// Ready for a clause with this many slots, none bound yet. The extra room only grows, so trying clause after clause
+// in the same Environment allocates at most once.
+pub fn reset(environment: ^Environment, slots: u32)
+{
+    if slots > inline_slots && (slots - inline_slots) as usize > environment.extra_values.length
+    {
+        resize(&environment.extra_values, (slots - inline_slots) as usize);
+    }
+    environment.count = slots;
+    for index in 0..slots
+    {
+        *slot_at(environment, index) = Value.unbound;
+    }
+}
+
+// Collecting
+
+// What a collection still has to look inside: any kind of object
+pub type Reference = enum
+{
+    string: ^String;
+    list: ^List;
+    object: ^Object;
+    function: ^Function;
+    environment: ^Environment;
+};
+
+
+// Adds what a value points to, if it points to anything: numbers, booleans and tags live in the value itself
+fn work_value(work: ^vector.Vector<Reference>, value: Value)
+{
+    match value
+    {
+        string { vector.push(work, Reference.string(value.string)); }
+        list { vector.push(work, Reference.list(value.list)); }
+        object { vector.push(work, Reference.object(value.object)); }
+        function { vector.push(work, Reference.function(value.function)); }
+        else { }
+    }
+}
+
+// Adds the objects this one holds. A view holds its base list, which holds the items.
+fn trace(reference: Reference, work: ^vector.Vector<Reference>)
+{
+    match reference
+    {
+        string { }
+        list
+        {
+            let list = reference.list;
+            let base = list.base;
+            if base != null
+            {
+                vector.push(work, Reference.list(base));
+            }
+            else if list.references
+            {
+                for index in 0..list.end
+                {
+                    work_value(work, list.items[index as usize]);
+                }
+            }
+        }
+        object
+        {
+            let object = reference.object;
+            for index in 0..object.count
+            {
+                work_value(work, object.fields[index as usize].value);
+            }
+        }
+        function
+        {
+            let environment = reference.function.environment;
+            if environment != null
+            {
+                vector.push(work, Reference.environment(environment));
+            }
+        }
+        environment
+        {
+            let environment = reference.environment;
+            for index in 0..environment.count
+            {
+                work_value(work, *slot_at(environment, index)); // unbound: not a heap kind
+            }
+            let parent = environment.parent;
+            if parent != null
+            {
+                vector.push(work, Reference.environment(parent));
+            }
+        }
+    }
+}
+
+// An object's header
+fn header_of(reference: Reference) -> ^Header
+{
+    return match reference
+    {
+        string { &reference.string.header }
+        list { &reference.list.header }
+        object { &reference.object.header }
+        function { &reference.function.header }
+        environment { &reference.environment.header }
+    };
+}
+
+// The unmarked strings freed, the marked ones unmarked; how many are left
+fn sweep_strings() -> usize
+{
+    var live: usize = 0;
+    var kept: ?@String = null;
+    var item = heap.strings;
+    while item != null
+    {
+        let next = item.next;
+        if item.header.marked
+        {
+            item.header.marked = false;
+            item.next = kept;
+            kept = item;
+            live += 1;
+        }
+        else
+        {
+            free(item);
+        }
+        item = next;
+    }
+    heap.strings = kept;
+    return live;
+}
+
+// Lists, objects, functions and Environments go back to their pools, what they own freed
+fn sweep_lists() -> usize
+{
+    var live: usize = 0;
+    var kept: ?@List = null;
+    var item = heap.lists;
+    while item != null
+    {
+        let next = item.next;
+        if item.header.marked
+        {
+            item.header.marked = false;
+            item.next = kept;
+            kept = item;
+            live += 1;
+        }
+        else
+        {
+            free(item.items); // a view's are empty
+            item.base = null;
+            item.next = list_pool;
+            list_pool = item;
+        }
+        item = next;
+    }
+    heap.lists = kept;
+    return live;
+}
+
+fn sweep_objects() -> usize
+{
+    var live: usize = 0;
+    var kept: ?@Object = null;
+    var item = heap.objects;
+    while item != null
+    {
+        let next = item.next;
+        if item.header.marked
+        {
+            item.header.marked = false;
+            item.next = kept;
+            kept = item;
+            live += 1;
+        }
+        else
+        {
+            free(item.fields);
+            free(item.index);
+            item.next = object_pool;
+            object_pool = item;
+        }
+        item = next;
+    }
+    heap.objects = kept;
+    return live;
+}
+
+fn sweep_functions() -> usize
+{
+    var live: usize = 0;
+    var kept: ?@Function = null;
+    var item = heap.functions;
+    while item != null
+    {
+        let next = item.next;
+        if item.header.marked
+        {
+            item.header.marked = false;
+            item.next = kept;
+            kept = item;
+            live += 1;
+        }
+        else
+        {
+            item.next = function_pool;
+            function_pool = item;
+        }
+        item = next;
+    }
+    heap.functions = kept;
+    return live;
+}
+
+fn sweep_environments() -> usize
+{
+    var live: usize = 0;
+    var kept: ?@Environment = null;
+    var item = heap.environments;
+    while item != null
+    {
+        let next = item.next;
+        if item.header.marked
+        {
+            item.header.marked = false;
+            item.next = kept;
+            kept = item;
+            live += 1;
+        }
+        else
+        {
+            free(item.extra_values);
+            item.next = environment_pool;
+            environment_pool = item;
+        }
+        item = next;
+    }
+    heap.environments = kept;
+    return live;
+}
+
+// Marks everything reachable from the roots in work, then frees the rest
+pub fn collect(work: ^vector.Vector<Reference>)
+{
+    while work.length > 0
+    {
+        work.length -= 1;
+        let reference = work.items[work.length];
+        let header = header_of(reference);
+        if header.marked || header.permanent
+        {
+            continue;
+        }
+        if !header.listed
+        {
+            // A frame's Environment: reached only from the roots, so no cycle comes back to it
+            trace(reference, work);
+            continue;
+        }
+        header.marked = true;
+        trace(reference, work);
+    }
+    let live = sweep_strings() + sweep_lists() + sweep_objects() + sweep_functions() + sweep_environments();
+    heap.since = 0;
+    heap.threshold = if live > heap_minimum { live } else { heap_minimum }; // the next collection, once the heap has doubled
+}
+
+// Everything freed, at the end: the heap and the pools
+pub fn free_all()
+{
+    free(heap);
+    free(list_pool);
+    free(object_pool);
+    free(function_pool);
+    free(environment_pool);
+}
+
+// Equality and printing
+
+// The same kind of value
+fn same_kind(first: Value, second: Value) -> bool
+{
+    return match first
+    {
+        number { second is number }
+        boolean { second is boolean }
+        tag { second is tag }
+        string { second is string }
+        list { second is list }
+        object { second is object }
+        function { second is function }
+        unbound { second is unbound }
+    };
+}
+
+// Structural equality, the meaning of ==: lists item by item, objects as sets of keys (the same tag, the same keys
+// with equal values, whatever their order), functions only when they're the same function.
+pub fn equal_values(first: Value, second: Value) -> bool
+{
+    if !same_kind(first, second)
+    {
+        return false;
+    }
+    match first
+    {
+        number { return second is number && first.number == second.number; }
+        boolean { return second is boolean && first.boolean == second.boolean; }
+        tag { return second is tag && first.tag == second.tag; }
+        string { return second is string && equal(first.string.chars[..], second.string.chars[..]); }
+        list
+        {
+            if !(second is list)
+            {
+                return false;
+            }
+            let first_list = first.list;
+            let second_list = second.list;
+            // The same items, seen the same way: equal without looking at them
+            if first_list == second_list || (base_of(first_list) == base_of(second_list) && first_list.begin == second_list.begin && first_list.end == second_list.end)
+            {
+                return true;
+            }
+            let count = length(first_list);
+            if count != length(second_list)
+            {
+                return false;
+            }
+            for index in 0..count
+            {
+                if !equal_values(at(first_list, index), at(second_list, index))
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+        object
+        {
+            if !(second is object)
+            {
+                return false;
+            }
+            let first_object = first.object;
+            let second_object = second.object;
+            if first_object.tag != second_object.tag || first_object.count != second_object.count
+            {
+                return false;
+            }
+            for index in 0..first_object.count
+            {
+                let field = first_object.fields[index as usize];
+                let other = find(second_object, field.key);
+                if other == null || !equal_values(field.value, *other)
+                {
+                    return false;
+                }
+            }
+            return true;
+        }
+        function { return second is function && first.function == second.function; }
+        unbound { return true; }
+    }
+}
+

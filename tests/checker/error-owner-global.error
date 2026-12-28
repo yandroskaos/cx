@@ -1,0 +1,1 @@
+tests/checker/error-owner-global.cx:3:1: error: an owner kept in a global is ?@T (a global can be emptied): ?@Box

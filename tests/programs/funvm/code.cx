@@ -1,0 +1,2 @@
+// The compiled clauses of a function: written in a later stage of the port (a stand-in for now)
+pub type Clauses = struct { length: usize; };

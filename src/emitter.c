@@ -393,7 +393,8 @@ static char const* global_name(Emitter* const emitter, Symbol const* const symbo
 // A declared type's C name: a module's other than the root's has its path (lexer_Token)
 static char const* declared_name(Emitter* const emitter, Type const* const type, Token const* const name)
 {
-    return strcmp(type->c_name, type->name) != 0 ? type->c_name : c_name(emitter, name);
+    bool const qualified = type->c_name != NULL && type->name != NULL && strcmp(type->c_name, type->name) != 0;
+    return qualified ? type->c_name : c_name(emitter, name); // an alias of an unnamed type (fn(...)) has no name of its own
 }
 
 static char const* where(Emitter* const emitter, Position const position)
@@ -1108,9 +1109,30 @@ static Emitted emit_slice(Emitter* const emitter, Node const* const node)
     }
     else
     {
-        if (start == NULL && end == NULL && base->type == node->type)
+        // A field read through a * view has the view's type, but its C is the field's ([@]u8 seen as [*]u8)
+        Type const* held = base->type;
+        if (base->kind == NODE_FIELD_ACCESS)
+        {
+            Type const* const outer = base->as.field_access.value->type;
+            Type const* const record = outer->kind == TYPE_POINTER ? outer->target : outer;
+            for (size_t index = 0; record->kind == TYPE_STRUCT && index < record->field_count; index++)
+            {
+                if (record->fields[index].name->length == base->as.field_access.name->length && memcmp(record->fields[index].name->text, base->as.field_access.name->text, base->as.field_access.name->length) == 0)
+                {
+                    held = c_view(record->fields[index].type);
+                }
+            }
+        }
+        if (start == NULL && end == NULL && base->type == node->type && strcmp(c_type(emitter, held), name) == 0)
         {
             return slice;
+        }
+        if (start == NULL && end == NULL)
+        {
+            // The same items, seen read-only: no check needed
+            Emitted const whole = is_simple(base) ? slice : hoist(emitter, held, slice);
+            char const* const text = wrap(emitter, whole, LEVEL_POSTFIX);
+            return emitted(compound(emitter, name, format(emitter, "{.items = %s.items, .length = %s.length}", text, text)), LEVEL_POSTFIX);
         }
         if (!is_simple(base))
         {
@@ -1601,7 +1623,9 @@ static Emitted emit_moved(Emitter* const emitter, Node const* const node)
 {
     Emitted const place = emit_raw(emitter, node);
     char const* const type = c_type(emitter, node->type);
-    char const* const empty = node->type->kind == TYPE_SLICE ? format(emitter, "(%s){.items = NULL, .length = 0}", type) : "NULL";
+    TypeKind const kind = node->type->kind;
+    char const* const empty = kind == TYPE_SLICE ? format(emitter, "(%s){.items = NULL, .length = 0}", type) : kind == TYPE_STRUCT || kind == TYPE_ENUM ? format(emitter, "(%s){0}", type)
+                                                                                                                                                        : "NULL";
     char const* const moved = temporary(emitter, "moved");
     if (strchr(place.text, '(') == NULL)
     {

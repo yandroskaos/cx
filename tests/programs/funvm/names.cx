@@ -1,0 +1,115 @@
+// Names (fun-lang's c/vm.c, "Names"): interned, so comparing two names compares pointers, with what the program gives
+// each one. A tag is the name of its text ("#red"). The table owns the names; everything else holds views of them,
+// valid until the program ends.
+use ast;
+use heap;
+
+extern "stdlib.h"
+{
+    fn abort() -> never;
+}
+
+pub type Name = struct
+{
+    text: [@]u8;
+    global: ?^heap.Function;    // the top-level verb with this name
+    accessor: ?^heap.Function;  // .name as a value, once asked for
+    alias: ?*ast.Node;          // name:type = T ;
+};
+
+// The interned names: an open-addressing hash table, kept at most half full
+type Table = struct { slots: [@]?@Name; count: usize; };
+
+var names = Table { slots = [], count = 0 };
+
+// FNV-1a: simple, and good enough for names
+fn hash_text(text: [*]u8) -> u64
+{
+    var hash: u64 = 1469598103934665603;
+    for byte in text
+    {
+        hash = (hash ^ byte as u64) *% 1099511628211;
+    }
+    return hash;
+}
+
+// Where a name with this text is, or the empty slot where it would go
+fn slot_of(slots: [*]?@Name, text: [*]u8) -> usize
+{
+    let mask = slots.length - 1;
+    var index = (hash_text(text) & mask as u64) as usize;
+    loop
+    {
+        let name: ?*Name = slots[index];
+        if name == null || equal(name.text[..], text)
+        {
+            return index;
+        }
+        index = (index + 1) & mask;
+    }
+}
+
+// Twice the room, every name moved to its new slot
+fn grow()
+{
+    let capacity: usize = if names.slots.length == 0 { 1024 } else { names.slots.length * 2 };
+    var slots = new [capacity]?@Name;
+    let old = names.slots;
+    for index in 0..old.length
+    {
+        let name = old[index];
+        if name != null
+        {
+            let slot = slot_of(slots[..], name.text[..]);
+            slots[slot] = name;
+        }
+    }
+    free(old);
+    names.slots = slots;
+}
+
+// The one Name with this text, made the first time it's asked for
+pub fn intern(text: [*]u8) -> *Name
+{
+    if names.count * 2 >= names.slots.length
+    {
+        grow();
+    }
+    let slot = slot_of(names.slots[..], text);
+    let found: ?*Name = names.slots[slot];
+    if found != null
+    {
+        return found;
+    }
+    names.slots[slot] = new Name { text = copy(text), global = null, accessor = null, alias = null };
+    names.count += 1;
+    let made: ?*Name = names.slots[slot];
+    if made == null
+    {
+        abort(); // just put there
+    }
+    return made;
+}
+
+// The name with this text, if there is one: every key of every object is interned, so a text never interned isn't
+// a key, and looking it up adds nothing
+pub fn find(text: [*]u8) -> ?*Name
+{
+    if names.slots.length == 0
+    {
+        return null;
+    }
+    return names.slots[slot_of(names.slots[..], text)];
+}
+
+// A name's text
+pub fn text_of(name: *Name) -> [*]u8
+{
+    return name.text[..];
+}
+
+// Every name freed, at the end
+pub fn free_all()
+{
+    free(names);
+}

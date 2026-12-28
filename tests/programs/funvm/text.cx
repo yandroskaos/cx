@@ -1,0 +1,54 @@
+// Text that grows (fun-lang's c/vm.c CharBuffer): its bytes, and how many are in use. Messages are built from pieces
+// here, since a Cx function takes no ... (C's printf formats).
+extern "stdio.h"
+{
+    fn snprintf(buffer: ^c_char, size: usize, format: *c_char, ...) -> c_int;
+}
+
+pub type Text = struct { bytes: [@]u8; length: usize; };
+
+pub fn make() -> Text
+{
+    return Text { bytes = [], length = 0 };
+}
+
+// Room for more bytes: doubles what's needed when it's full
+fn reserve(text: ^Text, more: usize)
+{
+    if text.length + more > text.bytes.length
+    {
+        let size = (text.length + more) * 2;
+        resize(&text.bytes, size);
+    }
+}
+
+pub fn add(text: ^Text, part: [*]u8)
+{
+    reserve(text, part.length);
+    for index in 0..part.length
+    {
+        text.bytes[text.length + index] = part[index];
+    }
+    text.length += part.length;
+}
+
+pub fn add_char(text: ^Text, character: u8)
+{
+    reserve(text, 1);
+    text.bytes[text.length] = character;
+    text.length += 1;
+}
+
+// A whole number in decimal: "line %d"
+pub fn add_integer(text: ^Text, value: i64)
+{
+    var digits: [24]u8 = [..];
+    let written = unsafe { snprintf(digits[..].items as ^c_char, 24, "%lld", value as c_longlong) };
+    add(text, digits[..written as usize]);
+}
+
+// What's in it so far: a view, valid until it changes
+pub fn view(text: *Text) -> [*]u8
+{
+    return text.bytes[..text.length];
+}

@@ -1874,6 +1874,7 @@ static Type const* check_operand(Checker* const checker, Node* const node, Type 
 
 static void use_up(Checker* const checker, Node const* const node, bool const is_free);
 static void empty_place(Checker* const checker, Node const* const node);
+static bool zero_is_valid(Checker* const checker, Type const* const type);
 static void lend(Checker* const checker, Node const* const node);
 
 // An owner lent as a ^ may have its fields filled through it
@@ -4135,9 +4136,11 @@ static void check_variable(Checker* const checker, Node* const node, Symbol* con
     }
     symbol->is_mutable = is_mutable;
     forbid_closure(symbol->type, node->position);
-    if (symbol->is_global && owns(symbol->type))
+    // A global that owns is a place, as a field is: it starts empty (a constant can't allocate), moving out of it
+    // empties it, and writing into it is checked
+    if (symbol->is_global && owns(symbol->type) && symbol->type->kind == TYPE_POINTER && symbol->type->mark == TOKEN_AT)
     {
-        report_error(node->position, "a global can't own (for now): an owner lives in a function, and is lent from there");
+        report_error(node->position, "an owner kept in a global is ?@T (a global can be emptied): ?@%s", symbol->type->target->name);
     }
     if (symbol->is_global && !is_constant_value(value))
     {
@@ -4215,6 +4218,20 @@ static void use_up(Checker* const checker, Node const* const node, bool const is
             if (symbol != NULL && symbol->kind == SYMBOL_VARIABLE && is_captured(checker, symbol))
             {
                 report_error(node->position, "%.*s is captured: a lambda can view it, not move or free it", (int)symbol->name->length, symbol->name->text);
+            }
+            if (symbol != NULL && symbol->is_global && symbol->kind == SYMBOL_VARIABLE)
+            {
+                // Out of a global: it's left empty, as a field is
+                if (checker->defer_mode != DEFER_NONE)
+                {
+                    report_error(node->position, "a defer uses up locals, not globals");
+                }
+                if ((symbol->type->kind == TYPE_STRUCT || symbol->type->kind == TYPE_ENUM) && !zero_is_valid(checker, symbol->type))
+                {
+                    report_error(node->position, "%.*s is left as zeros when it's moved out, and zeros aren't a %s: move its fields out", (int)symbol->name->length, symbol->name->text, symbol->type->name);
+                }
+                empty_place(checker, node);
+                return;
             }
             Owner* const owner = symbol == NULL ? NULL : owner_of(checker->flow, symbol);
             if (owner == NULL)
@@ -4748,6 +4765,10 @@ static void assign_owner(Checker* const checker, Node const* const target, Node 
     if (target->kind == NODE_NAME)
     {
         Owner* const owner = owner_of(checker->flow, target->symbol);
+        if (owner == NULL && target->symbol->is_global && !is_null)
+        {
+            ((Node*)target)->checks_empty = true; // a global: checked when the program runs, as any place
+        }
         if (owner == NULL)
         {
             return;

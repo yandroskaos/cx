@@ -1,0 +1,217 @@
+// Printing values (fun-lang's c/vm.c, "Equality and printing"): numbers as JavaScript prints them, the rest as show
+// writes them.
+use heap;
+use names;
+use text;
+
+extern "stdio.h"
+{
+    fn snprintf(buffer: ^c_char, size: usize, format: *c_char, ...) -> c_int;
+}
+extern "stdlib.h"
+{
+    fn strtod(text: *c_char, end: ?^?^c_char) -> f64;
+}
+extern "math.h"
+{
+    fn isnan(number: f64) -> c_int;
+    fn isinf(number: f64) -> c_int;
+}
+
+// As JavaScript prints numbers: 120, 3.14159, 0.30000000000000004, 1e+21
+pub fn add_number(buffer: ^text.Text, number: f64)
+{
+    if isnan(number) != 0
+    {
+        text.add(buffer, "NaN");
+        return;
+    }
+    if isinf(number) != 0
+    {
+        text.add(buffer, if number > 0.0 { "Infinity" } else { "-Infinity" });
+        return;
+    }
+    if number == 0.0
+    {
+        text.add(buffer, "0");
+        return;
+    }
+    // The fewest digits that read back as the same number
+    var scratch: [64]u8 = [..];
+    var written: usize = 0;
+    for precision in 0..17
+    {
+        written = unsafe { snprintf(scratch[..].items as ^c_char, 64, "%.*e", precision as c_int, number) } as usize;
+        if unsafe { strtod(scratch[..].items as *c_char, null) } == number
+        {
+            break;
+        }
+    }
+    // scratch is d.ddde+x: take the sign, the digits without the point, and the exponent, then lay them out as
+    // JavaScript does: plain up to 21 digits before the point, 0.00000ddd with up to 5 zeros after it, else d.ddde+x
+    var cursor: usize = 0;
+    if scratch[0] == '-'
+    {
+        text.add_char(buffer, '-');
+        cursor = 1;
+    }
+    var digits: [32]u8 = [..];
+    var digit_count: usize = 0;
+    while cursor < written && scratch[cursor] != 'e'
+    {
+        if scratch[cursor] != '.'
+        {
+            digits[digit_count] = scratch[cursor];
+            digit_count += 1;
+        }
+        cursor += 1;
+    }
+    // The exponent: e, a sign, then its digits
+    cursor += 1;
+    let negative = scratch[cursor] == '-';
+    cursor += 1;
+    var exponent: i64 = 0;
+    while cursor < written
+    {
+        exponent = exponent * 10 + (scratch[cursor] - '0') as i64;
+        cursor += 1;
+    }
+    if negative
+    {
+        exponent = -exponent;
+    }
+    while digit_count > 1 && digits[digit_count - 1] == '0'
+    {
+        digit_count -= 1;
+    }
+    let point = exponent + 1; // where the decimal point goes, counted in digits
+    let count = digit_count as i64;
+    if count <= point && point <= 21
+    {
+        text.add(buffer, digits[..digit_count]);
+        for index in count..point
+        {
+            text.add_char(buffer, '0');
+        }
+    }
+    else if 0 < point && point <= 21
+    {
+        text.add(buffer, digits[..point as usize]);
+        text.add_char(buffer, '.');
+        text.add(buffer, digits[point as usize..digit_count]);
+    }
+    else if -6 < point && point <= 0
+    {
+        text.add(buffer, "0.");
+        for index in point..0
+        {
+            text.add_char(buffer, '0');
+        }
+        text.add(buffer, digits[..digit_count]);
+    }
+    else
+    {
+        text.add_char(buffer, digits[0]);
+        if digit_count > 1
+        {
+            text.add_char(buffer, '.');
+            text.add(buffer, digits[1..digit_count]);
+        }
+        text.add_char(buffer, 'e');
+        text.add_char(buffer, if point - 1 >= 0 { '+' } else { '-' });
+        text.add_integer(buffer, if point - 1 >= 0 { point - 1 } else { 1 - point });
+    }
+}
+
+// A value as show prints it. top: the value itself is being shown, so a string prints as its text; inside a list or
+// an object, strings print quoted, as they're written in code.
+pub fn add_value(buffer: ^text.Text, value: heap.Value, top: bool)
+{
+    match value
+    {
+        string
+        {
+            let chars = heap.chars(value.string);
+            if top
+            {
+                text.add(buffer, chars);
+            }
+            else
+            {
+                text.add_char(buffer, '"');
+                for character in chars
+                {
+                    if character == '"' || character == '\\'
+                    {
+                        text.add_char(buffer, '\\');
+                    }
+                    text.add_char(buffer, character);
+                }
+                text.add_char(buffer, '"');
+            }
+        }
+        number { add_number(buffer, value.number); }
+        boolean { text.add(buffer, if value.boolean { "true" } else { "false" }); }
+        tag { text.add(buffer, names.text_of(value.tag)); }
+        list
+        {
+            text.add_char(buffer, '[');
+            for index in 0..heap.length(value.list)
+            {
+                if index > 0
+                {
+                    text.add_char(buffer, ' ');
+                }
+                add_value(buffer, heap.at(value.list, index), false);
+            }
+            text.add_char(buffer, ']');
+        }
+        object
+        {
+            let object = value.object;
+            text.add_char(buffer, '(');
+            var first = true;
+            let tag = object.tag;
+            if tag != null
+            {
+                text.add(buffer, names.text_of(tag));
+                first = false;
+            }
+            for index in 0..object.count
+            {
+                if !first
+                {
+                    text.add_char(buffer, ' ');
+                }
+                first = false;
+                let field = object.fields[index as usize];
+                text.add(buffer, names.text_of(field.key));
+                text.add_char(buffer, '=');
+                add_value(buffer, field.value, false);
+            }
+            text.add_char(buffer, ')');
+        }
+        function
+        {
+            let name = value.function.name;
+            if name.length > 0
+            {
+                text.add_char(buffer, '\'');
+                text.add(buffer, name);
+            }
+            else
+            {
+                text.add(buffer, "{...}");
+            }
+        }
+        unbound { text.add(buffer, "unbound"); }
+    }
+}
+
+// The text of a value, owned by the caller
+pub fn show(value: heap.Value, top: bool) -> text.Text
+{
+    var buffer = text.make();
+    add_value(&buffer, value, top);
+    return buffer;
+}

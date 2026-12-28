@@ -76,7 +76,8 @@ for f in tests/programs/*.cx; do
 done
 # Each tests/programs/NAME/main.cx is a program of several files: built into build/programs/NAME/, then run with
 # each X.in of its folder as stdin, which must print X.out (or with nothing, printing main.out); an error-X.in
-# must exit with 1
+# must exit with 1. A folder with X.fun files runs each one instead, given as the argument (X.in, if there is one,
+# as stdin): a program that reads a program.
 for f in tests/programs/*/main.cx; do
     folder=$(dirname "$f")
     name=build/programs/$(basename "$folder")
@@ -84,12 +85,20 @@ for f in tests/programs/*/main.cx; do
         echo "FAIL $f doesn't build"; head -10 "$error_file" | sed 's/^/    /'; fail=$((fail+1))
         continue
     fi
-    inputs=$(ls "$folder"/*.in 2> /dev/null)
+    inputs=$(ls "$folder"/*.fun 2> /dev/null)
+    [ -z "$inputs" ] && inputs=$(ls "$folder"/*.in 2> /dev/null)
     [ -z "$inputs" ] && inputs=/dev/null
     for input in $inputs; do
-        expected="${input%.in}.out"
+        stem="${input%.*}"
+        expected="$stem.out"
         [ "$input" = /dev/null ] && expected="$folder/main.out"
-        "$name/program" < "$input" > "$out_file" 2> "$error_file"; status=$?
+        if [ "${input##*.}" = fun ]; then
+            stdin=/dev/null
+            [ -f "$stem.in" ] && stdin="$stem.in"
+            "$name/program" "$input" < "$stdin" > "$out_file" 2> "$error_file"; status=$?
+        else
+            "$name/program" < "$input" > "$out_file" 2> "$error_file"; status=$?
+        fi
         want=0
         case "$(basename "$input")" in error-*) want=1 ;; esac
         if [ "$status" -eq "$want" ] && [ "$(tr -d '\r' < "$out_file")" = "$(tr -d '\r' < "$expected")" ]; then

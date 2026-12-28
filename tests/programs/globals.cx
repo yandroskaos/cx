@@ -1,0 +1,38 @@
+// Globals that own, as places: a ?@ and a [@] global, and a struct global with owning fields; moving out empties
+// them, writing in is checked when the program runs, and main frees them (counted)
+extern "stdio.h"
+{
+    fn printf(format: *c_char, ...) -> c_int;
+}
+
+type Box = struct { value: i64; next: ?@Box; };
+type Heap = struct { all: ?@Box; count: usize; };
+
+var held: ?@Box = null;
+var buffer: [@]u8 = [];
+var heap = Heap { all = null, count = 0 };
+
+fn link(value: i64)
+{
+    heap.all = new Box { value = value, next = heap.all };   // the old list moves into the new box, then back in
+    heap.count += 1;
+}
+
+fn main()
+{
+    held = new Box { value = 1, next = null };
+    buffer = new [4]u8;
+    for value in 0..5
+    {
+        link(value as i64);
+    }
+    let first = heap.all;
+    if first != null
+    {
+        printf("%lld of %zu\n", first.value as c_longlong, heap.count);
+    }
+    heap.all = first;
+    free(held);
+    free(buffer);
+    free(heap);
+}
