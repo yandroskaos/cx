@@ -1,0 +1,1 @@
+tests/lexer/error-separator-end.cx:1:10: error: a _ in a number goes between two digits: 1_000, 0xFFFF_FFFF

@@ -1,0 +1,4 @@
+let big = 9_223_372_036_854_775_807;
+let mask = 0xFFFF_FFFF;
+let bits = 0b1010_0101;
+let ratio = 1_000.000_5e1_0;

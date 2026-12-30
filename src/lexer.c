@@ -27,13 +27,11 @@ static char const* const kind_names[TOKEN_KIND_COUNT] = {
     [TOKEN_AS] = "as",
     [TOKEN_BREAK] = "break",
     [TOKEN_CATCH] = "catch",
-    [TOKEN_CLOSURE] = "closure",
     [TOKEN_CONTINUE] = "continue",
     [TOKEN_DEFER] = "defer",
     [TOKEN_ELSE] = "else",
     [TOKEN_ENUM] = "enum",
     [TOKEN_ERRDEFER] = "errdefer",
-    [TOKEN_EXPORT] = "export",
     [TOKEN_EXTERN] = "extern",
     [TOKEN_FAILS] = "fails",
     [TOKEN_FALSE] = "false",
@@ -49,11 +47,9 @@ static char const* const kind_names[TOKEN_KIND_COUNT] = {
     [TOKEN_NULL] = "null",
     [TOKEN_PUB] = "pub",
     [TOKEN_RETURN] = "return",
-    [TOKEN_REVERSED] = "reversed",
     [TOKEN_STRUCT] = "struct",
     [TOKEN_TRUE] = "true",
     [TOKEN_TRY] = "try",
-    [TOKEN_TYPE] = "type",
     [TOKEN_UNSAFE] = "unsafe",
     [TOKEN_USE] = "use",
     [TOKEN_VAR] = "var",
@@ -339,7 +335,34 @@ static void lex_word(Lexer* const lexer, Token* const token)
     }
 }
 
-// Digits of the given base into an exact value (at most 128 bits)
+// At a _ in a number: it must sit between two digits of the base (1_000, 0xFFFF_FFFF)
+static void lex_separator(Lexer* const lexer, size_t const count, int const base)
+{
+    int const next = digit_value(peek(lexer, 1));
+    if (count == 0 || next < 0 || next >= base)
+    {
+        report_error(here(lexer), "a _ in a number goes between two digits: 1_000, 0xFFFF_FFFF");
+    }
+    advance(lexer);
+}
+
+// Decimal digits, with _ between them: a fraction's or an exponent's
+static void skip_digits(Lexer* const lexer)
+{
+    size_t count = 0;
+    while (is_digit(peek(lexer, 0)) || peek(lexer, 0) == '_')
+    {
+        if (peek(lexer, 0) == '_')
+        {
+            lex_separator(lexer, count, 10);
+            continue;
+        }
+        advance(lexer);
+        count++;
+    }
+}
+
+// Digits of the given base into an exact value (at most 128 bits), with _ between them
 static unsigned __int128 lex_digits(Lexer* const lexer, Token const* const token, int const base)
 {
     unsigned __int128 const maximum = ~(unsigned __int128)0;
@@ -347,6 +370,11 @@ static unsigned __int128 lex_digits(Lexer* const lexer, Token const* const token
     size_t count = 0;
     while (true)
     {
+        if (peek(lexer, 0) == '_')
+        {
+            lex_separator(lexer, count, base);
+            continue;
+        }
         int const digit = digit_value(peek(lexer, 0));
         if (digit < 0 || digit >= base)
         {
@@ -389,10 +417,7 @@ static void lex_number(Lexer* const lexer, Token* const token)
         if (fraction)
         {
             advance(lexer);
-            while (is_digit(peek(lexer, 0)))
-            {
-                advance(lexer);
-            }
+            skip_digits(lexer);
         }
         int const mark = peek(lexer, 0);
         if (mark == 'e' || mark == 'E')
@@ -407,10 +432,7 @@ static void lex_number(Lexer* const lexer, Token* const token)
             {
                 advance(lexer);
             }
-            while (is_digit(peek(lexer, 0)))
-            {
-                advance(lexer);
-            }
+            skip_digits(lexer);
             token->kind = TOKEN_FLOAT;
         }
         if (fraction)
@@ -419,10 +441,19 @@ static void lex_number(Lexer* const lexer, Token* const token)
         }
         if (token->kind == TOKEN_FLOAT)
         {
+            // strtod reads it without its separators
             size_t const length = lexer->position - (size_t)(token->text - lexer->source);
             char* const text = allocate(length + 1);
-            memcpy(text, token->text, length);
-            text[length] = '\0';
+            size_t used = 0;
+            for (size_t index = 0; index < length; index++)
+            {
+                if (token->text[index] != '_')
+                {
+                    text[used] = token->text[index];
+                    used++;
+                }
+            }
+            text[used] = '\0';
             token->number = strtod(text, NULL);
             free(text);
             token->integer = 0;

@@ -1,1 +1,1 @@
-tests/checker/error-builtin-function.cx:1:4: error: free is built in
+tests/checker/error-builtin-function.cx:1:4: error: free is built in: a function can't take its name

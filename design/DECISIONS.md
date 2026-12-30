@@ -1344,6 +1344,22 @@ mechanism and its syntax revisited in a logical order, to polish and prune, aski
 would be simpler to implement, or friendlier and more enjoyable to use. The ports and the tests keep it honest: every
 change keeps them passing, or changes them on purpose.
 
+## 0.0.2: revisiting the language
+
+### Lexical (2026-12-30)
+
+1. **`type`, `closure`, `reversed` and `export` are contextual**, as `error` is: a keyword only where it starts a
+   declaration (`type`), where a type is expected (`closure(`), after a `for`'s range (`reversed`), before `fn`
+   (`export`); a name anywhere else (`node.type`, `let type = ...`). Why: `type` is one of C's most common names (the
+   parser port renamed it `written`), and the VM renamed `closure`. 31 keywords are left.
+2. **Built-in names are reserved only for functions**: a local, a parameter, a field or a type can be `copy`, `slice`,
+   `equal`...; a function can't take a built-in's name (an unqualified call would be ambiguous). A call to a name that's
+   a local or a parameter is a call to it, not to the built-in.
+3. **`_` separates digits in numbers**: `9_223_372_036_854_775_807`, `0xFFFF_FFFF`, `0b1010_0101`, `1_000.5`; only
+   between two digits (`1__0`, `1_`, `_1` aren't numbers, `0x_F` is an error).
+4. **The rest stays**: `//` comments only; no octal (`012` is an error); no suffixes; the string rules and `\\` lines;
+   ASCII names.
+
 ## Open
 
 - Implementation: a fallback for overflow checks where there are no gcc/clang builtins (C23's `ckd_add`, or emitted

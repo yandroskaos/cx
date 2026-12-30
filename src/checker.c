@@ -201,9 +201,9 @@ static Symbol* declare(Checker* const checker, SymbolKind const kind, Token cons
     {
         report_error(name->position, "%.*s is a built-in type's name", (int)name->length, name->text);
     }
-    if (is_builtin_function(name))
+    if (kind == SYMBOL_FUNCTION && is_builtin_function(name))
     {
-        report_error(name->position, "%.*s is built in", (int)name->length, name->text);
+        report_error(name->position, "%.*s is built in: a function can't take its name", (int)name->length, name->text);
     }
     Symbol const* const existing = lookup(checker, name);
     if (existing != NULL)
@@ -2559,7 +2559,7 @@ static Type const* check_call(Checker* const checker, Node* const node, Type con
     Node* const callee = node->as.call.callee;
     bool const handled = checker->handled == node;
     checker->handled = NULL;
-    if (callee->kind == NODE_NAME && is_builtin_function(callee->as.leaf.token))
+    if (callee->kind == NODE_NAME && is_builtin_function(callee->as.leaf.token) && lookup(checker, callee->as.leaf.token) == NULL)
     {
         return check_builtin(checker, node, handled);
     }

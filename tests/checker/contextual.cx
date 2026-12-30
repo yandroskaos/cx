@@ -1,0 +1,32 @@
+// type, closure, reversed and export are keywords only where they're expected; anywhere else they're names. Built-in
+// names (copy, slice, equal...) can name locals, parameters, fields and types, not functions.
+type Token = struct { type: u8; closure: bool; copy: i32; };
+type slice = struct { length: usize; };
+
+let export: i32 = 1;
+
+fn kinds(type: u8, reversed: bool, copy: i32) -> i32
+{
+    let token = Token { type = type, closure = reversed, copy = copy };
+    var window = slice { length = 3 };
+    window.length += 1;
+    var equal: isize = 0;
+    for value in 0..4 reversed
+    {
+        equal += value;
+    }
+    return token.type as i32 + token.copy + equal as i32 + window.length as i32 + export;
+}
+
+fn each(values: [*]i64, visit: closure(i64))
+{
+    for value in values
+    {
+        visit(value);
+    }
+}
+
+export fn exported(value: i32) -> i32
+{
+    return value;
+}

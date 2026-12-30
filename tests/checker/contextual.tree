@@ -1,0 +1,93 @@
+file
+  type Token
+    struct
+      field type
+        type name u8
+      field closure
+        type name bool
+      field copy
+        type name i32
+  type slice
+    struct
+      field length
+        type name usize
+  let export
+    type: type name i32
+    value: integer 1 : i32
+  fn kinds
+    parameter type
+      type name u8
+    parameter reversed
+      type name bool
+    parameter copy
+      type name i32
+    result: type name i32
+    body: block
+      let token
+        value: struct literal Token : Token
+          value type
+            name type : u8
+          value closure
+            name reversed : bool
+          value copy
+            name copy : i32
+      var window
+        value: struct literal slice : slice
+          value length
+            integer 3 : usize
+      assign +=
+        field access .length : usize
+          name window : slice
+        integer 1 : usize
+      var equal
+        type: type name isize
+        value: integer 0 : isize
+      for value reversed
+        from: integer 0 : isize
+        to: integer 4 : isize
+        body: block
+          assign +=
+            name equal : isize
+            name value : isize
+      return
+        binary + : i32
+          binary + : i32
+            binary + : i32
+              binary + : i32
+                as : i32
+                  field access .type : u8
+                    name token : Token
+                  type: type name i32
+                field access .copy : i32
+                  name token : Token
+              as : i32
+                name equal : isize
+                type: type name i32
+            as : i32
+              field access .length : usize
+                name window : slice
+              type: type name i32
+          name export : i32
+  fn each
+    parameter values
+      slice [*]
+        type name i64
+    parameter visit
+      closure type
+        parameter
+          type name i64
+    body: block
+      for value
+        in: name values : [*]i64
+        body: block
+          expression
+            call : void
+              callee: name visit : closure(i64)
+              name value : i64
+  fn exported export
+    parameter value
+      type name i32
+    result: type name i32
+    body: block
+      return
+        name value : i32

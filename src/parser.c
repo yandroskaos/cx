@@ -152,12 +152,19 @@ static Node* parse_match(Parser* const parser);
 static Node* parse_lambda(Parser* const parser);
 static Node* parse_unsafe(Parser* const parser);
 
+// A contextual keyword (type, closure, reversed, export): a name that's a keyword only where it's expected
+static bool at_word(Parser const* const parser, char const* const word)
+{
+    Token const* const token = current(parser);
+    return token->kind == TOKEN_IDENTIFIER && token->length == strlen(word) && memcmp(token->text, word, token->length) == 0;
+}
+
 // Types
 
 // fn(...) -> T fails E, closure(...) -> T fails E
 static Node* parse_function_type(Parser* const parser)
 {
-    bool const is_closure = check(parser, TOKEN_CLOSURE);
+    bool const is_closure = at_word(parser, "closure");
     Node* const node = new_node(parser, NODE_FUNCTION_TYPE, advance(parser)->position);
     node->as.function_type.is_closure = is_closure;
     expect(parser, TOKEN_LEFT_PARENTHESIS, is_closure ? "after closure" : "after fn in a function type");
@@ -367,7 +374,6 @@ static Node* parse_type(Parser* const parser)
         case TOKEN_STRUCT:
             return parse_struct_type(parser);
         case TOKEN_FN:
-        case TOKEN_CLOSURE:
             return parse_function_type(parser);
         case TOKEN_ENUM:
             return parse_enum_type(parser);
@@ -376,6 +382,10 @@ static Node* parse_type(Parser* const parser)
             if (token->length == 5 && memcmp(token->text, "error", 5) == 0 && peek_kind(parser, 1) == TOKEN_LEFT_BRACE)
             {
                 return parse_error_type(parser);
+            }
+            if (at_word(parser, "closure") && peek_kind(parser, 1) == TOKEN_LEFT_PARENTHESIS)
+            {
+                return parse_function_type(parser);
             }
             // lexer.Token: names of modules, then the type's
             Node* const node = new_node(parser, NODE_TYPE_NAME, token->position);
@@ -1096,9 +1106,13 @@ static Node* parse_extern(Parser* const parser)
     while (!check(parser, TOKEN_RIGHT_BRACE))
     {
         Node* declaration = NULL;
+        if (at_word(parser, "type") && peek_kind(parser, 1) == TOKEN_IDENTIFIER)
+        {
+            nodes_push(parser->arena, &node->as.extern_block.declarations, parse_type_declaration(parser, false, true));
+            continue;
+        }
         switch (current_kind(parser))
         {
-            case TOKEN_TYPE: declaration = parse_type_declaration(parser, false, true); break;
             case TOKEN_FN:
             case TOKEN_UNSAFE: declaration = parse_function(parser, false, false, true); break;
             case TOKEN_LET:
@@ -1156,10 +1170,19 @@ Node* parse_again(Tokens const* const tokens, size_t const first_token, Arena* c
 static Node* parse_declaration_kind(Parser* const parser)
 {
     bool const is_public = accept(parser, TOKEN_PUB);
-    bool const is_export = accept(parser, TOKEN_EXPORT);
+    bool const is_export = at_word(parser, "export") && peek_kind(parser, 1) != TOKEN_COLON && peek_kind(parser, 1) != TOKEN_DECLARE && peek_kind(parser, 1) != TOKEN_ASSIGN;
+    if (is_export)
+    {
+        advance(parser);
+    }
     if (is_export && !check(parser, TOKEN_FN) && !check(parser, TOKEN_UNSAFE))
     {
         fail_expected(parser, "fn", "after export (only functions are exported to C)");
+    }
+    // type Name = ...: type starts a declaration when a name follows it (type: i32 = 0 is a global named type)
+    if (at_word(parser, "type") && peek_kind(parser, 1) == TOKEN_IDENTIFIER)
+    {
+        return parse_type_declaration(parser, is_public, false);
     }
     switch (current_kind(parser))
     {
@@ -1169,7 +1192,6 @@ static Node* parse_declaration_kind(Parser* const parser)
                 report_error(current(parser)->position, "use can't be pub");
             }
             return parse_use(parser);
-        case TOKEN_TYPE: return parse_type_declaration(parser, is_public, false);
         case TOKEN_FN:
         case TOKEN_UNSAFE: return parse_function(parser, is_public, is_export, false);
         case TOKEN_EXTERN:
@@ -1385,7 +1407,7 @@ static Node* parse_for(Parser* const parser)
     {
         node->as.for_statement.end = parse_head_expression(parser, true);
     }
-    if (check(parser, TOKEN_REVERSED))
+    if (at_word(parser, "reversed"))
     {
         if (node->as.for_statement.end == NULL)
         {
