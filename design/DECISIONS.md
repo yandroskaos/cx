@@ -1336,6 +1336,14 @@ lifetimes) inferred each view's origins and a summary of every function; it's de
 
 This answers the review's 2.3 and 2.7; 2.4, 2.5 and 2.8 are still open.
 
+### Version 0.0.1 (2026-12-30)
+
+**What's above is Cx 0.0.1**, tagged `v0.0.1`: the whole language as eight milestones and three ports of fun-lang's C
+built it (the lexer, the parser, the VM), with the page and the tour. **0.0.2 starts from the beginning**: each
+mechanism and its syntax revisited in a logical order, to polish and prune, asking of each whether another choice
+would be simpler to implement, or friendlier and more enjoyable to use. The ports and the tests keep it honest: every
+change keeps them passing, or changes them on purpose.
+
 ## Open
 
 - Implementation: a fallback for overflow checks where there are no gcc/clang builtins (C23's `ckd_add`, or emitted
