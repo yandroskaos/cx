@@ -9,17 +9,17 @@
 1:49 errdefer
 1:58 identifier export
 1:65 extern
-1:72 fails
+1:72 identifier fails
 1:78 false
 1:84 fn
 1:87 for
 1:91 if
-1:94 in
+1:94 identifier in
 1:97 is
 1:100 let
 1:104 loop
 2:1 match
-2:7 new
+2:7 identifier new
 2:11 null
 2:16 pub
 2:20 return
@@ -29,7 +29,7 @@
 2:48 try
 2:52 identifier type
 2:57 unsafe
-2:64 use
+2:64 identifier use
 2:68 var
 2:72 while
 3:1 identifier error

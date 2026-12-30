@@ -91,3 +91,74 @@ file
     body: block
       return
         name value : i32
+  type Stream
+    struct
+      field in
+        type name i32
+      field fails
+        type name i32
+  let use
+    type: type name i32
+    value: integer 2 : i32
+  fn renew
+    parameter stream
+      type name Stream
+    result: type name i32
+    body: block
+      let new
+        value: binary + : i32
+          field access .in : i32
+            name stream : Stream
+          name use : i32
+      var fails
+        value: field access .fails : i32
+          name stream : Stream
+      assign +=
+        name fails : i32
+        integer 1 : i32
+      for in
+        from: integer 0 : isize
+        to: integer 2 : isize
+        body: block
+          assign +=
+            name fails : i32
+            as : i32
+              name in : isize
+              type: type name i32
+      let boxed
+        value: new : @Stream
+          struct literal Stream : Stream
+            value in
+              name new : i32
+            value fails
+              name fails : i32
+      let sum
+        value: binary + : i32
+          field access .in : i32
+            name boxed : @Stream
+          field access .fails : i32
+            name boxed : @Stream
+      expression
+        call : void
+          callee: name free : void
+          name boxed : @Stream
+      return
+        name sum : i32
+  fn parse
+    parameter text
+      slice [*]
+        type name u8
+    result: type name i32
+    fails: error
+      name empty
+    body: block
+      if
+        condition: binary == : bool
+          field access .length : usize
+            name text : [*]u8
+          integer 0 : usize
+        then: block
+          return
+            name empty : error { ... }
+      return
+        integer 1 : i32

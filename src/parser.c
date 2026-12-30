@@ -159,6 +159,17 @@ static bool at_word(Parser const* const parser, char const* const word)
     return token->kind == TOKEN_IDENTIFIER && token->length == strlen(word) && memcmp(token->text, word, token->length) == 0;
 }
 
+// A contextual keyword taken, if it's next
+static bool accept_word(Parser* const parser, char const* const word)
+{
+    if (!at_word(parser, word))
+    {
+        return false;
+    }
+    advance(parser);
+    return true;
+}
+
 // Types
 
 // fn(...) -> T fails E, closure(...) -> T fails E
@@ -188,7 +199,7 @@ static Node* parse_function_type(Parser* const parser)
     {
         node->as.function_type.result = parse_type(parser);
     }
-    if (accept(parser, TOKEN_FAILS))
+    if (accept_word(parser, "fails"))
     {
         node->as.function_type.fails = parse_type(parser);
     }
@@ -833,7 +844,10 @@ static Node* parse_new(Parser* const parser)
 static Node* parse_unary(Parser* const parser)
 {
     TokenKind const kind = current_kind(parser);
-    if (kind == TOKEN_NEW)
+    // new T { ... }, new [n]T: new followed by a name or [ (a name new, indexed, takes parentheses: (new)[i]); a
+    // literal can't follow a name, so new 5 is new, and an error
+    TokenKind const next = peek_kind(parser, 1);
+    if (at_word(parser, "new") && (next == TOKEN_IDENTIFIER || next == TOKEN_LEFT_BRACKET || next == TOKEN_INTEGER || next == TOKEN_FLOAT || next == TOKEN_STRING || next == TOKEN_CHARACTER))
     {
         return parse_new(parser);
     }
@@ -1063,7 +1077,7 @@ static Node* parse_function(Parser* const parser, bool const is_public, bool con
     {
         node->as.function.result = parse_type(parser);
     }
-    if (accept(parser, TOKEN_FAILS))
+    if (accept_word(parser, "fails"))
     {
         node->as.function.fails = parse_type(parser);
     }
@@ -1186,7 +1200,11 @@ static Node* parse_declaration_kind(Parser* const parser)
     }
     switch (current_kind(parser))
     {
-        case TOKEN_USE:
+        case TOKEN_IDENTIFIER:
+            if (!(at_word(parser, "use") && peek_kind(parser, 1) == TOKEN_IDENTIFIER))
+            {
+                return parse_variable(parser, is_public, false);
+            }
             if (is_public)
             {
                 report_error(current(parser)->position, "use can't be pub");
@@ -1201,8 +1219,7 @@ static Node* parse_declaration_kind(Parser* const parser)
             }
             return parse_extern(parser);
         case TOKEN_LET:
-        case TOKEN_VAR:
-        case TOKEN_IDENTIFIER: return parse_variable(parser, is_public, false);
+        case TOKEN_VAR: return parse_variable(parser, is_public, false);
         default: fail_expected(parser, "a declaration (fn, type, let, var, extern or use)", "");
     }
 }
@@ -1256,7 +1273,7 @@ static Node* parse_lambda(Parser* const parser)
     {
         node->as.function.result = parse_type(parser);
     }
-    if (accept(parser, TOKEN_FAILS))
+    if (accept_word(parser, "fails"))
     {
         node->as.function.fails = parse_type(parser);
     }
@@ -1401,7 +1418,10 @@ static Node* parse_for(Parser* const parser)
     }
     node->as.for_statement.item = first;
     node->as.for_statement.writes = writes;
-    expect(parser, TOKEN_IN, "after the loop's names");
+    if (!accept_word(parser, "in"))
+    {
+        fail_expected(parser, "in", "after the loop's names");
+    }
     node->as.for_statement.iterable = parse_head_expression(parser, true);
     if (accept(parser, TOKEN_RANGE))
     {

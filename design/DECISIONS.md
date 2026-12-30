@@ -1357,7 +1357,12 @@ change keeps them passing, or changes them on purpose.
    a local or a parameter is a call to it, not to the built-in.
 3. **`_` separates digits in numbers**: `9_223_372_036_854_775_807`, `0xFFFF_FFFF`, `0b1010_0101`, `1_000.5`; only
    between two digits (`1__0`, `1_`, `_1` aren't numbers, `0x_F` is an error).
-4. **The rest stays**: `//` comments only; no octal (`012` is an error); no suffixes; the string rules and `\\` lines;
+4. **`new`, `use`, `in` and `fails` are contextual too**: `new` before a name, a `[` or a literal (`new 5` is
+   still refused as `new`); `use` starting a declaration, before a name; `in` after a `for`'s names; `fails` after a
+   result's type. Why: `new`, `in` and `fails` are common C names (a new node, an input stream, a count). 27 keywords
+   are left; `loop` stays one, and the core statements, `true`/`false`/`null`, `match` and `try` (which start
+   expressions, and would be ambiguous with calls) aren't worth freeing.
+5. **The rest stays**: `//` comments only; no octal (`012` is an error); no suffixes; the string rules and `\\` lines;
    ASCII names.
 
 ## Open
@@ -1365,3 +1370,20 @@ change keeps them passing, or changes them on purpose.
 - Implementation: a fallback for overflow checks where there are no gcc/clang builtins (C23's `ckd_add`, or emitted
   code); generated types (`Slice_T`, closures) are in the shared `cx.h` for programs of several modules (in the file's C for one).
 - The rest of SKETCH.md: generics, conversions, uniform calls.
+- For 0.0.2's topic 10 (owners and memory), raised 2026-12-30:
+  - **`new` is syntax (`new Box { ... }`, `new [n]T`) but `free` a function**, like the rest of the family (`copy`,
+    `resize`, `leak`, `replace`). `new` is syntax because it takes a type, and no call can take one. Candidates:
+    `new(value)` for one item; a function form for buffers once a call can be given a type (below).
+  - **More than one heap** (Windows' `HeapCreate`, pools, mimalloc): owners are `malloc` memory only, and other
+    allocators hand out views, so deep free never calls the wrong `free`. Candidates: the owner's type names its heap,
+    a type with allocate and free functions (Rust's `Box<T, A>`), with `@T` the default heap; an owner of a heap made
+    at runtime carries a pointer to it (C++'s `pmr`); the heap passed to `new` and `free` (Zig's way: the wrong `free`
+    goes unchecked).
+  - **Typed memory from a raw allocator** (`fn allocate(size: usize) -> ?*void`): a generic wrapper with an `unsafe`
+    body needs the size and alignment of a type parameter, a way to adopt raw memory as an owner of a heap, and a way
+    for its caller to say which `T` (the expected type does it already: `let node: @Node = heap.create();`).
+- For topic 12 (generics), raised 2026-12-30: **revisiting `f<i32>(x)`**. It was ruled out as two comparisons. If
+  comparisons don't chain (`a < b > c` is an error, as in Rust), `f < i32 > (x)` can only be type arguments; the one
+  case left (`g(a < b, c > (d))`) takes C#'s rule: a `<` after a name, then types, a `>` and a `(`, is a generic call
+  (the comparisons are written `(c > d)`). It would give `heap.create<Node>()`, `size_of<T>()`, `vector.make<i64>()`,
+  and perhaps `new` as a function (`buffer<i64>(n)`, `heap.new(value)`).

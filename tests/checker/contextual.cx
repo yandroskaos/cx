@@ -30,3 +30,32 @@ export fn exported(value: i32) -> i32
 {
     return value;
 }
+
+// new, use, in and fails are names too, where they aren't keywords
+type Stream = struct { in: i32; fails: i32; };
+
+let use: i32 = 2;
+
+fn renew(stream: Stream) -> i32
+{
+    let new = stream.in + use;
+    var fails = stream.fails;
+    fails += 1;
+    for in in 0..2
+    {
+        fails += in as i32;
+    }
+    let boxed = new Stream { in = new, fails = fails };
+    let sum = boxed.in + boxed.fails;
+    free(boxed);
+    return sum;
+}
+
+fn parse(text: [*]u8) -> i32 fails error { empty }
+{
+    if text.length == 0
+    {
+        return empty;
+    }
+    return 1;
+}

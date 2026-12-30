@@ -14,8 +14,8 @@ ASCII. Columns in messages count characters.
 **Names** are letters, digits and `_`, not starting with a digit. In C, a name starting with `cx_` (the prefix of
 generated names), or one C reserves (`int`, `NULL`...), gets a `_` after it.
 
-**Keywords** (31): `as break catch continue defer else enum errdefer extern fails false fn for if in is let loop match
-new null pub return struct true try unsafe use var while`.
+**Keywords** (27): `as break catch continue defer else enum errdefer extern false fn for if is let loop match null
+pub return struct true try unsafe var while`.
 
 **Contextual keywords** are names everywhere but where they're expected:
 
@@ -25,6 +25,10 @@ new null pub return struct true try unsafe use var while`.
 | `closure` | where a type is expected, followed by `(`: `closure(i64)` | a name |
 | `reversed` | after a `for`'s range: `for i in 0..n reversed` | a name |
 | `export` | before `fn`: `export fn checksum(...)` | a name |
+| `new` | before a name, a `[` or a literal: `new Box { ... }`, `new [n]T` | `let new = ...` |
+| `use` | starting a declaration, before a name: `use lexer;` | a name |
+| `in` | after a `for`'s names: `for word in words` | `stream.in` |
+| `fails` | after a result's type: `-> i64 fails ParseError` | `fails += 1` |
 | `error` | where a type is expected, followed by `{`: `error { empty }` | `catch error { ... }` |
 
 **Reserved names.** The built-in types (`i8` to `i64`, `u8` to `u64`, `isize`, `usize`, `f32`, `f64`, `bool`, `void`,
