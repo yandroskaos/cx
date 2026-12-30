@@ -1,7 +1,7 @@
 # Review: pointers, views and owners (2026-12-28)
 
 2.1, 2.2 and 2.6 are answered by deep free (DECISIONS.md, "Deep free, owners as items, moves that empty a place");
-the others are still open.
+2.3 and 2.7 by "Views reached through pointers stay C's pointers" (unchecked, as C's); the others are still open.
 
 A fresh look at the memory rules as decided and as the checker enforces them, after seven milestones and two real
 ports. Part 1 restates the model in one place. Part 2 lists the corner cases: what happens today, and what could

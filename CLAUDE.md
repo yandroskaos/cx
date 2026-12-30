@@ -13,7 +13,7 @@ fun-lang (the user's language: Claude helps) and Pith (Claude's language: the us
 - C style for the transpiler, as in fun-lang's C VM: full words in names, `struct X {...}; typedef struct X X;`,
   Allman braces, `char const* x`, one variable per declaration, every variable initialized, const parameters,
   designated initializers, ifs and loops with their body on its own line (a `.clang-format` will hold it).
-- Commit and push to `main` (GitHub: yandroskaos/cx, private) when a step is done and the user agrees. Commit
+- Commit and push to `main` (GitHub: yandroskaos/cx, public) when a step is done and the user agrees. Commit
   messages end with the Co-Authored-By line for Claude.
 - Keep Cx, fun-lang and Pith separate: ideas move between them only explicitly. (fun-lang's C VM is the planned
   first real program to port to Cx.)
@@ -67,4 +67,5 @@ and `funparse` owns its tree through its own `Vector<?@Node>`, with no `unsafe` 
 and done: fun-lang's VM runs in Cx, printing what fun's VM prints on its 23 tests and tic-tac-toe, freeing
 everything (owning structs as items, `Vector<Clause>`); what it found is in DECISIONS.md. A page presents Cx to C programmers: `docs/index.html` and a full tour, `docs/tour.html`, on GitHub Pages
 (pablo-bravo.com/cx); `node docs/build.js` rebuilds both from `docs/examples/` and `docs/tour/` with `./cx`, so their C
-is what the transpiler writes. Next: agree on milestone 9. The rest of `design/SKETCH.md` is still a proposal.
+is what the transpiler writes. Views reached through pointers stay C's pointers, unchecked (the view-origins
+proposal is declined, kept as a record). Next: agree on milestone 9. The rest of `design/SKETCH.md` is still a proposal.

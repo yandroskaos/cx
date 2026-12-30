@@ -1320,6 +1320,22 @@ Settled in its first stage (values, names, the heap, printing):
    owning on the next pass (the loop's rule); lending as `^` should only count as a new value where the callee could
    write one. The port keeps its chosen match in a global (checked when it runs) meanwhile.
 
+### Views reached through pointers stay C's pointers (2026-12-30)
+
+The review of pointers, views and owners left open (its 2.3 and 2.7) whether to check views taken through a pointer,
+given back by a call, or kept in a struct. A proposal (`PROPOSAL-view-origins.md`, after Blood's views without
+lifetimes) inferred each view's origins and a summary of every function; it's declined.
+
+1. **A view reached through a pointer, given back by a call, or stored in a struct or in heap memory is C's pointer**:
+   unchecked for dangling, and said so. Cx checks what's cheap and local: views of local owners, which die when the
+   owner is freed, moved, resized or refilled. Why: in the ports (about 7,000 lines) views pointed into heap memory
+   that one owner of the whole holds, or into a source that lives to the end; the bug origins would catch (a view used
+   after a call that resizes) didn't come up once, and is local when it does. Origins would cost a pass over the whole
+   program and errors far from their cause, for little, which isn't Cx's spirit.
+2. **Arenas or generation handles, if ever, are library code**, not rules of the language.
+
+This answers the review's 2.3 and 2.7; 2.4, 2.5 and 2.8 are still open.
+
 ## Open
 
 - Implementation: a fallback for overflow checks where there are no gcc/clang builtins (C23's `ckd_add`, or emitted
