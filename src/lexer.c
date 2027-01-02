@@ -91,6 +91,8 @@ static char const* const kind_names[TOKEN_KIND_COUNT] = {
     [TOKEN_ARROW] = "->",
     [TOKEN_DOT] = ".",
     [TOKEN_RANGE] = "..",
+    [TOKEN_RANGE_OPEN] = "..<",
+    [TOKEN_RANGE_CLOSED] = "..=",
     [TOKEN_ELLIPSIS] = "...",
     [TOKEN_COMMA] = ",",
     [TOKEN_SEMICOLON] = ";",

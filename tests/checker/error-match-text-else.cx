@@ -1,0 +1,1 @@
+fn f(w: [*]u8) -> i32 { return match w { "a" { 1 } "b" { 2 } }; }

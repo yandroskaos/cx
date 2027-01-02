@@ -24,7 +24,7 @@ fn main()
     var LIMIT: i32 = 10;
     LIMIT += 0;
     var cells: [width]i32 = [..];
-    for index in 0..limit
+    for index in 0..<limit
     {
         cells[index as usize] = index as i32;
     }

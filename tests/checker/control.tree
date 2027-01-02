@@ -59,10 +59,10 @@ file
         condition: binary < : bool
           name i : usize
           integer 10 : usize
-        step: assign +=
-          name i : usize
-          integer 1 : usize
         body: block
+          assign +=
+            name i : usize
+            integer 1 : usize
       return
         false : bool
   fn main

@@ -28,7 +28,7 @@ type Error = error { out_of_memory };
 fn main()
 {
     var bytes = Bytes { buffer = new [2]u8, used = 0 };
-    for index in 0..10
+    for index in 0..<10
     {
         append(&bytes, index as u8);
     }

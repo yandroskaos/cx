@@ -366,7 +366,7 @@ fn push&lt;T&gt;(vector: ^Vector&lt;T&gt;, item: T)
 fn squares(count: i64) -&gt; Vector&lt;i64&gt;
 {
     var result = Vector&lt;i64&gt; { items = [], length = 0 };
-    for index in 0..count
+    for index in 0..&lt;count
     {
         push(&amp;result, index * index);
     }

@@ -201,8 +201,9 @@ static int64_t sum(Array4_i64 const values)
 
 <section class="example" id="control">
   <h2>Control flow</h2>
-  <p><code>if</code> is an expression when it gives a value, a C <code>?:</code> when both arms are plain values. <code>for</code> walks a range, which is half open,
- or a slice; <code>reversed</code> walks it backwards. <code>while</code> and <code>loop</code> are the other loops. A loop can be named with <code>as</code>, and
+  <p><code>if</code> is an expression when it gives a value, a C <code>?:</code> when both arms are plain values. <code>for</code> walks a range or a slice.
+ A range says whether its end is in: <code>0..&lt;n</code> leaves <code>n</code> out, <code>1..=n</code> takes it, in loops, slices and patterns alike; <code>reversed</code>
+ walks it backwards. <code>while</code> and <code>loop</code> are the other loops. <code>match</code> takes integers, enums, errors and text (<code>"yes", "y" { ... }</code>). A loop can be named with <code>as</code>, and
  <code>break outer</code> leaves it, through a <code>goto</code> in the C. There is no <code>++</code>, no <code>goto</code> and no comma operator.</p>
   <div class="pair">
     <figure><figcaption>Cx</figcaption><pre><code>fn sign(value: i64) -&gt; i64
@@ -213,9 +214,9 @@ static int64_t sum(Array4_i64 const values)
 fn first_pair(values: [*]i64, target: i64) -&gt; usize
 {
     var found: usize = values.length;
-    for i in 0..values.length as outer
+    for i in 0..&lt;values.length as outer
     {
-        for j in i + 1..values.length
+        for j in i + 1..&lt;values.length
         {
             if values[i] + values[j] == target
             {
@@ -230,7 +231,7 @@ fn first_pair(values: [*]i64, target: i64) -&gt; usize
 fn countdown(from: i32) -&gt; i32
 {
     var steps: i32 = 0;
-    for value in 0..from reversed
+    for value in 0..&lt;from reversed
     {
         steps += value;
     }
@@ -239,63 +240,18 @@ fn countdown(from: i32) -&gt; i32
         steps -= 100;
     }
     return steps;
-}</code></pre></figure>
-    <figure><figcaption>The C it becomes</figcaption><pre><code>static int64_t sign(int64_t const value)
-{
-    int64_t cx_value_1 = 0;
-    if (value &gt; 0)
-    {
-        cx_value_1 = 1;
-    }
-    else if (value &lt; 0)
-    {
-        cx_value_1 = -1;
-    }
-    else
-    {
-        cx_value_1 = 0;
-    }
-    return cx_value_1;
 }
 
-static size_t first_pair(Slice_i64 const values, int64_t const target)
+fn answer(word: [*]u8) -&gt; i32
 {
-    size_t found = values.length;
+    var total: i32 = 0;
+    for i in 1..=3
     {
-        size_t const cx_end_1 = values.length;
-        for (size_t i = 0; i &lt; cx_end_1; i++)
-        {
-            {
-                size_t const cx_start_2 = cx_add_usize(i, 1, CX_FILE ":12:20");
-                size_t const cx_end_3 = values.length;
-                for (size_t j = cx_start_2; j &lt; cx_end_3; j++)
-                {
-                    if (cx_add_i64(values.items[cx_check_index(i, values.length, CX_FILE ":14:22")], values.items[cx_check_index(j, values.length, CX_FILE ":14:34")], CX_FILE ":14:26") == target)
-                    {
-                        found = i;
-                        goto outer_break;
-                    }
-                }
-            }
-        }
-        outer_break:;
+        total += i;
     }
-    return found;
-}
-
-static int32_t countdown(int32_t const from)
-{
-    int32_t steps = 0;
-    for (int32_t value = from; value-- &gt; 0;)
-    {
-        steps = cx_add_i32(steps, value, CX_FILE ":29:9");
-    }
-    while (steps &gt; 100)
-    {
-        steps = cx_subtract_i32(steps, 100, CX_FILE ":33:9");
-    }
-    return steps;
+    return match word { "yes", "y" { total } "no" { 0 } else { -1 } };
 }</code></pre></figure>
+    <figure><figcaption>The C it becomes</figcaption><pre><code>docs/tour/04-control.cx:43:18: error: expected i32, found usize: not every usize fits in i32, so convert it with as (checked)</code></pre></figure>
   </div>
 </section>
 
@@ -408,7 +364,7 @@ static Config named(Slice_u8 const title)
   <h2>Arrays and slices</h2>
   <p><code>[N]T</code> is an array, a value: assigning copies it. <code>[*]T</code> is a slice that reads and <code>[^]T</code> one that writes: a pointer and a length,
  passed by value, one small struct per item type. Indexing is checked against the length; slicing takes a half-open
- range (<code>s[a..b]</code>, <code>s[a..]</code>, <code>s[..]</code>) and is checked once. A loop over a slice needs no checks. <code>==</code> on slices compares
+ range (<code>s[a..&lt;b]</code>, <code>s[a..=b]</code>, <code>s[a..]</code>, <code>s[..]</code>) and is checked once. A loop over a slice needs no checks. <code>==</code> on slices compares
  their contents, as it does structs field by field and arrays item by item. A string literal is a <code>[*]u8</code>, or a <code>*c_char</code> where C wants one.</p>
   <div class="pair">
     <figure><figcaption>Cx</figcaption><pre><code>fn sum(values: [*]i64) -&gt; i64
@@ -424,7 +380,7 @@ static Config named(Slice_u8 const title)
 fn middle() -&gt; i64
 {
     let numbers: [5]i64 = [1, 2, 3, 4, 5];
-    let inner = numbers[1..4];        // [*]i64: 2, 3 and 4
+    let inner = numbers[1..&lt;4];        // [*]i64: 2, 3 and 4
     return sum(inner) + numbers[0];
 }
 
@@ -864,8 +820,8 @@ static bool is_end(Token const token)
 {
     let letter: u8 = match score
     {
-        90..100 { 'A' }
-        75..89 { 'B' }
+        90..=100 { 'A' }
+        75..=89 { 'B' }
         else
         {
             let failed = score &lt; 50;
@@ -1040,7 +996,7 @@ fn larger&lt;T&gt;(a: T, b: T) -&gt; T
 
 fn find(values: [*]i64, wanted: i64) -&gt; Option&lt;usize&gt;
 {
-    for index in 0..values.length
+    for index in 0..&lt;values.length
     {
         if values[index] == wanted
         {
@@ -1259,7 +1215,7 @@ fn from_c(text: *c_char) -&gt; [*]u8
 fn sum_fast(values: [*]i64) -&gt; i64
 {
     var total: i64 = 0;
-    for index in 0..values.length
+    for index in 0..&lt;values.length
     {
         total += unsafe { unchecked(values[index]) };
     }

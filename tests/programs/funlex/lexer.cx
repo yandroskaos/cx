@@ -89,14 +89,14 @@ fn is_symbol(character: u8) -> bool
 
 fn is_digit(character: u8) -> bool
 {
-    return match character { '0'..'9' { true } else { false } };
+    return match character { '0'..='9' { true } else { false } };
 }
 
 // Names start with a letter (an initial _ is the wildcard, and a name can't start with it) and go on with
 // letters, digits and _
 fn is_name_start(character: u8) -> bool
 {
-    return match character { 'a'..'z', 'A'..'Z' { true } else { false } };
+    return match character { 'a'..='z', 'A'..='Z' { true } else { false } };
 }
 
 fn is_name_char(character: u8) -> bool
@@ -163,7 +163,7 @@ fn skip_blank(lexer: ^Lexer) -> [*]u8
 // The token from begin to where the lexer is now
 fn make_token(lexer: *Lexer, kind: TokenKind, begin: usize, line: i32, column: i32) -> Token
 {
-    return Token { kind = kind, text = lexer.source[begin..lexer.at], line = line, column = column, message = "" };
+    return Token { kind = kind, text = lexer.source[begin..<lexer.at], line = line, column = column, message = "" };
 }
 
 fn make_error(lexer: *Lexer, begin: usize, line: i32, column: i32, message: [*]u8) -> Token

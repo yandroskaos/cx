@@ -58,7 +58,7 @@ fn put(node: *ast.Node, shape: @ObjectType)
         var values = new [capacity]?@ObjectType;
         let old_keys = shapes.keys;
         let old_values = shapes.values;
-        for index in 0..old_keys.length
+        for index in 0..<old_keys.length
         {
             let key = old_keys[index];
             if key != null
@@ -135,21 +135,13 @@ pub fn match_type(written: *ast.Node, value: heap.Value, depth: i32) -> bool
         type_name
         {
             let name = written.text;
-            if name == "number"
+            match name
             {
-                return value is number;
-            }
-            if name == "string"
-            {
-                return value is string;
-            }
-            if name == "boolean"
-            {
-                return value is boolean;
-            }
-            if name == "_" || name == "type"
-            {
-                return true;
+                "number" { return value is number; }
+                "string" { return value is string; }
+                "boolean" { return value is boolean; }
+                "_", "type" { return true; }
+                else { }
             }
             let alias = names.intern(name).alias; // a recursive alias is checked one level deep
             if alias != null
@@ -186,7 +178,7 @@ pub fn match_type(written: *ast.Node, value: heap.Value, depth: i32) -> bool
             let children = vector.items(&written.children);
             let count = children.length;
             var rest_position = count;
-            for index in 0..count
+            for index in 0..<count
             {
                 let child = children[index];
                 if child != null && child.kind == ast.NodeKind.repeat
@@ -201,7 +193,7 @@ pub fn match_type(written: *ast.Node, value: heap.Value, depth: i32) -> bool
                 {
                     return false;
                 }
-                for index in 0..count
+                for index in 0..<count
                 {
                     let child = children[index];
                     if child != null && !match_type(child, heap.at(list, index), depth)
@@ -216,7 +208,7 @@ pub fn match_type(written: *ast.Node, value: heap.Value, depth: i32) -> bool
             {
                 return false;
             }
-            for index in 0..rest_position
+            for index in 0..<rest_position
             {
                 let child = children[index];
                 if child != null && !match_type(child, heap.at(list, index), depth)
@@ -224,7 +216,7 @@ pub fn match_type(written: *ast.Node, value: heap.Value, depth: i32) -> bool
                     return false;
                 }
             }
-            for index in 0..after
+            for index in 0..<after
             {
                 let child = children[rest_position + 1 + index];
                 if child != null && !match_type(child, heap.at(list, length - after + index), depth)

@@ -165,7 +165,7 @@ fn load_error(node: *ast.Node, message: [*]u8) -> never
 fn scope_find(scope: *Scope, name: *names.Name) -> i32
 {
     let bound = vector.items(&scope.names);
-    for index in 0..bound.length
+    for index in 0..<bound.length
     {
         if bound[index] == name
         {
@@ -201,7 +201,7 @@ fn scope_bind(scope: ^Scope, name: *names.Name, verb: bool) -> i32
 // The names -> bound inside a builder end with it: their slots stay, but no name finds them
 fn scope_hide(scope: ^Scope, from: usize)
 {
-    for index in from..scope.names.length
+    for index in from..<scope.names.length
     {
         scope.names.items[index] = null;
     }
@@ -250,7 +250,7 @@ pub fn parse_number(written: [*]u8) -> f64
 {
     var buffer: [64]u8 = [..];
     let count = if written.length < 63 { written.length } else { 63 };
-    for index in 0..count
+    for index in 0..<count
     {
         buffer[index] = written[index];
     }
@@ -270,7 +270,7 @@ pub fn literal_value(node: *ast.Node, permanent: bool, out: ^heap.Value) -> bool
         }
         string
         {
-            *out = heap.Value.string(heap.new_string(node.text[1..node.text.length - 1], permanent));
+            *out = heap.Value.string(heap.new_string(node.text[1..<node.text.length - 1], permanent));
             return true;
         }
         boolean
@@ -509,13 +509,13 @@ pub fn compile_clause(items: [*]?@ast.Node, body: [*]?@ast.Node, at: *ast.Node, 
     }
     clause.slots = scope.names.length as u32;
     // The last read of each name moves the value: the body is straight-line code, so nothing reads it after
-    for slot in 0..clause.slots
+    for slot in 0..<clause.slots
     {
         if scope.captured.items[slot as usize]
         {
             continue;
         }
-        for index in 0..clause.code.length reversed
+        for index in 0..<clause.code.length reversed
         {
             let instruction = &clause.code.items[index];
             if instruction.operation == Operation.local && instruction.depth == 0 && instruction.slot == slot

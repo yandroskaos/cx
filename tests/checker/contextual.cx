@@ -11,7 +11,7 @@ fn kinds(type: u8, reversed: bool, copy: i32) -> i32
     var window = slice { length = 3 };
     window.length += 1;
     var equal: usize = 0;
-    for value in 0..4 reversed
+    for value in 0..<4 reversed
     {
         equal += value;
     }
@@ -41,7 +41,7 @@ fn renew(stream: Stream) -> i32
     let new = stream.in + use;
     var fails = stream.fails;
     fails += 1;
-    for in in 0..2
+    for in in 0..<2
     {
         fails += in as i32;
     }

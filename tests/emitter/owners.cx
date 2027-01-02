@@ -99,7 +99,7 @@ fn loops(count: i32)
         }
     }
     var held: ?@Box = null;
-    for i in 0..count
+    for i in 0..<count
     {
         if held != null
         {
@@ -108,9 +108,9 @@ fn loops(count: i32)
         held = new Box { value = 0, next = null };
     }
     release(held);
-    for i in 0..count as rows
+    for i in 0..<count as rows
     {
-        for j in 0..count
+        for j in 0..<count
         {
             if j == 2
             {
@@ -125,7 +125,7 @@ fn buffers() fails Error
     var bytes = new [16]u8;
     defer free(bytes);
     try resize(&bytes, 32); // a failure leaves the old buffer, which the defer frees
-    let view: [*]u8 = bytes[0..4];
+    let view: [*]u8 = bytes[0..<4];
     let total = view.length;
     let copied = copy(view);
     defer free(copied);

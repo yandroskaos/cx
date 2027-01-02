@@ -1307,7 +1307,7 @@ static Emitted emit_slice(Emitter* const emitter, Node const* const node)
         if (known)
         {
             __int128 const first = start == NULL ? 0 : start->constant.integer;
-            __int128 const last = end == NULL ? (__int128)sequence->length : end->constant.integer;
+            __int128 const last = end == NULL ? (__int128)sequence->length : end->constant.integer + (node->as.slice.closed ? 1 : 0);
             char const* const pointer = first == 0 ? items : format(emitter, "%s + %lld", items, (long long)first);
             char const* const body = format(emitter, "{.items = %s, .length = %lld}", pointer, (long long)(last - first));
             return emitted(compound(emitter, name, body), LEVEL_POSTFIX);
@@ -1348,7 +1348,11 @@ static Emitted emit_slice(Emitter* const emitter, Node const* const node)
         length = format(emitter, "%s.length", wrap(emitter, slice, LEVEL_POSTFIX));
     }
     char const* const first = start == NULL ? "0" : results[1].text;
-    char const* const last = end == NULL ? length : results[2].text;
+    char const* last = end == NULL ? length : results[2].text;
+    if (end != NULL && node->as.slice.closed)
+    {
+        last = end->constant.is_known ? format(emitter, "%lld", (long long)(end->constant.integer + 1)) : format(emitter, "cx_add_usize(%s, 1, %s)", last, where(emitter, node->position));
+    }
     return emitted(format(emitter, "%s_of(%s, %s, %s, %s, %s)", name, items, length, first, last, where(emitter, node->position)), LEVEL_POSTFIX);
 }
 
@@ -1875,6 +1879,10 @@ static Emitted emit_value(Emitter* const emitter, Node const* const node)
     }
     if (is_numeric(from) && is_numeric(to))
     {
+        if (from->kind == TYPE_INTEGER && to->kind == TYPE_INTEGER && from->is_signed && !to->is_signed)
+        {
+            return emitted(format(emitter, "(%s)%s", c_type(emitter, to), wrap(emitter, value, LEVEL_UNARY)), LEVEL_UNARY); // known not negative
+        }
         return value; // a number that widens: C converts it on its own
     }
     Type const* const wanted = to->kind == TYPE_NULLABLE ? to->target : to;
@@ -2776,59 +2784,28 @@ static void emit_if_into(Emitter* const emitter, Node const* const node, bool co
     }
 }
 
-// A step as one line, or null if it needs more (a prelude)
-static char const* step_text(Emitter* const emitter, Node const* const step)
-{
-    Text prelude = {0};
-    emitter->prelude = &prelude;
-    char const* text = NULL;
-    if (step->kind == NODE_ASSIGNMENT)
-    {
-        text = assignment_text(emitter, step);
-    }
-    else
-    {
-        text = emit_value(emitter, step->as.expression_statement.expression).text;
-    }
-    bool const simple = prelude.length == 0;
-    text_free(&prelude);
-    return simple ? text : NULL;
-}
-
 static void emit_while(Emitter* const emitter, Node const* const node)
 {
-    Node const* const step = node->as.while_statement.step;
     Text prelude = {0};
     emitter->prelude = &prelude;
     emitter->indent++;
     Emitted const condition = emit_value(emitter, node->as.while_statement.condition);
     emitter->indent--;
-    size_t const saved_temporaries = emitter->temporaries;
-    char const* const step_line = step == NULL ? NULL : step_text(emitter, step);
-    emitter->temporaries = saved_temporaries;
     EmitLoop loop = {0};
-    if (prelude.length == 0 && (step == NULL || step_line != NULL))
+    if (prelude.length == 0)
     {
         text_free(&prelude);
-        if (step == NULL)
-        {
-            line(emitter, "while (%s)", condition.text);
-        }
-        else
-        {
-            line(emitter, "for (; %s; %s)", condition.text, step_line);
-        }
+        line(emitter, "while (%s)", condition.text);
         enter_loop(emitter, &loop, node->as.while_statement.label, false);
         line(emitter, "{");
         emitter->indent++;
         emit_block_body(emitter, node->as.while_statement.body, NULL);
-        continue_point(emitter, &loop);
         emitter->indent--;
         line(emitter, "}");
         leave_loop(emitter);
         return;
     }
-    // The condition needs statements before it, or the step does: the loop checks its condition inside
+    // The condition needs statements before it: the loop checks its condition inside
     line(emitter, "while (true)");
     line(emitter, "{");
     emitter->indent++;
@@ -2837,13 +2814,8 @@ static void emit_while(Emitter* const emitter, Node const* const node)
     line(emitter, "{");
     line(emitter, "    break;");
     line(emitter, "}");
-    enter_loop(emitter, &loop, node->as.while_statement.label, step != NULL);
+    enter_loop(emitter, &loop, node->as.while_statement.label, false);
     emit_block_body(emitter, node->as.while_statement.body, NULL);
-    continue_point(emitter, &loop);
-    if (step != NULL)
-    {
-        emit_statement(emitter, step);
-    }
     emitter->indent--;
     line(emitter, "}");
     leave_loop(emitter);
@@ -2895,6 +2867,38 @@ static void emit_for(Emitter* const emitter, Node const* const node)
         char const* const last = once(emitter, end, emit_value(emitter, end), "end");
         scoped = open_scope(emitter, &prelude);
         char const* const c = c_type(emitter, type);
+        if (node->as.for_statement.closed)
+        {
+            // a..=b: up to b itself, so the loop stops at b before stepping past it (b may be the type's last value)
+            bool const reversed = node->as.for_statement.reversed;
+            Node const* const stop = reversed ? iterable : end;
+            bool const spare = stop->constant.is_known && (reversed ? stop->constant.integer > integer_minimum(type) : stop->constant.integer < integer_maximum(type));
+            // An end at the type's own limit leaves no test to write (gcc would call it always true)
+            bool const limit = stop->constant.is_known && (reversed ? stop->constant.integer == integer_minimum(type) : stop->constant.integer == integer_maximum(type));
+            char const* const test = limit ? "" : format(emitter, reversed ? " %s >= %s" : " %s <= %s", item, reversed ? first : last);
+            line(emitter, "for (%s %s = %s;%s; %s%s)", c, item, reversed ? last : first, test, item, reversed ? "--" : "++");
+            enter_loop(emitter, &loop, node->as.for_statement.label, !spare);
+            line(emitter, "{");
+            emitter->indent++;
+            emit_block_body(emitter, node->as.for_statement.body, NULL);
+            if (!spare)
+            {
+                continue_point(emitter, &loop);
+                line(emitter, "if (%s == %s)", item, reversed ? first : last);
+                line(emitter, "{");
+                line(emitter, "    break;");
+                line(emitter, "}");
+            }
+            emitter->indent--;
+            line(emitter, "}");
+            leave_loop(emitter);
+            if (scoped)
+            {
+                emitter->indent--;
+                line(emitter, "}");
+            }
+            return;
+        }
         if (!node->as.for_statement.reversed)
         {
             line(emitter, "for (%s %s = %s; %s < %s; %s++)", c, item, first, item, last, item);
@@ -3037,17 +3041,30 @@ static char const* pattern_condition(Emitter* const emitter, Node const* const p
     {
         return format(emitter, "%s == %s", subject, error_constant(emitter, pattern->as.leaf.token));
     }
+    if (type->kind == TYPE_SLICE)
+    {
+        // A string literal: the same length and the same bytes
+        Token const* const token = pattern->as.leaf.token;
+        size_t const length = token->string.length;
+        if (length == 0)
+        {
+            return format(emitter, "%s.length == 0", subject);
+        }
+        char const* const literal = string_literal(emitter, emitter->strings + token->string.offset, length);
+        return format(emitter, "%s.length == %zu && memcmp(%s.items, %s, %zu) == 0", subject, length, subject, literal, length);
+    }
     if (pattern->kind != NODE_PATTERN_RANGE)
     {
         return format(emitter, "%s == %s", subject, emit_value(emitter, pattern).text);
     }
-    // a..b, its end included; a bound the type has anyway isn't written (gcc would call it always true)
+    // a..=b or a..<b; a bound the type has anyway isn't written (gcc would call it always true)
     Node const* const start = pattern->as.pattern_range.start;
     Node const* const end = pattern->as.pattern_range.end;
+    bool const closed = pattern->as.pattern_range.closed;
     bool const low = start->constant.integer > integer_minimum(type);
-    bool const high = end->constant.integer < integer_maximum(type);
+    bool const high = !closed || end->constant.integer < integer_maximum(type);
     char const* const first = format(emitter, "%s >= %s", subject, emit_value(emitter, start).text);
-    char const* const last = format(emitter, "%s <= %s", subject, emit_value(emitter, end).text);
+    char const* const last = format(emitter, closed ? "%s <= %s" : "%s < %s", subject, emit_value(emitter, end).text);
     if (low && high)
     {
         return format(emitter, "%s && %s", first, last);
@@ -3078,7 +3095,7 @@ static Emitted arm_condition(Emitter* const emitter, Nodes const* const patterns
     {
         Node const* const pattern = patterns->items[item];
         char const* const part = pattern_condition(emitter, pattern, type, subject);
-        bool const grouped = pattern->kind == NODE_PATTERN_RANGE && strstr(part, "&&") != NULL;
+        bool const grouped = strstr(part, "&&") != NULL;
         text_printf(&condition, "%s%s%s%s", item == 0 ? "" : " || ", grouped ? "(" : "", part, grouped ? ")" : "");
     }
     char const* const text = format(emitter, "%s", condition.data);

@@ -83,7 +83,7 @@ fn native_modulo(arguments: [*]Value, out: ^Value, key: ?*names.Name) -> Result
 pub fn compare_texts(first: [*]u8, second: [*]u8) -> i32
 {
     let shorter = if first.length < second.length { first.length } else { second.length };
-    for index in 0..shorter
+    for index in 0..<shorter
     {
         if first[index] != second[index]
         {
@@ -248,7 +248,7 @@ fn native_range(arguments: [*]Value, out: ^Value, key: ?*names.Name) -> Result
     }
     let length = count as usize;
     var items = new [length]Value;
-    for index in 0..length
+    for index in 0..<length
     {
         items[index] = Value.number(from + index as f64);
     }
@@ -297,7 +297,7 @@ fn native_set(arguments: [*]Value, out: ^Value, key: ?*names.Name) -> Result
             return Result.value;
         }
         var items = new [length]Value;
-        for index in 0..length
+        for index in 0..<length
         {
             items[index] = heap.at(list, index);
         }
@@ -359,13 +359,13 @@ fn native_keys(arguments: [*]Value, out: ^Value, key: ?*names.Name) -> Result
     let count = object.count as usize;
     var sorted = new [count]*names.Name;
     defer free(sorted);
-    for index in 0..count
+    for index in 0..<count
     {
         sorted[index] = object.fields[index].key;
     }
     sort.sort(sorted, key_before);
     var items = new [count]Value;
-    for index in 0..count
+    for index in 0..<count
     {
         items[index] = Value.string(heap.new_string(names.text_of(sorted[index]), false));
     }
@@ -386,7 +386,7 @@ fn native_sort(arguments: [*]Value, out: ^Value, key: ?*names.Name) -> Result
     {
         object = heap.copy_object(object);
     }
-    sort.sort(object.fields[..object.count as usize], field_before);
+    sort.sort(object.fields[..<object.count as usize], field_before);
     heap.reindex_object(object); // the fields moved
     return value_of(Value.object(object), out);
 }
@@ -412,7 +412,7 @@ fn native_remove(arguments: [*]Value, out: ^Value, key: ?*names.Name) -> Result
         object = heap.copy_object(object);
     }
     // The others keep their order
-    for index in position..object.count - 1
+    for index in position..<object.count - 1
     {
         object.fields[index as usize] = object.fields[index as usize + 1];
     }
@@ -475,7 +475,7 @@ fn parse_number(source: [*]u8, out: ^f64) -> bool
     {
         return false;
     }
-    *out = code.parse_number(source[first..last]);
+    *out = code.parse_number(source[first..<last]);
     return true;
 }
 
@@ -531,7 +531,7 @@ fn native_read_line(arguments: [*]Value, out: ^Value, key: ?*names.Name) -> Resu
     var line = text.view(&buffer);
     if line.length > 0 && line[line.length - 1] == '\r'
     {
-        line = line[..line.length - 1];
+        line = line[..<line.length - 1];
     }
     return value_of(Value.string(heap.new_string(line, false)), out);
 }
@@ -554,28 +554,30 @@ pub fn find(library: [*]u8, name: [*]u8) -> ?heap.NativeFunction
     text.add(&key, library);
     text.add_char(&key, '.');
     text.add(&key, name);
-    let wanted = text.view(&key);
-    if wanted == "core.add" { return native_add; }
-    if wanted == "core.sub" { return native_subtract; }
-    if wanted == "core.mul" { return native_multiply; }
-    if wanted == "core.div" { return native_divide; }
-    if wanted == "core.mod" { return native_modulo; }
-    if wanted == "core.lt" { return native_less; }
-    if wanted == "core.gt" { return native_greater; }
-    if wanted == "core.le" { return native_less_or_equal; }
-    if wanted == "core.ge" { return native_greater_or_equal; }
-    if wanted == "core.eq" { return native_equal; }
-    if wanted == "core.ne" { return native_not_equal; }
-    if wanted == "core.toString" { return native_to_string; }
-    if wanted == "core.get" { return native_get; }
-    if wanted == "core.set" { return native_set; }
-    if wanted == "core.has" { return native_has; }
-    if wanted == "core.keys" { return native_keys; }
-    if wanted == "core.remove" { return native_remove; }
-    if wanted == "core.sort" { return native_sort; }
-    if wanted == "core.range" { return native_range; }
-    if wanted == "core.toNumber" { return native_to_number; }
-    if wanted == "io.show" { return native_show; }
-    if wanted == "io.readLine" { return native_read_line; }
-    return null;
+    return match text.view(&key)
+    {
+        "core.add"      { native_add }
+        "core.sub"      { native_subtract }
+        "core.mul"      { native_multiply }
+        "core.div"      { native_divide }
+        "core.mod"      { native_modulo }
+        "core.lt"       { native_less }
+        "core.gt"       { native_greater }
+        "core.le"       { native_less_or_equal }
+        "core.ge"       { native_greater_or_equal }
+        "core.eq"       { native_equal }
+        "core.ne"       { native_not_equal }
+        "core.toString" { native_to_string }
+        "core.get"      { native_get }
+        "core.set"      { native_set }
+        "core.has"      { native_has }
+        "core.keys"     { native_keys }
+        "core.remove"   { native_remove }
+        "core.sort"     { native_sort }
+        "core.range"    { native_range }
+        "core.toNumber" { native_to_number }
+        "io.show"       { native_show }
+        "io.readLine"   { native_read_line }
+        else { null }
+    };
 }

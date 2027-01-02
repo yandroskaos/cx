@@ -1,0 +1,1 @@
+tests/parser/error-while-step.cx:1:39: error: a while has no step: write it at the end of the body, or walk a range with for

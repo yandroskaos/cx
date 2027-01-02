@@ -1,0 +1,1 @@
+tests/checker/error-match-text-pattern.cx:1:52: error: a pattern here is a string literal

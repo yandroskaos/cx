@@ -55,7 +55,7 @@ fn grow()
     let capacity: usize = if names.slots.length == 0 { 1024 } else { names.slots.length * 2 };
     var slots = new [capacity]?@Name;
     let old = names.slots;
-    for index in 0..old.length
+    for index in 0..<old.length
     {
         let name = old[index];
         if name != null

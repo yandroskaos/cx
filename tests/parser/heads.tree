@@ -22,10 +22,10 @@ file
             name i
             type: type name u8
           name n
-        step: assign +=
-          name i
-          integer 1
         body: block
+          assign +=
+            name i
+            integer 1
       if
         condition: call
           callee: name f

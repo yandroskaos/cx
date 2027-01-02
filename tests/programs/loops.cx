@@ -7,13 +7,13 @@ fn start(n: i64) -> i64 { return n; }
 
 fn main()
 {
-    for i in 0..5 reversed { printf("%td ", i); }
+    for i in 0..<5 reversed { printf("%td ", i); }
     printf("\n");
-    for i in start(-2)..start(2) reversed { printf("%lld ", i as c_longlong); }
+    for i in start(-2)..<start(2) reversed { printf("%lld ", i as c_longlong); }
     printf("\n");
     var values: [5]i32 = [10, 20, 30, 40, 50];
     for ^value in values { *value += 1; }
-    for index, value in values[1..4]
+    for index, value in values[1..<4]
     {
         if index == 1 { continue; }
         printf("%zu:%d ", index, value as c_int);
@@ -29,10 +29,9 @@ fn main()
         }
     }
     printf("\n");
-    var step: i32 = 0;
-    while step < 10 : step += 3
+    for step in 0..=9
     {
-        if step == 3 { continue; }
+        if step % 3 != 0 || step == 3 { continue; }
         printf("%d ", step as c_int);
     }
     printf("\n");

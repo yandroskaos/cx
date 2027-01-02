@@ -818,19 +818,29 @@ static Node* parse_postfix(Parser* const parser)
             advance(parser);
             Context const saved = enter_brackets(parser);
             Node* start = NULL;
-            if (!check(parser, TOKEN_RANGE))
+            if (!check(parser, TOKEN_RANGE) && !check(parser, TOKEN_RANGE_OPEN) && !check(parser, TOKEN_RANGE_CLOSED))
             {
                 start = parse_expression(parser);
             }
             if (accept(parser, TOKEN_RANGE))
             {
+                // s[a..], s[..]: to the end
                 Node* const slice = new_node(parser, NODE_SLICE, token->position);
                 slice->as.slice.value = node;
                 slice->as.slice.start = start;
                 if (!check(parser, TOKEN_RIGHT_BRACKET))
                 {
-                    slice->as.slice.end = parse_expression(parser);
+                    report_error(current(parser)->position, "a range says whether its end is in: a..<b leaves b out, a..=b takes it");
                 }
+                node = slice;
+            }
+            else if (check(parser, TOKEN_RANGE_OPEN) || check(parser, TOKEN_RANGE_CLOSED))
+            {
+                Node* const slice = new_node(parser, NODE_SLICE, token->position);
+                slice->as.slice.value = node;
+                slice->as.slice.start = start;
+                slice->as.slice.closed = advance(parser)->kind == TOKEN_RANGE_CLOSED;
+                slice->as.slice.end = parse_expression(parser);
                 node = slice;
             }
             else
@@ -1331,16 +1341,28 @@ static Node* parse_unsafe(Parser* const parser)
     return node;
 }
 
-// One pattern of an arm: a case's name, a constant, or a range of constants (a..b)
+// a..b between two ends: which one it is must be written
+static void refuse_bare_range(Parser const* const parser)
+{
+    if (check(parser, TOKEN_RANGE))
+    {
+        report_error(current(parser)->position, "a range says whether its end is in: a..<b leaves b out, a..=b takes it");
+    }
+}
+
+// One pattern of an arm: a case's name, a constant, or a range of constants (a..=b, a..<b)
 static Node* parse_pattern(Parser* const parser)
 {
     Node* const start = parse_head_expression(parser, false);
-    if (!check(parser, TOKEN_RANGE))
+    refuse_bare_range(parser);
+    if (!check(parser, TOKEN_RANGE_OPEN) && !check(parser, TOKEN_RANGE_CLOSED))
     {
         return start;
     }
-    Node* const node = new_node(parser, NODE_PATTERN_RANGE, advance(parser)->position);
+    Token const* const range = advance(parser);
+    Node* const node = new_node(parser, NODE_PATTERN_RANGE, range->position);
     node->as.pattern_range.start = start;
+    node->as.pattern_range.closed = range->kind == TOKEN_RANGE_CLOSED;
     node->as.pattern_range.end = parse_head_expression(parser, false);
     return node;
 }
@@ -1430,13 +1452,9 @@ static Node* parse_while(Parser* const parser)
 {
     Node* const node = new_node(parser, NODE_WHILE, advance(parser)->position);
     node->as.while_statement.condition = parse_head_expression(parser, true);
-    if (accept(parser, TOKEN_COLON))
+    if (check(parser, TOKEN_COLON))
     {
-        Context const saved = {.in_head = parser->in_head, .in_loop_head = parser->in_loop_head};
-        parser->in_head = true;
-        parser->in_loop_head = true;
-        node->as.while_statement.step = parse_simple_statement(parser);
-        leave_brackets(parser, saved);
+        report_error(current(parser)->position, "a while has no step: write it at the end of the body, or walk a range with for");
     }
     node->as.while_statement.label = parse_label(parser);
     node->as.while_statement.body = parse_block(parser, "for the loop's body");
@@ -1465,8 +1483,10 @@ static Node* parse_for(Parser* const parser)
         fail_expected(parser, "in", "after the loop's names");
     }
     node->as.for_statement.iterable = parse_head_expression(parser, true);
-    if (accept(parser, TOKEN_RANGE))
+    refuse_bare_range(parser);
+    if (check(parser, TOKEN_RANGE_OPEN) || check(parser, TOKEN_RANGE_CLOSED))
     {
+        node->as.for_statement.closed = advance(parser)->kind == TOKEN_RANGE_CLOSED;
         node->as.for_statement.end = parse_head_expression(parser, true);
     }
     if (at_word(parser, "reversed"))

@@ -54,7 +54,7 @@ fn main()
         {
             break;
         }
-        count(&counts, buffer[0..read]);
+        count(&counts, buffer[0..<read]);
     }
     printf("%zu %zu %zu %016llx\n", counts.lines, counts.words, counts.bytes, counts.hash as c_ulonglong);
 }

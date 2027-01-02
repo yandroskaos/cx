@@ -1,0 +1,1 @@
+tests/checker/error-match-text-twice.cx:1:57: error: this is matched already (line 1)

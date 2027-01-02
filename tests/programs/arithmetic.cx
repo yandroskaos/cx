@@ -19,6 +19,6 @@ fn main()
     printf("%d %d %d\n", shift(255, 4) as c_int, halve(-7) as c_int, rest(-7, 2) as c_int);
     printf("%d %d %d\n", narrow(-300) as c_int, whole(-2.9) as c_int, flip(0x0F) as c_int);
     var total: u64 = 1;
-    for i in 1..(21 as u64) { total *= i; }
+    for i in 1..<(21 as u64) { total *= i; }
     printf("%llu\n", total as c_ulonglong);
 }

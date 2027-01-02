@@ -31,7 +31,7 @@ fn main() -> u8
         length += read;
     }
     defer free(buffer);
-    let program = parser.parse_program(buffer[..length]) catch problem
+    let program = parser.parse_program(buffer[..<length]) catch problem
     {
         return 1;
     };

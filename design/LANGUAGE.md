@@ -23,7 +23,7 @@ pub return struct true try unsafe var while`.
 |---|---|---|
 | `type` | starting a declaration, followed by a name: `type Node = ...` | `node.type`, `let type = 1` |
 | `closure` | where a type is expected, followed by `(`: `closure(i64)` | a name |
-| `reversed` | after a `for`'s range: `for i in 0..n reversed` | a name |
+| `reversed` | after a `for`'s range: `for i in 0..<n reversed` | a name |
 | `export` | before `fn`: `export fn checksum(...)` | a name |
 | `new` | before a name, a `[` or a literal: `new Box { ... }`, `new [n]T` | `let new = ...` |
 | `use` | starting a declaration, before a name: `use lexer;` | a name |
@@ -41,7 +41,7 @@ start with `0` (`012` is an error, as C would read it as ten). `_` separates dig
 `9_223_372_036_854_775_807`, `0xFFFF_FFFF`. A literal takes no suffix: it's untyped until it's used, and `as` converts.
 Its value must fit in 128 bits.
 
-**Float literals** have a fraction (`1.5`, with a digit after the dot, so `0..n` is a range) or an exponent (`1e21`,
+**Float literals** have a fraction (`1.5`, with a digit after the dot, so `0..<n` is a range) or an exponent (`1e21`,
 `2.5e-3`), or both; `_` separates their digits too.
 
 **Character literals** are one ASCII character or one escape between single quotes, an untyped integer: `'a'`,
@@ -62,7 +62,7 @@ let usage =
 ```
 
 **Operators and punctuation:** `+ - * / %`, the wrapping `+% -% *%`, `& | ^ ~ << >>`, `&& || !`, `== != < <= > >=`,
-`=` and the compound assignments (`+= -= *= /= %= &= |= ^= <<= >>=`), `->`, `.`, `..` (a range), `...` (C's variadic
+`=` and the compound assignments (`+= -= *= /= %= &= |= ^= <<= >>=`), `->`, `.`, `..<` and `..=` (ranges), `..` (an open end, zeros), `...` (C's variadic
 arguments), `,`, `;`, `:`, `?`, `@`, and the brackets `( ) { } [ ]`.
 
 ## 2. Declarations
@@ -124,7 +124,7 @@ written as their values where they're used.
 
 **Literals are untyped** until their use gives them a type, and must fit it. An integer can become a float; a number
 with a fraction never becomes an integer. With nothing to go by, an integer is an `isize` and a number with a fraction
-an `f64`; a range whose ends are both untyped counts in `usize` (`for i in 0..n`), or in `isize` if its start is
+an `f64`; a range whose ends are both untyped counts in `usize` (`for i in 0..<n`), or in `isize` if its start is
 negative.
 
 **Conversions on their own.** A number converts without `as` only where every value fits, on every platform:
@@ -164,7 +164,7 @@ stops the program, saying where in the Cx source. `+%`, `-%` and `*%` wrap on pu
 | 10 | `*` `/` `%` `*%` |
 | 11 | `as` `as%` |
 | 12 | unary `-` `!` `~` `*` `&` |
-| 13 | `.`, `[i]`, `[a..b]`, calls |
+| 13 | `.`, `[i]`, `[a..<b]`, calls |
 
 **Parentheses are needed where C's precedence surprises**: between `&&` and `||`; between a bitwise operator
 (`& | ^ << >>`) and a comparison (`(flags & mask) == 0`); between a shift and arithmetic (`(a << 1) + 2`); and
@@ -195,3 +195,52 @@ Enums with data have none (`value is name` tests a case), nor closures, nor stru
 evaluated once, first. There's no `++` or `--` (`i += 1`), no comma operator and no `?:` (`if` gives a value, 5).
 
 **Evaluation is left to right**: operands, then arguments, in the order they're written.
+
+## 5. Control flow
+
+**Conditions** are `bool`s, with no parentheses; **braces are always written**. `if` gives a value when its blocks
+do (`if x > 0 { 1 } else { -1 }`): a block's value is its last expression, written without `;`. A block can also leave
+(`return`, `break`, `continue`, a call that returns `never`). Only the blocks of `if`, `match`, `catch` and
+`unsafe` give values; a bare `{ }` is a scope. A function's body returns with `return`.
+
+**Ranges** say whether their end is in: `a..<b` leaves `b` out, `a..=b` takes it, the same in loops, slices and
+patterns. A bare `..` is only for what has one end or none: `s[a..]`, `s[..]`, `[..]` and `{ x = 1, .. }` (zeros),
+`..Other` in an error set.
+
+**Loops**:
+
+```
+for i in 0..<n { }                 // 0 to n - 1
+for i in 1..=n reversed { }        // n down to 1
+for value in values { }            // each item of a slice or an array, a copy
+for i, value in values { }         // with its index, a usize
+for ^item in values { *item = 0; } // each item of a [^]T, through a ^T
+while node != null { }
+loop { }                           // until a break or a return
+for row in rows as outer { for cell in row { if cell == 0 { continue outer; } } }
+```
+
+A range's index takes its type from the ends (both untyped: `usize`, or `isize` from a negative start). Loop
+variables can't be assigned. `a..=b` runs up to `b` even when `b` is its type's last value. `break` and
+`continue` take a loop's label, given with `as name` after its head.
+
+**match** takes an enum, an error, an integer or text (a slice of `u8`). Arms are `patterns { block }`, tried in
+order, with no fallthrough; several patterns share an arm (`red, green`); `else` takes the rest and comes last.
+
+- On an enum or an error, the patterns are its cases' names, and every case is handled (or `else`). In an arm of
+  one case, the matched place is narrowed to it: `value.number` can be read there.
+- On an integer, constants and ranges (`'0'..='9'`, `0..<10`), none matched twice, covering every value (or `else`).
+- On text, string literals (`"yes", "y"`), none twice, always with an `else`.
+
+`match let name = expression { }` names the value for the arms. `value is name` tests one case.
+
+**Narrowing**: what a condition shows about a place holds where the condition does, until the place may have changed (it's
+assigned, its address is taken, or a call may reach it):
+
+- `p != null`: `p` is a `*T` there, not a `?*T`;
+- `value is name`: `value.name` can be read;
+- `x >= 0` (or `x > 0`, `0 <= x`, or after `if x < 0 { return; }`): the signed `x` converts to any unsigned type its
+  positive values fit, `isize` to `usize` (`items[x]`). The index of a range starting at a constant `>= 0` is never
+  negative.
+
+It follows `&&`, `||`, `!` and early exits (`if p == null { return; }`).

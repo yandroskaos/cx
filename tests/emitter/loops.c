@@ -99,14 +99,13 @@ int main(void)
     }
     outer_break:;
     printf("\n");
-    int32_t step = 0;
-    for (; step < 10; step = cx_add_i32(step, 3, CX_FILE ":33:23"))
+    for (size_t step = 0; step <= 9; step++)
     {
-        if (step == 3)
+        if (step % 3 != 0 || step == 3)
         {
             continue;
         }
-        printf("%d ", (int)step);
+        printf("%d ", cx_as_c_int_from_unsigned(step, CX_FILE ":35:28"));
     }
     printf("\n");
     return 0;

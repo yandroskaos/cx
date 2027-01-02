@@ -1,0 +1,1 @@
+tests/parser/error-bare-range.cx:1:28: error: a range says whether its end is in: a..<b leaves b out, a..=b takes it

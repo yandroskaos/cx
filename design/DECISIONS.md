@@ -1450,6 +1450,36 @@ change keeps them passing, or changes them on purpose.
    truncating as C's, with division by zero and `MIN / -1` stopping the program; an unsigned `<<` dropping the bits
    shifted out (a bit operation, not arithmetic); `is`; left-to-right evaluation.
 
+### Control flow (2027-01-02)
+
+```
+for i in 0..<n { }                       // n left out
+for i in 1..=n reversed { }              // n taken: n, n - 1, ..., 1
+let inner = items[1..=3];
+match c { '0'..='9' { } 'a'..<'n' { } else { } }
+return match wanted { "core.add" { native_add } "core.sub" { native_subtract } else { null } };
+if found >= 0 { total += items[found]; } // found: i32, no as
+```
+
+1. **A range says whether its end is in: `a..<b` leaves `b` out, `a..=b` takes it**, in loops, slices and patterns
+   (Odin's pair; Swift has `..<`). A bare `..` is only for what has one end or none (`s[a..]`, `s[..]`, zeros,
+   `..Other`); `0..n` is an error saying which to write. Why: `..` meant half open in a loop and closed in a pattern
+   (`'0'..'9'` took `'9'`); a reader shouldn't have to know which default applies where. C: `i <= n`, and a loop
+   whose end may be its type's last value stops at it before stepping past (`if (i == n) { break; }`).
+2. **`match` on text**: a slice of `u8` against string literals, several to an arm, always with an `else`, none
+   twice. C: `word.length == 3 && memcmp(word.items, "add", 3) == 0` for each. Why: `==` on slices made chains of
+   `if word == "..."` the way to write it; the VM's natives were 24 of them.
+3. **Narrowing on the sign**: after `x >= 0` (`x > 0`, `0 <= x`, or the other side of `x < 0`, early exits
+   included), a signed integer converts on its own to an unsigned type its positive values fit (`isize` to
+   `usize`), by the rules of null narrowing (it ends where `x` may change, a `x += 1` included). A range's index
+   starting at a constant `>= 0` is known not negative. The conversion error says so: "..., or test it's >= 0
+   first". C: `(size_t)found`. Why: the `if found >= 0` and then `found as usize` of the ports; topic 3 left it here.
+4. **`while cond : step` is gone.** Why: no port used it; a step goes at the end of the body, or the loop is a `for`
+   over a range. The error says so.
+5. **Kept**: `if` as an expression and braces always; `for` over ranges and slices, `reversed`, `for ^item`,
+   `for i, value`; `while`; `loop`; labels with `as`; `match` exhaustive without fallthrough, narrowing the name,
+   `match let`; `is`; blocks giving values; narrowing on null.
+
 ## Open
 
 - Implementation: a fallback for overflow checks where there are no gcc/clang builtins (C23's `ckd_add`, or emitted

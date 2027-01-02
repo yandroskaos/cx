@@ -1,0 +1,1 @@
+fn f(c: u8) -> bool { return match c { 1..<1 { true } else { false } }; }

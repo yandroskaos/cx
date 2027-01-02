@@ -10,7 +10,7 @@ fn expressions()
     let x = a +% b -% c *% d;
     let x = !done && *p == &q;
     let x = f(1, g(2), "three", 'c', 4.5, true, false, null);
-    let x = values[i].field.next[0..n][..m][k..][..];
+    let x = values[i].field.next[0..<n][..<m][k..][..];
     let x = Point { x = 1, y = 2 };
     let x = Config { size = 64, .. };
     let x = Empty { };

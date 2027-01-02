@@ -1,0 +1,1 @@
+tests/checker/error-match-text-else.cx:1:32: error: not all text is matched: end with else

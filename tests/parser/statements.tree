@@ -32,10 +32,10 @@ file
         condition: binary <
           name i
           name n
-        step: assign +=
-          name i
-          integer 1
         body: block
+          assign +=
+            name i
+            integer 1
           continue
       while as outer
         condition: binary !=

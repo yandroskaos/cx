@@ -99,16 +99,16 @@ file
         match : u8
           value: name character : u8
           arm
-            range : u8
+            range ..= : u8
               character 48 : u8
               character 57 : u8
             block : u8
               value: character 100 : u8
           arm
-            range : u8
+            range ..= : u8
               character 97 : u8
               character 122 : u8
-            range : u8
+            range ..= : u8
               character 65 : u8
               character 90 : u8
             block : u8

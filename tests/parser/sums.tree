@@ -113,7 +113,7 @@ file
       match
         value: name c
         arm
-          range
+          range ..=
             character 48
             character 57
           block

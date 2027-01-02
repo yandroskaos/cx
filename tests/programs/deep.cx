@@ -51,7 +51,7 @@ fn main()
 {
     // A list of 100000 boxes, freed by one free (a loop, not a recursion)
     var list: ?@Box = null;
-    for index in 0..100000
+    for index in 0..<100000
     {
         list = new Box { value = index as i64, label = new [8]u8, next = list }; // the list moves into the new box
     }
@@ -69,7 +69,7 @@ fn main()
 
     // A vector that owns its boxes: freeing the vector frees them
     var boxes = Boxes { items = new [2]?@Box, length = 0 };
-    for index in 0..10
+    for index in 0..<10
     {
         push(&boxes, boxed(index as i64));
     }

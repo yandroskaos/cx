@@ -14,7 +14,7 @@ fn search(rows: [*][*]u8) -> bool
         }
     }
     var i: usize = 0;
-    while i < 10 : i += 1 { }
+    while i < 10 { i += 1; }
     return false;
 }
 fn main() { }

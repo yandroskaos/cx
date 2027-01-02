@@ -47,7 +47,7 @@ fn read_word(buffer: [^]u8) -> usize fails ReadError
 // Byte by byte: below zero if a comes first, above if b does
 fn compare(a: [*]u8, b: [*]u8) -> i32
 {
-    for i in 0..a.length
+    for i in 0..<a.length
     {
         if i == b.length
         {
@@ -122,7 +122,7 @@ fn main() fails Error
         {
             break;
         }
-        try insert(&root, buffer[0..length]);
+        try insert(&root, buffer[0..<length]);
     }
     print(root);
 }

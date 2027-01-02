@@ -76,7 +76,7 @@ fn divide(a: i64, b: i64) -> i64 fails Problem
 
 fn is_digit(c: u8) -> bool
 {
-    return match c { '0'..'9' { true } else { false } };
+    return match c { '0'..='9' { true } else { false } };
 }
 
 fn next(lexer: ^Lexer) -> Token fails Problem
@@ -93,7 +93,7 @@ fn next(lexer: ^Lexer) -> Token fails Problem
     lexer.at += 1;
     return match c
     {
-        '0'..'9'
+        '0'..='9'
         {
             var value: i64 = (c - '0') as i64;
             while lexer.at < lexer.text.length && is_digit(lexer.text[lexer.at])
@@ -204,7 +204,7 @@ fn each_line(visit: closure([*]u8))
         }
         let text = unsafe { from_c_string(buffer[..].items) };
         let ends = text.length > 0 && text[text.length - 1] == '\n';
-        visit(if ends { text[..text.length - 1] } else { text });
+        visit(if ends { text[..<text.length - 1] } else { text });
     }
 }
 

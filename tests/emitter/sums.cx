@@ -38,8 +38,8 @@ fn kind(character: u8) -> u8
 {
     return match character
     {
-        '0'..'9' { 'd' }
-        'a'..'z', 'A'..'Z' { 'w' }
+        '0'..='9' { 'd' }
+        'a'..='z', 'A'..='Z' { 'w' }
         ' ' { 's' }
         else { '?' }
     };

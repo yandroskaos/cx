@@ -29,7 +29,7 @@ fn push<T>(vector: ^Vector<T>, item: T)
 fn main()
 {
     var rows: Vector<Row> = make();
-    for index in 0..5
+    for index in 0..<5
     {
         push(&rows, Row { cells = new [4]u8, box = new Box { value = index as i64 * 10 }, label = index as i64 });
     }

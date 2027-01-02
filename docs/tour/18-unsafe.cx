@@ -13,7 +13,7 @@ fn from_c(text: *c_char) -> [*]u8
 fn sum_fast(values: [*]i64) -> i64
 {
     var total: i64 = 0;
-    for index in 0..values.length
+    for index in 0..<values.length
     {
         total += unsafe { unchecked(values[index]) };
     }

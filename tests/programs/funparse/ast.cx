@@ -151,7 +151,7 @@ pub fn print(out: ^FILE, given: ?*Node)
         {
             fputs("[", out);
             let children = vector.items(&node.children);
-            for index in 0..children.length
+            for index in 0..<children.length
             {
                 if index > 0
                 {

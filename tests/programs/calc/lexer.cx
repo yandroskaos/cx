@@ -16,7 +16,7 @@ pub type Lexer = struct { text: [*]u8; at: usize; };
 
 fn is_digit(c: u8) -> bool
 {
-    return match c { '0'..'9' { true } else { false } };
+    return match c { '0'..='9' { true } else { false } };
 }
 
 pub fn next(lexer: ^Lexer) -> Token fails LexError
@@ -33,7 +33,7 @@ pub fn next(lexer: ^Lexer) -> Token fails LexError
     lexer.at += 1;
     return match c
     {
-        '0'..'9'
+        '0'..='9'
         {
             var value: i64 = (c - '0') as i64;
             while lexer.at < lexer.text.length && is_digit(lexer.text[lexer.at])

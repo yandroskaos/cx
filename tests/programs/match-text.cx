@@ -1,0 +1,37 @@
+// match on text: [*]u8, [^]u8 and [@]u8 against string literals, several to an arm, else for the rest
+extern "stdio.h"
+{
+    fn printf(format: *c_char, ...) -> c_int;
+}
+
+fn answer(word: [*]u8) -> [*]u8
+{
+    return match word
+    {
+        "yes", "y", "true" { "on" }
+        "no", "n", "false" { "off" }
+        "" { "empty" }
+        else { "unknown" }
+    };
+}
+
+fn main()
+{
+    let words: [5][*]u8 = ["y", "false", "", "maybe", "yes"];
+    for word in words
+    {
+        let shown = answer(word);
+        printf("%.*s ", shown.length as c_int, shown.items);
+    }
+    printf("\n");
+    var owned = new [3]u8;
+    defer free(owned);
+    owned[0] = 'a';
+    owned[1] = 'd';
+    owned[2] = 'd';
+    match owned
+    {
+        "add" { printf("owned add\n"); }
+        else { printf("other\n"); }
+    }
+}

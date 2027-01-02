@@ -31,7 +31,7 @@ fn main()
         length += read;
     }
     defer free(buffer);
-    var scanner = lexer.start(buffer[..length]);
+    var scanner = lexer.start(buffer[..<length]);
     loop
     {
         let token = lexer.next(&scanner);

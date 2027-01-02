@@ -2,7 +2,7 @@
 // insertion sort: the VM sorts an object's keys, which are few, and it keeps equal items in their order.
 pub fn sort<T>(items: [^]T, before: fn(*T, *T) -> bool)
 {
-    for index in 1..items.length
+    for index in 1..<items.length
     {
         var at = index;
         while at > 0 && before(&items[at], &items[at - 1])

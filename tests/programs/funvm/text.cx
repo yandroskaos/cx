@@ -25,7 +25,7 @@ fn reserve(text: ^Text, more: usize)
 pub fn add(text: ^Text, part: [*]u8)
 {
     reserve(text, part.length);
-    for index in 0..part.length
+    for index in 0..<part.length
     {
         text.bytes[text.length + index] = part[index];
     }
@@ -44,11 +44,11 @@ pub fn add_integer(text: ^Text, value: i64)
 {
     var digits: [24]u8 = [..];
     let written = unsafe { snprintf(digits[..].items as ^c_char, 24, "%lld", value as c_longlong) };
-    add(text, digits[..written as usize]);
+    add(text, digits[..<written as usize]);
 }
 
 // What's in it so far: a view, valid until it changes
 pub fn view(text: *Text) -> [*]u8
 {
-    return text.bytes[..text.length];
+    return text.bytes[..<text.length];
 }

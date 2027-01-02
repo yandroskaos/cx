@@ -16,7 +16,7 @@ fn start() -> i32
 fn walk(start: i32, limit: i32) -> i32
 {
     var count: i32 = 0;
-    for step in start..limit
+    for step in start..<limit
     {
         count += step;
     }

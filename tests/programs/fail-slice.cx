@@ -6,6 +6,6 @@ extern "stdio.h"
 fn f(i: usize) -> usize
 {
     let a: [3]i32 = [1, 2, 3];
-    return a[0..i].length;
+    return a[0..<i].length;
 }
 fn main() { printf("%d\n", f(4) as c_int); }

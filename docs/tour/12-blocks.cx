@@ -3,8 +3,8 @@ fn grade(score: i64) -> u8
 {
     let letter: u8 = match score
     {
-        90..100 { 'A' }
-        75..89 { 'B' }
+        90..=100 { 'A' }
+        75..=89 { 'B' }
         else
         {
             let failed = score < 50;

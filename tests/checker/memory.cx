@@ -79,7 +79,7 @@ fn main() fails Error
         {
             break;
         }
-        try insert(&root, buffer[0..length]);
+        try insert(&root, buffer[0..<length]);
     }
     walk(root);
     let scratch = new [16]u8;

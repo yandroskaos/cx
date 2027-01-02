@@ -1,0 +1,57 @@
+// ..< leaves its end out, ..= takes it: in loops, slices and patterns; a signed integer known not negative
+// converts to an unsigned one, so it indexes with no as
+extern "stdio.h"
+{
+    fn printf(format: *c_char, ...) -> c_int;
+}
+
+fn kind(c: u8) -> u8
+{
+    return match c { '0'..='9' { 'd' } 'a'..<'n' { 'l' } 'n'..='z' { 'h' } else { '?' } };
+}
+
+fn find(items: [*]i32, wanted: i32) -> i32
+{
+    for i in 0..<(items.length as i32)
+    {
+        if items[i] == wanted { return i; }
+    }
+    return -1;
+}
+
+fn main()
+{
+    var count: u32 = 0;
+    for value in 250..=255 as bytes
+    {
+        let byte: u8 = value as u8;
+        if byte == 252 { continue bytes; }
+        count += byte;
+    }
+    printf("%u %c%c%c%c\n", count as c_uint, kind('5') as c_int, kind('m') as c_int, kind('n') as c_int, kind('!') as c_int);
+    let top: u8 = 255;
+    var seen: u32 = 0;
+    for b in 0..=top { seen += 1; }
+    for b in 0..=top reversed { if b == 7 { continue; } seen += 1; }
+    printf("%u\n", seen as c_uint);
+    for i in 1..=3 reversed { printf("%d ", i as c_int); }
+    printf("\n");
+    for i in 0..=0 reversed { printf("%d ", i as c_int); }
+    printf("\n");
+    let low: i8 = -128;
+    var small: i32 = 0;
+    for i in low..=-126 reversed { small += i; }
+    printf("%d\n", small as c_int);
+    let items: [5]i32 = [10, 20, 30, 40, 50];
+    let middle = items[1..=3];
+    let first = items[..<2];
+    printf("%zu %zu %d\n", middle.length, first.length, middle[2] as c_int);
+    let found = find(items[..], 40);
+    if found >= 0
+    {
+        printf("%d at %d\n", items[found] as c_int, found as c_int);
+    }
+    let missing = find(items[..], 7);
+    if missing < 0 { printf("none\n"); return; }
+    printf("%d\n", items[missing] as c_int);
+}

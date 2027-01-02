@@ -18,6 +18,6 @@ fn main()
     if (yes(3) && (trace(7) + trace(8) == 15)) || no(4) { printf("taken "); }
     printf("\n");
     var count: i32 = 0;
-    while trace(count) + trace(0) < 2 : count += 1 { }
+    while trace(count) + trace(0) < 2 { count += 1; }
     printf("\n");
 }

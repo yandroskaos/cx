@@ -23,7 +23,7 @@ fn each_line(visit: closure([*]u8))
         }
         let text = unsafe { from_c_string(buffer[..].items) };
         let ends = text.length > 0 && text[text.length - 1] == '\n';
-        visit(if ends { text[..text.length - 1] } else { text });
+        visit(if ends { text[..<text.length - 1] } else { text });
     }
 }
 

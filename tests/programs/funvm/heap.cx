@@ -197,7 +197,7 @@ pub fn new_list(items: [@]Value, count: usize) -> ^List
     list.header = fresh_header(false);
     list.base = null;
     var references = false;
-    for index in 0..count
+    for index in 0..<count
     {
         if !references
         {
@@ -258,7 +258,7 @@ pub fn position(object: *Object, key: *names.Name) -> u32
 {
     if object.index.length == 0
     {
-        for index in 0..object.count
+        for index in 0..<object.count
         {
             if object.fields[index as usize].key == key
             {
@@ -314,7 +314,7 @@ pub fn reindex_object(object: ^Object)
         capacity *= 2;
     }
     var index = new [capacity as usize]u32;
-    for field in 0..object.count
+    for field in 0..<object.count
     {
         index_put(index, object.fields[field as usize].key, field);
     }
@@ -386,7 +386,7 @@ pub fn copy_object(object: *Object) -> ^Object
     let made = new_object();
     made.tag = object.tag;
     resize(&made.fields, object.count as usize + 1);
-    for index in 0..object.count
+    for index in 0..<object.count
     {
         made.fields[index as usize] = object.fields[index as usize];
     }
@@ -498,7 +498,7 @@ pub fn reset(environment: ^Environment, slots: u32)
         resize(&environment.extra_values, (slots - inline_slots) as usize);
     }
     environment.count = slots;
-    for index in 0..slots
+    for index in 0..<slots
     {
         *slot_at(environment, index) = Value.unbound;
     }
@@ -546,7 +546,7 @@ fn trace(reference: Reference, work: ^vector.Vector<Reference>)
             }
             else if list.references
             {
-                for index in 0..list.end
+                for index in 0..<list.end
                 {
                     add_value(work, list.items[index as usize]);
                 }
@@ -555,7 +555,7 @@ fn trace(reference: Reference, work: ^vector.Vector<Reference>)
         object
         {
             let object = reference.object;
-            for index in 0..object.count
+            for index in 0..<object.count
             {
                 add_value(work, object.fields[index as usize].value);
             }
@@ -571,7 +571,7 @@ fn trace(reference: Reference, work: ^vector.Vector<Reference>)
         environment
         {
             let environment = reference.environment;
-            for index in 0..environment.count
+            for index in 0..<environment.count
             {
                 add_value(work, *slot_at(environment, index)); // unbound: not a heap kind
             }
@@ -819,7 +819,7 @@ pub fn equal_values(first: Value, second: Value) -> bool
             {
                 return false;
             }
-            for index in 0..count
+            for index in 0..<count
             {
                 if !equal_values(at(first_list, index), at(second_list, index))
                 {
@@ -840,7 +840,7 @@ pub fn equal_values(first: Value, second: Value) -> bool
             {
                 return false;
             }
-            for index in 0..first_object.count
+            for index in 0..<first_object.count
             {
                 let field = first_object.fields[index as usize];
                 let other = find(second_object, field.key);

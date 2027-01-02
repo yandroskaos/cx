@@ -1207,8 +1207,22 @@ static char const* place_key(Checker const* const checker, Node const* const nod
 }
 
 // A checked ? place known not to be null here has the type without the ?
+// A place's key with its sign: what's known of it when it's known not negative
+static char const* sign_key(Checker const* const checker, char const* const key)
+{
+    return key == NULL ? NULL : arena_format(checker->arena, "%s.+", key);
+}
+
 static void narrow(Checker const* const checker, Node* const node)
 {
+    if (node->type != NULL && node->type->kind == TYPE_INTEGER && node->type->is_signed && node != checker->target)
+    {
+        Symbol* root = NULL;
+        bool deep = false;
+        char const* const key = sign_key(checker, place_key(checker, node, &root, &deep));
+        node->non_negative = key != NULL && fact_known(checker->flow, key, false);
+        return;
+    }
     if (node->type == NULL || node->type->kind != TYPE_NULLABLE || node == checker->target)
     {
         return;
@@ -1859,10 +1873,29 @@ static bool constant_fits(Node const* const node, Type const* const to)
     return to->kind == TYPE_FLOAT && value >= -exact && value <= exact;
 }
 
-// A number used as another number type, on its own: it widens, or it's a constant that fits
+// A signed integer known not negative (if x >= 0) as an unsigned type its positive values fit (isize to usize)
+static bool sign_fits(Node const* const node, Type const* const to)
+{
+    Type const* const from = node->type;
+    if (!node->non_negative || from->kind != TYPE_INTEGER || to->kind != TYPE_INTEGER || !from->is_signed || to->is_signed)
+    {
+        return false;
+    }
+    if (strcmp(from->name, "isize") == 0 && strcmp(to->name, "usize") == 0)
+    {
+        return true;
+    }
+    unsigned from_least = 0;
+    unsigned from_most = 0;
+    unsigned to_least = 0;
+    unsigned to_most = 0;
+    return integer_bits(from, &from_least, &from_most) && integer_bits(to, &to_least, &to_most) && from_most - 1 <= to_least;
+}
+
+// A number used as another number type, on its own: it widens, it's a constant that fits, or it's known not negative
 static bool number_converts(Node const* const node, Type const* const to)
 {
-    return is_numeric(node->type) && is_numeric(to) && !is_untyped(node->type) && (widens(node->type, to) || constant_fits(node, to));
+    return is_numeric(node->type) && is_numeric(to) && !is_untyped(node->type) && (widens(node->type, to) || constant_fits(node, to) || sign_fits(node, to));
 }
 
 static void check_fits(Node const* const node, __int128 const value, Type const* const type)
@@ -1978,7 +2011,8 @@ static void convert_type(Node* const node, Type const* const target)
     }
     if (is_numeric(from) && is_numeric(target) && !is_untyped(from))
     {
-        report_error(node->position, "expected %s, found %s: not every %s fits in %s, so convert it with as (checked)", describe(target, wanted), describe(from, found), from->name, target->name);
+        char const* const test = from->kind == TYPE_INTEGER && target->kind == TYPE_INTEGER && from->is_signed && !target->is_signed ? ", or test it's >= 0 first" : "";
+        report_error(node->position, "expected %s, found %s: not every %s fits in %s, so convert it with as (checked)%s", describe(target, wanted), describe(from, found), from->name, target->name, test);
     }
     report_error(node->position, "expected %s, found %s", describe(target, wanted), describe(from, found));
 }
@@ -3306,9 +3340,9 @@ static Type const* check_slice(Checker* const checker, Node* const node)
     if (end != NULL)
     {
         check_value(checker, end, builtin.usize);
-        check_index_constant(end, type, true);
+        check_index_constant(end, type, !node->as.slice.closed);
     }
-    if (start != NULL && end != NULL && start->constant.is_known && end->constant.is_known && start->constant.integer > end->constant.integer)
+    if (start != NULL && end != NULL && start->constant.is_known && end->constant.is_known && start->constant.integer > end->constant.integer + (node->as.slice.closed ? 1 : 0))
     {
         report_error(node->position, "a slice's start comes before its end");
     }
@@ -4087,10 +4121,11 @@ static Type const* check_match(Checker* const checker, Node* const node, Type co
         }
     }
     bool const by_case = subject->kind == TYPE_ENUM || subject->kind == TYPE_ERROR;
-    if (!by_case && subject->kind != TYPE_INTEGER)
+    bool const by_text = subject->kind == TYPE_SLICE && subject->target == builtin.u8; // match word { "if" { } ... }
+    if (!by_case && !by_text && subject->kind != TYPE_INTEGER)
     {
         char text[TEXT_SIZE] = {0};
-        report_error(value->position, "match takes an enum, an error or an integer, not %s", describe(subject, text));
+        report_error(value->position, "match takes an enum, an error, an integer or text ([*]u8), not %s", describe(subject, text));
     }
     if (subject->kind == TYPE_ENUM)
     {
@@ -4167,15 +4202,37 @@ static Type const* check_match(Checker* const checker, Node* const node, Type co
                 }
                 continue;
             }
+            if (by_text)
+            {
+                if (pattern->kind != NODE_STRING)
+                {
+                    report_error(pattern->position, "a pattern here is a string literal");
+                }
+                check_value(checker, pattern, slice_type(TOKEN_STAR, builtin.u8));
+                StringBytes const bytes = pattern->as.leaf.token->string;
+                for (size_t earlier = 0; earlier <= index; earlier++)
+                {
+                    Nodes const* const others = &arms->items[earlier]->as.arm.patterns;
+                    for (size_t other = 0; other < others->length && !(earlier == index && other == item); other++)
+                    {
+                        StringBytes const seen_bytes = others->items[other]->as.leaf.token->string;
+                        if (seen_bytes.length == bytes.length && memcmp(checker->strings + seen_bytes.offset, checker->strings + bytes.offset, bytes.length) == 0)
+                        {
+                            report_error(pattern->position, "this is matched already (line %zu)", others->items[other]->position.line);
+                        }
+                    }
+                }
+                continue;
+            }
             Span span = {.where = pattern->position};
             if (pattern->kind == NODE_PATTERN_RANGE)
             {
                 span.first = pattern_constant(checker, pattern->as.pattern_range.start, subject);
-                span.last = pattern_constant(checker, pattern->as.pattern_range.end, subject);
+                span.last = pattern_constant(checker, pattern->as.pattern_range.end, subject) - (pattern->as.pattern_range.closed ? 0 : 1);
                 pattern->type = subject;
                 if (span.first > span.last)
                 {
-                    report_error(pattern->position, "a range's start comes before its end");
+                    report_error(pattern->position, pattern->as.pattern_range.closed ? "a range's start comes before its end" : "this range is empty: a..<b leaves b out");
                 }
             }
             else
@@ -4233,7 +4290,11 @@ static Type const* check_match(Checker* const checker, Node* const node, Type co
             }
         }
     }
-    if (!has_else && !by_case)
+    if (!has_else && by_text)
+    {
+        report_error(node->position, "not all text is matched: end with else");
+    }
+    if (!has_else && !by_case && !by_text)
     {
         unsigned __int128 covered = 0;
         for (size_t item = 0; item < span_count; item++)
@@ -4780,7 +4841,6 @@ static void forget_changed(Checker* const checker, Node const* const node, bool*
             return;
         case NODE_WHILE:
             forget_changed(checker, node->as.while_statement.condition, calls);
-            forget_changed(checker, node->as.while_statement.step, calls);
             forget_changed(checker, node->as.while_statement.body, calls);
             return;
         case NODE_FOR:
@@ -5120,6 +5180,14 @@ static void check_assignment(Checker* const checker, Node* const node)
         }
         return;
     }
+    // x += 1: what was known of x (that it isn't negative) is gone
+    Symbol* changed_root = NULL;
+    bool changed_deep = false;
+    char const* const changed = place_key(checker, target, &changed_root, &changed_deep);
+    if (changed != NULL)
+    {
+        facts_forget(checker->flow, changed);
+    }
     if (operation == TOKEN_SHIFT_LEFT || operation == TOKEN_SHIFT_RIGHT)
     {
         Type const* const amount = check_operand(checker, value, NULL);
@@ -5159,6 +5227,56 @@ static void require_bool(Node const* const node)
 }
 
 // A condition: the paths where it's true and where it's false, with what each knows
+// a < b is b > a
+static TokenKind mirrored(TokenKind const operation)
+{
+    switch (operation)
+    {
+        case TOKEN_LESS: return TOKEN_GREATER;
+        case TOKEN_LESS_EQUAL: return TOKEN_GREATER_EQUAL;
+        case TOKEN_GREATER: return TOKEN_LESS;
+        case TOKEN_GREATER_EQUAL: return TOKEN_LESS_EQUAL;
+        default: return operation;
+    }
+}
+
+// x >= 0, x > 0, 0 <= x, and the other side of x < 0: a signed integer place known not negative on that path
+static void note_sign(Checker* const checker, Node const* const node, Flow* const when_true, Flow* const when_false)
+{
+    TokenKind operation = node->as.binary.operation;
+    Node const* place = node->as.binary.left;
+    Node const* bound = node->as.binary.right;
+    if (place->constant.is_known && !bound->constant.is_known)
+    {
+        // 0 <= x is x >= 0
+        Node const* const swapped = place;
+        place = bound;
+        bound = swapped;
+        operation = mirrored(operation);
+    }
+    if (!bound->constant.is_known || place->type->kind != TYPE_INTEGER || !place->type->is_signed)
+    {
+        return;
+    }
+    __int128 const value = bound->constant.integer;
+    Flow* known = NULL;
+    if ((operation == TOKEN_GREATER_EQUAL && value >= 0) || (operation == TOKEN_GREATER && value >= -1))
+    {
+        known = when_true;
+    }
+    else if ((operation == TOKEN_LESS && value <= 0) || (operation == TOKEN_LESS_EQUAL && value <= -1))
+    {
+        known = when_false;
+    }
+    Symbol* root = NULL;
+    bool deep = false;
+    char const* const key = sign_key(checker, place_key(checker, place, &root, &deep));
+    if (known != NULL && key != NULL)
+    {
+        fact_add(checker->arena, known, key, root, deep, false);
+    }
+}
+
 static void check_branches(Checker* const checker, Node* const node, Flow** const when_true, Flow** const when_false)
 {
     if (node->kind == NODE_BINARY && (node->as.binary.operation == TOKEN_AND || node->as.binary.operation == TOKEN_OR))
@@ -5215,6 +5333,10 @@ static void check_branches(Checker* const checker, Node* const node, Flow** cons
             fact_add(checker->arena, *when_true, case_key(checker, key, node->as.is_case.name), root, deep, false);
         }
         return;
+    }
+    if (node->kind == NODE_BINARY)
+    {
+        note_sign(checker, node, *when_true, *when_false);
     }
     bool const comparison = node->kind == NODE_BINARY && (node->as.binary.operation == TOKEN_EQUAL || node->as.binary.operation == TOKEN_NOT_EQUAL);
     if (!comparison)
@@ -5395,6 +5517,11 @@ static void check_for(Checker* const checker, Node* const node)
     Symbol* const item = declare(checker, SYMBOL_VARIABLE, item_name, NULL);
     item->type = item_type;
     node->symbol = item;
+    if (end != NULL && iterable->constant.is_known && iterable->constant.integer >= 0)
+    {
+        // for i in 0..<count: i is never negative, so it indexes with no as
+        fact_add(checker->arena, checker->flow, sign_key(checker, symbol_key(checker, item)), item, false, false);
+    }
     record_view(checker, item, iterable);
     check_block(checker, node->as.for_statement.body);
     end_scope(checker);
@@ -5601,10 +5728,6 @@ static void check_statement(Checker* const checker, Node* const node)
             check_condition(checker, node->as.while_statement.condition, &when_true, &when_false);
             checker->flow = when_true;
             check_block(checker, node->as.while_statement.body);
-            if (node->as.while_statement.step != NULL)
-            {
-                check_statement(checker, node->as.while_statement.step);
-            }
             leave_loop(checker, &loop, when_false, node->position);
             return;
         }

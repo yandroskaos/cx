@@ -8,7 +8,7 @@ fn code(c: u8) -> u8
 
 fn is_letter(c: u8) -> bool
 {
-    return match c { 'a'..'z', 'A'..'Z' { true } else { false } };
+    return match c { 'a'..='z', 'A'..='Z' { true } else { false } };
 }
 
 fn is_space(c: u8) -> bool
@@ -29,7 +29,7 @@ fn warm(color: Color) -> bool
 // The subject is a call: held once, before the condition
 fn is_digit_code(c: u8) -> bool
 {
-    return match code(c) { '0'..'9' { true } else { false } };
+    return match code(c) { '0'..='9' { true } else { false } };
 }
 
 // An arm with a call, or more than two arms: the temporary as before

@@ -16,10 +16,10 @@ fn conversions(var point: Point, items: [^]i32, rows: [*][^]i32, pp: ^^i32, mayb
     let fixed: [3]i32 = [1, 2, 3];
     read_items(fixed[..]);
     var buffer: [8]i32 = [..];
-    read_items(buffer[2..5]);
+    read_items(buffer[2..<5]);
     var first: usize = 1;
     read_items(buffer[first..]);
-    read_items(items[first..first + 1]);
+    read_items(items[first..<first + 1]);
     let s: [*]u8 = "a \"quoted\" line\n\x01F??";
     let other: ?*Point = maybe;
     let nothing: ?*Point = null;

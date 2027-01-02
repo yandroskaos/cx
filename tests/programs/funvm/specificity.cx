@@ -90,7 +90,7 @@ fn compare_lists(first: *code.Subpattern, second: *code.Subpattern) -> i32
     let first_fixed = first_before.length;
     let second_fixed = second_before.length;
     var sum = accumulator();
-    for index in 0..first_fixed
+    for index in 0..<first_fixed
     {
         if index < second_fixed
         {
@@ -102,7 +102,7 @@ fn compare_lists(first: *code.Subpattern, second: *code.Subpattern) -> i32
     if first_fixed > second_fixed
     {
         accumulate(&sum, 1);
-        for index in second_fixed..first_fixed
+        for index in second_fixed..<first_fixed
         {
             if second.has_rest
             {
@@ -113,7 +113,7 @@ fn compare_lists(first: *code.Subpattern, second: *code.Subpattern) -> i32
     else if first_fixed < second_fixed
     {
         accumulate(&sum, -1);
-        for index in first_fixed..second_fixed
+        for index in first_fixed..<second_fixed
         {
             if first.has_rest
             {
@@ -136,7 +136,7 @@ fn compare_lists(first: *code.Subpattern, second: *code.Subpattern) -> i32
 fn subpattern_field(subpattern: *code.Subpattern, key: *names.Name) -> ?*code.Pattern
 {
     let fields = vector.items(&subpattern.fields);
-    for index in 0..fields.length
+    for index in 0..<fields.length
     {
         if fields[index].key == key
         {
@@ -168,7 +168,7 @@ fn compare_objects(first: *code.Subpattern, second: *code.Subpattern) -> i32
         }
     }
     let first_fields = vector.items(&first.fields);
-    for index in 0..first_fields.length
+    for index in 0..<first_fields.length
     {
         let other = subpattern_field(second, first_fields[index].key);
         accumulate(&sum, if other != null { compare_patterns(&first_fields[index].pattern, other) } else { 1 });
@@ -240,7 +240,7 @@ pub fn same_type(first: ?*ast.Node, second: ?*ast.Node) -> bool
     {
         return false;
     }
-    for index in 0..first_children.length
+    for index in 0..<first_children.length
     {
         if !same_type(first_children[index], second_children[index])
         {
@@ -307,7 +307,7 @@ fn compare_uncached(first: *code.Clause, second: *code.Clause) -> i32
     let first_patterns = vector.items(&first.patterns);
     let second_patterns = vector.items(&second.patterns);
     var sum = accumulator();
-    for index in 0..first.arity
+    for index in 0..<first.arity
     {
         accumulate(&sum, compare_patterns(&first_patterns[index], &second_patterns[index]));
     }
@@ -322,7 +322,7 @@ pub fn compare_clauses(first: ^code.Clause, second: *code.Clause) -> i32
     {
         let old = first.order.length;
         resize(&first.order, second.index + 1);
-        for index in old..first.order.length
+        for index in old..<first.order.length
         {
             first.order[index] = unknown;
         }

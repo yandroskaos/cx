@@ -98,7 +98,7 @@ fn add_top(message: ^text.Text, count: usize)
         text.add(message, "an empty stack");
         return;
     }
-    for index in from..stack.length
+    for index in from..<stack.length
     {
         if index > from
         {
@@ -159,7 +159,7 @@ pub fn field_of(object: Value, key: *names.Name, at: Position) -> Value
 // Sets a key in a builder's written fields, replacing it if it's there
 fn set_field(fields: ^vector.Vector<heap.Field>, key: *names.Name, value: Value)
 {
-    for index in 0..fields.length
+    for index in 0..<fields.length
     {
         if fields.items[index].key == key
         {
@@ -213,7 +213,7 @@ fn load_clause(definition: *ast.Node)
         }
         return;
     }
-    let clause = code.compile_clause(all[..all.length - 1], vector.items(&body.children), definition, null, null, false);
+    let clause = code.compile_clause(all[..<all.length - 1], vector.items(&body.children), definition, null, null, false);
     let clauses = verb(name_item.text).clauses;
     if clauses == null
     {
@@ -248,14 +248,12 @@ fn native_clause(item: *ast.Node) -> heap.Native
         }
         if child.text.length > 0 && second != null && second.kind == ast.NodeKind.string
         {
-            let written = second.text[1..second.text.length - 1];
-            if child.text == "lib"
+            let written = second.text[1..<second.text.length - 1];
+            match child.text
             {
-                library = written;
-            }
-            if child.text == "name"
-            {
-                name = written;
+                "lib" { library = written; }
+                "name" { name = written; }
+                else { }
             }
         }
     }
@@ -313,7 +311,7 @@ fn load_declaration(definition: *ast.Node)
                 if clauses != null
                 {
                     // The literal's clauses join the verb: moved out of the literal, which is left empty
-                    for index in 0..literal.items.length
+                    for index in 0..<literal.items.length
                     {
                         code.push_clause(clauses, literal.items.items[index]);
                     }
@@ -416,7 +414,7 @@ fn match_subpattern(subpattern: *code.Subpattern, value: Value, environment: ^he
             {
                 return false;
             }
-            for index in 0..before.length
+            for index in 0..<before.length
             {
                 if !match_pattern(&before[index], heap.at(list, index), environment)
                 {
@@ -424,7 +422,7 @@ fn match_subpattern(subpattern: *code.Subpattern, value: Value, environment: ^he
                 }
             }
             let tail = length - after.length;
-            for index in 0..after.length
+            for index in 0..<after.length
             {
                 if !match_pattern(&after[index], heap.at(list, tail + index), environment)
                 {
@@ -462,7 +460,7 @@ fn match_subpattern(subpattern: *code.Subpattern, value: Value, environment: ^he
                 return false;
             }
             let fields = vector.items(&subpattern.fields);
-            for index in 0..fields.length
+            for index in 0..<fields.length
             {
                 let found = heap.find(object, fields[index].key);
                 if found == null || !match_pattern(&fields[index].pattern, *found, environment)
@@ -480,7 +478,7 @@ fn match_subpattern(subpattern: *code.Subpattern, value: Value, environment: ^he
             }
             let rest = heap.new_object();
             rest.tag = if tag != null { null } else { object.tag };
-            for index in 0..object.count
+            for index in 0..<object.count
             {
                 let field = object.fields[index as usize];
                 var listed = false;
@@ -525,7 +523,7 @@ fn match_pattern(pattern: *code.Pattern, value: Value, environment: ^heap.Enviro
 fn match_clause(clause: *code.Clause, base: usize, environment: ^heap.Environment) -> bool
 {
     let patterns = vector.items(&clause.patterns);
-    for index in 0..clause.arity
+    for index in 0..<clause.arity
     {
         if !match_pattern(&patterns[index], stack.items[base + index], environment)
         {
@@ -570,10 +568,10 @@ fn build_index(clauses: *code.Clauses) -> ?@code.ClauseIndex
     }
     var position: usize = 0;
     var most: usize = 0;
-    for candidate in 0..arity
+    for candidate in 0..<arity
     {
         var count: usize = 0;
-        for index in 0..all.length
+        for index in 0..<all.length
         {
             if literal_at(&all[index], candidate) != null
             {
@@ -591,14 +589,14 @@ fn build_index(clauses: *code.Clauses) -> ?@code.ClauseIndex
         return null;
     }
     let index = new code.ClauseIndex { arity = arity, position = position, buckets = vector.make(), generic = vector.make() };
-    for clause in 0..all.length
+    for clause in 0..<all.length
     {
         if literal_at(&all[clause], position) == null
         {
             vector.push(&index.generic, clause);
         }
     }
-    for clause in 0..all.length
+    for clause in 0..<all.length
     {
         let literal = literal_at(&all[clause], position);
         if literal == null
@@ -619,7 +617,7 @@ fn build_index(clauses: *code.Clauses) -> ?@code.ClauseIndex
             continue;
         }
         var group: vector.Vector<usize> = vector.make();
-        for other in 0..all.length
+        for other in 0..<all.length
         {
             let other_literal = literal_at(&all[other], position);
             if other_literal == null || heap.equal_values(other_literal.literal, key)
@@ -650,7 +648,7 @@ fn candidates(clauses: ^code.Clauses, available: usize) -> ?*vector.Vector<usize
     if value is number || value is boolean || value is tag || value is string
     {
         let buckets = vector.items(&index.buckets);
-        for bucket in 0..buckets.length
+        for bucket in 0..<buckets.length
         {
             if heap.equal_values(buckets[bucket].key, value)
             {
@@ -675,7 +673,7 @@ fn call_native(function: *heap.Function, at: Position)
     vector.push(&stack, Value.unbound); // room: a native with no inputs writes past the top
     stack.length -= 1;
     let base = stack.length - native.arity;
-    let result = implementation(stack.items[base..stack.length], &stack.items[base], native.key);
+    let result = implementation(stack.items[base..<stack.length], &stack.items[base], native.key);
     if result == heap.NativeResult.no_match
     {
         var message = text.make();
@@ -771,7 +769,7 @@ fn invoke(given: ^heap.Function, at: Position)
     }
     else
     {
-        for clause in 0..clauses.items.length
+        for clause in 0..<clauses.items.length
         {
             try_clause(&clauses.items.items[clause], available);
         }
@@ -798,10 +796,10 @@ fn invoke(given: ^heap.Function, at: Position)
     {
         var winners: usize = 0;
         var winner: usize = 0;
-        for candidate in 0..others.length
+        for candidate in 0..<others.length
         {
             var wins = true;
-            for other in 0..others.length
+            for other in 0..<others.length
             {
                 let first = others.items[candidate].clause;
                 let second = others.items[other].clause;
@@ -823,7 +821,7 @@ fn invoke(given: ^heap.Function, at: Position)
             text.add(&message, " is ambiguous for ");
             add_top(&message, max_arity);
             text.add(&message, ": the clauses at ");
-            for candidate in 0..others.length
+            for candidate in 0..<others.length
             {
                 text.add(&message, if candidate > 0 { ", line " } else { "line " });
                 let clause = others.items[candidate].clause;
@@ -837,7 +835,7 @@ fn invoke(given: ^heap.Function, at: Position)
         }
         chosen.clause = others.items[winner].clause;
         chosen.environment = others.items[winner].environment;
-        for candidate in 0..others.length
+        for candidate in 0..<others.length
         {
             let loser = others.items[candidate].environment;
             if loser != null
@@ -926,7 +924,7 @@ fn accessor(key: *names.Name) -> ^heap.Function
 fn collect()
 {
     work.length = 0;
-    for index in 0..stack.length
+    for index in 0..<stack.length
     {
         heap.add_value(&work, stack.items[index]);
     }
@@ -964,7 +962,7 @@ fn collect()
 fn environment_up(frame: *Frame, depth: u32) -> ^heap.Environment
 {
     var environment = frame.environment;
-    for level in 0..depth
+    for level in 0..<depth
     {
         if environment != null
         {
@@ -1109,7 +1107,7 @@ fn execute()
                 let value = pop(at);
                 if value is list
                 {
-                    for index in 0..heap.length(value.list)
+                    for index in 0..<heap.length(value.list)
                     {
                         push(heap.at(value.list, index));
                     }
@@ -1135,7 +1133,7 @@ fn execute()
             {
                 let count = stack.length - stack_floor;
                 var items = new [count]Value;
-                for index in 0..count
+                for index in 0..<count
                 {
                     items[index] = stack.items[stack_floor + index];
                     heap.share(items[index]);
@@ -1172,7 +1170,7 @@ fn execute()
                 else
                 {
                     // A later one wins over the earlier ones
-                    for index in 0..source.count
+                    for index in 0..<source.count
                     {
                         heap.set(base, source.fields[index as usize].key, source.fields[index as usize].value);
                     }
@@ -1187,7 +1185,7 @@ fn execute()
             {
                 // What's left before the first key: the tag
                 let builder = &builders.items[builders.length - 1];
-                for index in stack_floor..stack.length
+                for index in stack_floor..<stack.length
                 {
                     let value = stack.items[index];
                     if !(value is tag)
@@ -1262,7 +1260,7 @@ fn execute()
                 }
                 let base = stack.length - count;
                 let environment = environment_up(&frames.items[top], 0);
-                for index in 0..count
+                for index in 0..<count
                 {
                     if !match_pattern(&patterns[index], stack.items[base + index], environment)
                     {

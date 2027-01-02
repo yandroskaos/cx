@@ -1,0 +1,1 @@
+tests/checker/error-range-empty.cx:1:41: error: this range is empty: a..<b leaves b out

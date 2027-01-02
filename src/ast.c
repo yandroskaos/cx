@@ -344,7 +344,6 @@ static void print_node(Node const* const node, size_t const depth, char const* c
             }
             putchar('\n');
             print_child(node->as.while_statement.condition, inner, "condition", strings);
-            print_child(node->as.while_statement.step, inner, "step", strings);
             print_child(node->as.while_statement.body, inner, "body", strings);
             return;
         case NODE_FOR:
@@ -364,7 +363,7 @@ static void print_node(Node const* const node, size_t const depth, char const* c
             }
             putchar('\n');
             print_child(node->as.for_statement.iterable, inner, node->as.for_statement.end == NULL ? "in" : "from", strings);
-            print_child(node->as.for_statement.end, inner, "to", strings);
+            print_child(node->as.for_statement.end, inner, node->as.for_statement.closed ? "to, included" : "to", strings);
             print_child(node->as.for_statement.body, inner, "body", strings);
             return;
         case NODE_LOOP:
@@ -477,7 +476,7 @@ static void print_node(Node const* const node, size_t const depth, char const* c
             printf("slice%s\n", parentheses);
             print_child(node->as.slice.value, inner, NULL, strings);
             print_child(node->as.slice.start, inner, "from", strings);
-            print_child(node->as.slice.end, inner, "to", strings);
+            print_child(node->as.slice.end, inner, node->as.slice.closed ? "to, included" : "to", strings);
             return;
         case NODE_FIELD_ACCESS:
             fputs("field access .", stdout);
@@ -534,7 +533,7 @@ static void print_node(Node const* const node, size_t const depth, char const* c
             print_child(node->as.is_case.value, inner, NULL, strings);
             return;
         case NODE_PATTERN_RANGE:
-            printf("range%s\n", parentheses);
+            printf("range%s%s\n", node->as.pattern_range.closed ? " ..=" : " ..<", parentheses);
             print_child(node->as.pattern_range.start, inner, NULL, strings);
             print_child(node->as.pattern_range.end, inner, NULL, strings);
             return;

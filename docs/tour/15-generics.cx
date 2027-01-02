@@ -15,7 +15,7 @@ fn larger<T>(a: T, b: T) -> T
 
 fn find(values: [*]i64, wanted: i64) -> Option<usize>
 {
-    for index in 0..values.length
+    for index in 0..<values.length
     {
         if values[index] == wanted
         {

@@ -1,0 +1,1 @@
+fn f(w: [*]u8, v: [*]u8) -> i32 { return match w { v { 1 } else { 3 } }; }

@@ -169,7 +169,7 @@ static void conversions(Point point, SliceMut_i32 const items, Slice_SliceMut_i3
     read_items((Slice_i32){.items = buffer.items + 2, .length = 3});
     size_t first = 1;
     read_items(Slice_i32_of(buffer.items, 8, first, 8, CX_FILE ":21:22"));
-    read_items(Slice_i32_of(items.items, items.length, first, cx_add_usize(first, 1, CX_FILE ":22:35"), CX_FILE ":22:21"));
+    read_items(Slice_i32_of(items.items, items.length, first, cx_add_usize(first, 1, CX_FILE ":22:36"), CX_FILE ":22:21"));
     Slice_u8 const s = {.items = (uint8_t const*)"a \"quoted\" line\n\x01" "F\?\?", .length = 20};
     Point const* const other = maybe;
     Point const* const nothing = NULL;

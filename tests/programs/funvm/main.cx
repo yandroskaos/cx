@@ -27,7 +27,7 @@ fn main(arguments: [*][*]u8) -> u8
     // The path, terminated for fopen
     var path = new [arguments[1].length + 1]u8;
     defer free(path);
-    for index in 0..arguments[1].length
+    for index in 0..<arguments[1].length
     {
         path[index] = arguments[1][index];
     }
@@ -55,7 +55,7 @@ fn main(arguments: [*][*]u8) -> u8
         length += read;
     }
     fclose(file);
-    run.run_program(source[..length]);
+    run.run_program(source[..<length]);
     run.free_all();
     code.free_all();
     types.free_all();

@@ -22,7 +22,7 @@ fn main()
 {
     held = new Box { value = 1, next = null };
     buffer = new [4]u8;
-    for value in 0..5
+    for value in 0..<5
     {
         link(value as i64);
     }

@@ -22,7 +22,7 @@ fn f(value: Expr, c: u8) -> i64
         else { }
     }
     match let token = next() { end { return 0; } else { } }
-    match c { '0'..'9' { digit(c); } 'a', 'b' { } else { } }
+    match c { '0'..='9' { digit(c); } 'a', 'b' { } else { } }
     if value is number && sign > 0 { show(value.number); }
     each(fn(line: [*]u8) fails Error { count += 1; });
     let text = unsafe { from_c_string(&buffer[0]) };

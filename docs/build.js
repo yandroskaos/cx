@@ -203,8 +203,9 @@ const sections=[
  like a literal, it takes its type where it's used, so <code>limit</code> works as an <code>i64</code> here and could index a slice elsewhere; with a
  type, as <code>width</code>, it can size an array. A global constant becomes a <code>#define</code> in capitals in C. Globals start from constant values, as C's
  statics do; what needs computing goes at the start of <code>main</code>.</p>`},
- {id:'control',title:'Control flow',file:'04-control',text:`<p><code>if</code> is an expression when it gives a value, a C <code>?:</code> when both arms are plain values. <code>for</code> walks a range, which is half open,
- or a slice; <code>reversed</code> walks it backwards. <code>while</code> and <code>loop</code> are the other loops. A loop can be named with <code>as</code>, and
+ {id:'control',title:'Control flow',file:'04-control',text:`<p><code>if</code> is an expression when it gives a value, a C <code>?:</code> when both arms are plain values. <code>for</code> walks a range or a slice.
+ A range says whether its end is in: <code>0..&lt;n</code> leaves <code>n</code> out, <code>1..=n</code> takes it, in loops, slices and patterns alike; <code>reversed</code>
+ walks it backwards. <code>while</code> and <code>loop</code> are the other loops. <code>match</code> takes integers, enums, errors and text (<code>"yes", "y" { ... }</code>). A loop can be named with <code>as</code>, and
  <code>break outer</code> leaves it, through a <code>goto</code> in the C. There is no <code>++</code>, no <code>goto</code> and no comma operator.</p>`},
  {id:'pointers',title:'Pointers',file:'05-pointers',text:`<p>A pointer says with one character what it can do: <code>*T</code> reads and <code>^T</code> writes. Neither can be null; <code>?*T</code> and <code>?^T</code> can,
  and a check (<code>== null</code> with an early return, <code>!= null</code>, <code>&amp;&amp;</code>) narrows them on the paths where it holds. <code>.</code> reaches through a
@@ -215,7 +216,7 @@ const sections=[
  mutability of their own: they're part of whichever variable holds the struct.</p>`},
  {id:'slices',title:'Arrays and slices',file:'07-slices',keepSlices:true,text:`<p><code>[N]T</code> is an array, a value: assigning copies it. <code>[*]T</code> is a slice that reads and <code>[^]T</code> one that writes: a pointer and a length,
  passed by value, one small struct per item type. Indexing is checked against the length; slicing takes a half-open
- range (<code>s[a..b]</code>, <code>s[a..]</code>, <code>s[..]</code>) and is checked once. A loop over a slice needs no checks. <code>==</code> on slices compares
+ range (<code>s[a..&lt;b]</code>, <code>s[a..=b]</code>, <code>s[a..]</code>, <code>s[..]</code>) and is checked once. A loop over a slice needs no checks. <code>==</code> on slices compares
  their contents, as it does structs field by field and arrays item by item. A string literal is a <code>[*]u8</code>, or a <code>*c_char</code> where C wants one.</p>`},
  {id:'owners',title:'Owners',file:'08-owners',text:`<p>Memory from the heap comes as an owner: <code>@T</code> for one item, <code>[@]T</code> for many. <code>new</code> makes one, always initialized (<code>new [n]T</code>
  gives zeros). An owner moves when it's assigned, passed to an owner parameter or returned, and the old name can't be used

@@ -20,11 +20,11 @@ fn widen(small: u8, medium: i32, size: usize, half: f32, count: u32) -> f64
     let m = -1 as% u16;
     let n = medium as% u8;
     var total: usize = 0;
-    for index in 0..4
+    for index in 0..<4
     {
         total += index;
     }
-    for back in -2..2
+    for back in -2..<2
     {
         total += (back + 2) as usize;
     }

@@ -105,6 +105,7 @@ struct Node
     NodeKind kind;
     Position position;
     bool parenthesized; // an expression written in ( ): exempt from the rules about mixing operators
+    bool non_negative;  // a signed integer place known not negative here (if x >= 0): it converts to unsigned
     // Filled by the checker
     struct Type const* type; // an expression's type, after the conversion its use asked for
     struct Type const* converted_from; // its type before that conversion, if one changed it
@@ -253,6 +254,7 @@ struct Node
         {
             Node* start;
             Node* end;
+            bool closed; // a..=b takes b; a..<b leaves it out
         } pattern_range;
         struct
         {
@@ -263,7 +265,6 @@ struct Node
         struct
         {
             Node* condition;
-            Node* step; // null, or an assignment or expression statement
             Token const* label;
             Node* body;
         } while_statement;
@@ -274,6 +275,7 @@ struct Node
             bool writes;        // for ^item
             Node* iterable;     // a slice, or a range's start
             Node* end;          // a range's end, null for a slice
+            bool closed;        // a..=b: b is in
             bool reversed;
             Token const* label;
             Node* body;
@@ -344,6 +346,7 @@ struct Node
             Node* value;
             Node* start; // null: from 0
             Node* end;   // null: to the length
+            bool closed; // s[a..=b]: b is in
         } slice;
         struct
         {

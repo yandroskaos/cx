@@ -39,7 +39,7 @@ pub fn add_number(buffer: ^text.Text, number: f64)
     // The fewest digits that read back as the same number
     var scratch: [64]u8 = [..];
     var written: usize = 0;
-    for precision in 0..17
+    for precision in 0..<17
     {
         written = unsafe { snprintf(scratch[..].items as ^c_char, 64, "%.*e", precision as c_int, number) } as usize;
         if unsafe { strtod(scratch[..].items as *c_char, null) } == number
@@ -88,26 +88,26 @@ pub fn add_number(buffer: ^text.Text, number: f64)
     let count = digit_count as i64;
     if count <= point && point <= 21
     {
-        text.add(buffer, digits[..digit_count]);
-        for index in count..point
+        text.add(buffer, digits[..<digit_count]);
+        for index in count..<point
         {
             text.add_char(buffer, '0');
         }
     }
     else if 0 < point && point <= 21
     {
-        text.add(buffer, digits[..point as usize]);
+        text.add(buffer, digits[..<point as usize]);
         text.add_char(buffer, '.');
-        text.add(buffer, digits[point as usize..digit_count]);
+        text.add(buffer, digits[point as usize..<digit_count]);
     }
     else if -6 < point && point <= 0
     {
         text.add(buffer, "0.");
-        for index in point..0
+        for index in point..<0
         {
             text.add_char(buffer, '0');
         }
-        text.add(buffer, digits[..digit_count]);
+        text.add(buffer, digits[..<digit_count]);
     }
     else
     {
@@ -115,7 +115,7 @@ pub fn add_number(buffer: ^text.Text, number: f64)
         if digit_count > 1
         {
             text.add_char(buffer, '.');
-            text.add(buffer, digits[1..digit_count]);
+            text.add(buffer, digits[1..<digit_count]);
         }
         text.add_char(buffer, 'e');
         text.add_char(buffer, if point - 1 >= 0 { '+' } else { '-' });
@@ -156,7 +156,7 @@ pub fn add_value(buffer: ^text.Text, value: heap.Value, top: bool)
         list
         {
             text.add_char(buffer, '[');
-            for index in 0..heap.length(value.list)
+            for index in 0..<heap.length(value.list)
             {
                 if index > 0
                 {
@@ -177,7 +177,7 @@ pub fn add_value(buffer: ^text.Text, value: heap.Value, top: bool)
                 text.add(buffer, names.text_of(tag));
                 first = false;
             }
-            for index in 0..object.count
+            for index in 0..<object.count
             {
                 if !first
                 {

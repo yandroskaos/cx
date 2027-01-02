@@ -15,8 +15,8 @@ fn literals()
     let k = limit < 20;
     var values: [4]i32 = [1, 2, 3, 4];
     let first = values[limit - 7];
-    for x in 0..limit { }
-    for y in 0..values.length reversed { }
+    for x in 0..<limit { }
+    for y in 0..<values.length reversed { }
     let s: [*]u8 = "text";
     let w = 2.5 as i32;
 }

@@ -1,1 +1,1 @@
-tests/checker/error-conversion-signed-unsigned.cx:1:30: error: expected u64, found i32: not every i32 fits in u64, so convert it with as (checked)
+tests/checker/error-conversion-signed-unsigned.cx:1:30: error: expected u64, found i32: not every i32 fits in u64, so convert it with as (checked), or test it's >= 0 first

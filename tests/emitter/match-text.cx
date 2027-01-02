@@ -1,0 +1,12 @@
+// match on text: each arm compares the length, then the bytes; else takes the rest
+fn code(word: [*]u8) -> i32
+{
+    return match word
+    {
+        "add" { 1 }
+        "sub", "minus" { 2 }
+        "" { 0 }
+        else { -1 }
+    };
+}
+fn main() { }

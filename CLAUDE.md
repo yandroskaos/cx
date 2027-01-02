@@ -74,4 +74,4 @@ is) section by section: 1, lexical, is done (eight contextual keywords, built-in
 in numbers), and 2, declarations (only `let` and `var`, typed constants, global constants as `#define`s in capitals, locals
 that may hide globals); and 3, simple types and conversions (numbers widen where every value fits, constants convert where they fit, `as%`
 cuts bits, ranges of literals count in `usize`); and 4, expressions and operators (comparisons don't chain, shifts with arithmetic take parentheses, `+%=`,
-`>>` arithmetic, `==` on structs, arrays and slices by value, `equal` gone); next: 5, control flow. The rest of `design/SKETCH.md` is still a proposal.
+`>>` arithmetic, `==` on structs, arrays and slices by value, `equal` gone); and 5, control flow (`..<` and `..=`, `match` on text, narrowing on the sign, no `while` step); next: 6, functions. The rest of `design/SKETCH.md` is still a proposal.

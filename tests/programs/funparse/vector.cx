@@ -22,5 +22,5 @@ pub fn push<T>(vector: ^Vector<T>, item: T)
 // The items in use
 pub fn items<T>(vector: *Vector<T>) -> [*]T
 {
-    return vector.items[..vector.length];
+    return vector.items[..<vector.length];
 }
