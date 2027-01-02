@@ -49,7 +49,7 @@ static int64_t start(int64_t const n)
 
 int main(void)
 {
-    for (ptrdiff_t i = 5; i-- > 0;)
+    for (size_t i = 5; i-- > 0;)
     {
         printf("%td ", i);
     }

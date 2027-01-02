@@ -1,0 +1,144 @@
+file
+  let width
+    type: type name usize
+    value: integer 4 : usize
+  fn widen
+    parameter small
+      type name u8
+    parameter medium
+      type name i32
+    parameter size
+      type name usize
+    parameter half
+      type name f32
+    parameter count
+      type name u32
+    result: type name f64
+    body: block
+      let a
+        type: type name i16
+        value: name small : i16
+      let b
+        type: type name i64
+        value: name medium : i64
+      let c
+        type: type name u64
+        value: name size : u64
+      let d
+        type: type name isize
+        value: name medium : isize
+      let e
+        type: type name usize
+        value: name count : usize
+      let f
+        type: type name f64
+        value: name half : f64
+      let g
+        value: binary + : i64
+          name b : i64
+          name small : i64
+      let h
+        value: binary < : bool
+          name medium : i64
+          name b : i64
+      let constant
+        type: type name i32
+        value: integer 7 : i32
+      let i
+        type: type name u8
+        value: name constant : u8 = 7
+      let j
+        type: type name f64
+        value: name constant : f64 = 7
+      let k
+        value: as : i32 = 4
+          name width : usize = 4
+          type: type name i32
+      let l
+        value: as : u8 = 44
+          integer 300 : isize
+          type: type name u8
+      let m
+        value: as : u16 = 65535
+          unary - : isize = -1
+            integer 1 : untyped integer
+          type: type name u16
+      let n
+        value: as : u8
+          name medium : i32
+          type: type name u8
+      var total
+        type: type name usize
+        value: integer 0 : usize
+      for index
+        from: integer 0 : usize
+        to: integer 4 : usize
+        body: block
+          assign +=
+            name total : usize
+            name index : usize
+      for back
+        from: unary - : isize = -2
+          integer 2 : untyped integer
+        to: integer 2 : isize
+        body: block
+          assign +=
+            name total : usize
+            as : usize
+              binary + () : isize
+                name back : isize
+                integer 2 : isize
+              type: type name usize
+      if
+        condition: name h : bool
+        then: block
+          return
+            binary + : f64
+              binary + : f64
+                binary + : f64
+                  binary + : f64
+                    binary + : f64
+                      binary + : f64
+                        binary + : f64
+                          binary + : f64
+                            binary + : f64
+                              binary + : f64
+                                binary + : f64
+                                  binary + : f64
+                                    name f : f64
+                                    as () : f64
+                                      name a : i16
+                                      type: type name f64
+                                  as () : f64
+                                    name c : u64
+                                    type: type name f64
+                                as () : f64
+                                  name d : isize
+                                  type: type name f64
+                              as () : f64
+                                name e : usize
+                                type: type name f64
+                            as () : f64
+                              name g : i64
+                              type: type name f64
+                          as () : f64 = 7
+                            name i : u8 = 7
+                            type: type name f64
+                        name j : f64 = 7
+                      as () : f64 = 4
+                        name k : i32 = 4
+                        type: type name f64
+                    as () : f64 = 44
+                      name l : u8 = 44
+                      type: type name f64
+                  as () : f64 = 65535
+                    name m : u16 = 65535
+                    type: type name f64
+                as () : f64
+                  name n : u8
+                  type: type name f64
+              as () : f64
+                name total : usize
+                type: type name f64
+      return
+        integer 0 : f64

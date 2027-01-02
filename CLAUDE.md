@@ -72,4 +72,5 @@ proposal is declined, kept as a record). **That's version 0.0.1** (tag `v0.0.1`)
 its syntax from the beginning, in a logical order, to polish and prune, writing `design/LANGUAGE.md` (the language as it
 is) section by section: 1, lexical, is done (eight contextual keywords, built-in names only reserved for functions, `_`
 in numbers), and 2, declarations (only `let` and `var`, typed constants, global constants as `#define`s in capitals, locals
-that may hide globals); next: 3, simple types and conversions. The rest of `design/SKETCH.md` is still a proposal.
+that may hide globals); and 3, simple types and conversions (numbers widen where every value fits, constants convert where they fit, `as%`
+cuts bits, ranges of literals count in `usize`); next: 4, expressions and operators. The rest of `design/SKETCH.md` is still a proposal.

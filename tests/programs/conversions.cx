@@ -1,0 +1,23 @@
+// Numbers widen on their own where every value fits; a constant converts where its value fits; as% cuts bits
+extern "stdio.h" { fn printf(format: *c_char, ...) -> c_int; fn putchar(character: c_int) -> c_int; }
+let width: usize = 4;
+fn add(a: i64, b: i64) -> i64 { return a + b; }
+fn main()
+{
+    let small: u8 = 200;
+    let medium: i32 = -5;
+    let wide: i64 = medium;
+    let mixed = wide + small;
+    let big: u64 = width;
+    let index: isize = medium;
+    let half: f32 = 0.5;
+    let whole: f64 = half;
+    let count: i32 = 5;
+    let unsigned: u64 = count;
+    let cut = 300 as% u8;
+    let low = (mixed * 1000) as% u8;
+    let negative = -1 as% u32;
+    let folded = (10 as usize) as i32;
+    putchar(medium + 50);
+    printf("%lld %lld %llu %lld %g %llu %u %u %u %d %lld\n", wide as c_longlong, mixed as c_longlong, big as c_ulonglong, index as c_longlong, whole, unsigned as c_ulonglong, cut as c_uint, low as c_uint, negative as c_uint, folded as c_int, add(medium, small) as c_longlong);
+}

@@ -63,8 +63,8 @@ file
             name limit : untyped integer = 10
             integer 7 : untyped integer
       for x
-        from: integer 0 : isize
-        to: name limit : isize = 10
+        from: integer 0 : usize
+        to: name limit : usize = 10
         body: block
       for y reversed
         from: integer 0 : usize

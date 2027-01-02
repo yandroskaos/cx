@@ -107,3 +107,41 @@ in capitals, after its module's path outside the root (`#define LIMIT 10`, `#def
 a Cx name that is one gets a `_` in C, and so does a constant's name that may be one of C's own (`INT64_MAX_`). A
 typed constant whose address is taken has storage too (`static int32_t const scale = SCALE;`). Local constants are
 written as their values where they're used.
+
+## 3. Simple types and conversions
+
+**Types.**
+
+| Cx | C | |
+|---|---|---|
+| `i8` `i16` `i32` `i64` | `int8_t` ... `int64_t` | signed integers |
+| `u8` `u16` `u32` `u64` | `uint8_t` ... `uint64_t` | unsigned integers; a byte is a `u8` (there's no `char`) |
+| `isize` `usize` | `ptrdiff_t` `size_t` | the machine's word: 32 or 64 bits |
+| `f32` `f64` | `float` `double` | |
+| `bool` | `bool` | `true`, `false` |
+| `void` | `void` | only behind a pointer (`*void`); a function that returns nothing has no `-> T` |
+| `c_int`, `c_char`, `c_long`... | `int`, `char`, `long`... | C's own types, for declaring C functions |
+
+**Literals are untyped** until their use gives them a type, and must fit it. An integer can become a float; a number
+with a fraction never becomes an integer. With nothing to go by, an integer is an `isize` and a number with a fraction
+an `f64`; a range whose ends are both untyped counts in `usize` (`for i in 0..n`), or in `isize` if its start is
+negative.
+
+**Conversions on their own.** A number converts without `as` only where every value fits, on every platform:
+
+- an integer to a bigger one of the same sign (`i8` to `i32`, `u16` to `u64`, `i32` to `isize`, `usize` to `u64`);
+- an unsigned integer to a bigger signed one (`u8` to `i16`, `u32` to `i64`);
+- `f32` to `f64`;
+- a constant to any number type its value fits (`let count: i32 = 5;` is a `u64` where one is expected).
+
+`isize`, `usize` and `c_long` count as anything from 32 to 64 bits, so `u32` doesn't go to `isize` on its own, nor
+`usize` to `u32`; `c_char`, whose sign depends on the compiler, goes nowhere on its own. This holds wherever a value is
+expected and between the operands of arithmetic and comparisons, where the narrower takes the wider's type.
+
+**`as` converts the rest, checked**: `x as u8` stops the program if `x` doesn't fit, and an `as` of a constant is
+checked when compiling. A float becomes an integer truncated toward zero, its range checked. A `bool` becomes 0 or 1;
+a number becomes a `bool` only by a comparison (`x != 0`). **`as%` cuts bits on purpose**, between integers, never
+checked: `300 as% u8` is 44, `-1 as% u32` is `0xFFFF_FFFF`.
+
+**Arithmetic is checked in every build**: an overflow, a division by zero, or a shift by the type's width or more
+stops the program, saying where in the Cx source. `+%`, `-%` and `*%` wrap on purpose (two's complement).

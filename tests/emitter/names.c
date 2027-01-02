@@ -26,9 +26,9 @@ static int32_t cx_value_(int32_t const errno_)
 
 static int32_t twice(void)
 {
-    for (ptrdiff_t i = 0; i < 2; i++)
+    for (size_t i = 0; i < 2; i++)
     {
-        for (ptrdiff_t j = 0; j < 2; j++)
+        for (size_t j = 0; j < 2; j++)
         {
             if (j == 1)
             {
@@ -37,9 +37,9 @@ static int32_t twice(void)
         }
     }
     outer_break:;
-    for (ptrdiff_t i = 0; i < 2; i++)
+    for (size_t i = 0; i < 2; i++)
     {
-        for (ptrdiff_t j = 0; j < 2; j++)
+        for (size_t j = 0; j < 2; j++)
         {
             if (j == 1)
             {

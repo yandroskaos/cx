@@ -1,0 +1,1 @@
+tests/checker/error-conversion-size-narrow.cx:1:32: error: expected u32, found usize: not every usize fits in u32, so convert it with as (checked)

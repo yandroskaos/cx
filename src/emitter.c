@@ -1063,6 +1063,10 @@ static Emitted emit_cast(Emitter* const emitter, Node const* const node)
     {
         return value;
     }
+    if (node->as.cast.wraps)
+    {
+        return emitted(format(emitter, "(%s)%s", c_type(emitter, to), wrap(emitter, value, LEVEL_UNARY)), LEVEL_UNARY);
+    }
     if (from->kind == TYPE_INTEGER && to->kind == TYPE_INTEGER)
     {
         bool const fits = integer_minimum(from) >= integer_minimum(to) && integer_maximum(from) <= integer_maximum(to);
@@ -1754,6 +1758,10 @@ static Emitted emit_value(Emitter* const emitter, Node const* const node)
     if (from == NULL || is_untyped(from) || from->kind == TYPE_NULL || from->kind == TYPE_ERROR || from == to)
     {
         return value;
+    }
+    if (is_numeric(from) && is_numeric(to))
+    {
+        return value; // a number that widens: C converts it on its own
     }
     Type const* const wanted = to->kind == TYPE_NULLABLE ? to->target : to;
     if (from->kind == TYPE_FUNCTION && wanted->kind == TYPE_FUNCTION && wanted->is_closure && !from->is_closure)

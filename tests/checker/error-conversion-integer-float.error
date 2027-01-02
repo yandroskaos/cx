@@ -1,0 +1,1 @@
+tests/checker/error-conversion-integer-float.cx:1:30: error: expected f64, found i32: an integer becomes a float with as

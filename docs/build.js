@@ -195,8 +195,9 @@ const sections=[
  preprocessor: <code>printf</code> comes from an <code>extern</code> block, which includes the real <code>stdio.h</code>.</p>`},
  {id:'integers',title:'Integers and arithmetic',file:'02-integers',text:`<p>Integers are sized: <code>i8</code> to <code>i64</code>, <code>u8</code> to <code>u64</code>, <code>isize</code> and <code>usize</code>, plus <code>c_int</code>, <code>c_char</code> and the rest for C's own types.
  Arithmetic is checked in every build: an overflow stops the program and says where, through a small inline function
- that uses the compiler's builtins. <code>+%</code>, <code>-%</code> and <code>*%</code> wrap on purpose. Nothing converts on its own: <code>as</code> converts, and is
- checked when the value might not fit. A literal has no type until it's used, so <code>200</code> is a <code>u8</code> here.</p>`},
+ that uses the compiler's builtins. <code>+%</code>, <code>-%</code> and <code>*%</code> wrap on purpose. A number converts on its own only where every value fits
+ (a <code>u8</code> to an <code>i32</code>, an <code>f32</code> to an <code>f64</code>); <code>as</code> converts the rest, and is checked when the value might not fit;
+ <code>as%</code> cuts bits on purpose. A literal has no type until it's used, so <code>200</code> is a <code>u8</code> here.</p>`},
  {id:'declarations',title:'Declarations',file:'03-declarations',text:`<p>Every declaration starts with <code>let</code>, immutable, or <code>var</code>, mutable, so C's <code>const</code> is the default. A variable is always
  initialized. Types can be left out where the value tells them. A <code>let</code> given a constant expression is a constant: without a type,
  like a literal, it takes its type where it's used, so <code>limit</code> works as an <code>i64</code> here and could index a slice elsewhere; with a

@@ -107,22 +107,25 @@ fn main()
   <h2>Integers and arithmetic</h2>
   <p>Integers are sized: <code>i8</code> to <code>i64</code>, <code>u8</code> to <code>u64</code>, <code>isize</code> and <code>usize</code>, plus <code>c_int</code>, <code>c_char</code> and the rest for C's own types.
  Arithmetic is checked in every build: an overflow stops the program and says where, through a small inline function
- that uses the compiler's builtins. <code>+%</code>, <code>-%</code> and <code>*%</code> wrap on purpose. Nothing converts on its own: <code>as</code> converts, and is
- checked when the value might not fit. A literal has no type until it's used, so <code>200</code> is a <code>u8</code> here.</p>
+ that uses the compiler's builtins. <code>+%</code>, <code>-%</code> and <code>*%</code> wrap on purpose. A number converts on its own only where every value fits
+ (a <code>u8</code> to an <code>i32</code>, an <code>f32</code> to an <code>f64</code>); <code>as</code> converts the rest, and is checked when the value might not fit;
+ <code>as%</code> cuts bits on purpose. A literal has no type until it's used, so <code>200</code> is a <code>u8</code> here.</p>
   <div class="pair">
     <figure><figcaption>Cx</figcaption><pre><code>fn mix(small: u8, big: i64) -&gt; i32
 {
-    let sum = big + 1;             // i64: checked, it stops the program on overflow
+    let sum = big + small;          // i64: small widens; checked, it stops the program on overflow
     let wrapped: u8 = small +% 200; // +% wraps on purpose
-    let narrow = sum as i32;       // checked: it must fit
-    return narrow + wrapped as i32;
+    let narrow = sum as i32;        // checked: it must fit
+    let low = sum as% u8;           // the low 8 bits, on purpose
+    return narrow + wrapped + low;  // u8 widens to i32
 }</code></pre></figure>
     <figure><figcaption>The C it becomes</figcaption><pre><code>static int32_t mix(uint8_t const small, int64_t const big)
 {
-    int64_t const sum = cx_add_i64(big, 1, CX_FILE ":4:19");
+    int64_t const sum = cx_add_i64(big, small, CX_FILE ":5:19");
     uint8_t const wrapped = cx_add_wrapping_u8(small, 200);
-    int32_t const narrow = cx_as_i32_from_signed(sum, CX_FILE ":6:22");
-    return cx_add_i32(narrow, (int32_t)wrapped, CX_FILE ":7:19");
+    int32_t const narrow = cx_as_i32_from_signed(sum, CX_FILE ":7:22");
+    uint8_t const low = (uint8_t)sum;
+    return cx_add_i32(cx_add_i32(narrow, wrapped, CX_FILE ":9:19"), low, CX_FILE ":9:29");
 }</code></pre></figure>
   </div>
 </section>

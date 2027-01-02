@@ -1,0 +1,1 @@
+fn f(a: f64) -> u8 { return a as% u8; }

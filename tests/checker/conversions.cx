@@ -1,0 +1,36 @@
+// Widening (same sign to bigger, unsigned to bigger signed, f32 to f64), constants that fit, as of a constant, as%,
+// and ranges of literals counting in usize
+let width: usize = 4;
+
+fn widen(small: u8, medium: i32, size: usize, half: f32, count: u32) -> f64
+{
+    let a: i16 = small;
+    let b: i64 = medium;
+    let c: u64 = size;
+    let d: isize = medium;
+    let e: usize = count;
+    let f: f64 = half;
+    let g = b + small;
+    let h = medium < b;
+    let constant: i32 = 7;
+    let i: u8 = constant;
+    let j: f64 = constant;
+    let k = width as i32;
+    let l = 300 as% u8;
+    let m = -1 as% u16;
+    let n = medium as% u8;
+    var total: usize = 0;
+    for index in 0..4
+    {
+        total += index;
+    }
+    for back in -2..2
+    {
+        total += (back + 2) as usize;
+    }
+    if h
+    {
+        return f + (a as f64) + (c as f64) + (d as f64) + (e as f64) + (g as f64) + (i as f64) + j + (k as f64) + (l as f64) + (m as f64) + (n as f64) + (total as f64);
+    }
+    return 0;
+}

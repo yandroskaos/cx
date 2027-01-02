@@ -1,0 +1,2 @@
+let big: u16 = 300;
+fn f() -> u8 { return big as u8; }

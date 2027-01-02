@@ -40,15 +40,15 @@ file
           name window : slice
         integer 1 : usize
       var equal
-        type: type name isize
-        value: integer 0 : isize
+        type: type name usize
+        value: integer 0 : usize
       for value reversed
-        from: integer 0 : isize
-        to: integer 4 : isize
+        from: integer 0 : usize
+        to: integer 4 : usize
         body: block
           assign +=
-            name equal : isize
-            name value : isize
+            name equal : usize
+            name value : usize
       return
         binary + : i32
           binary + : i32
@@ -61,7 +61,7 @@ file
                 field access .copy : i32
                   name token : Token
               as : i32
-                name equal : isize
+                name equal : usize
                 type: type name i32
             as : i32
               field access .length : usize
@@ -117,13 +117,13 @@ file
         name fails : i32
         integer 1 : i32
       for in
-        from: integer 0 : isize
-        to: integer 2 : isize
+        from: integer 0 : usize
+        to: integer 2 : usize
         body: block
           assign +=
             name fails : i32
             as : i32
-              name in : isize
+              name in : usize
               type: type name i32
       let boxed
         value: new : @Stream

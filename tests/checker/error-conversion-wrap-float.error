@@ -1,0 +1,1 @@
+tests/checker/error-conversion-wrap-float.cx:1:31: error: as% takes integers: it cuts an integer's bits (x as% u8)

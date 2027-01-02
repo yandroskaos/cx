@@ -879,9 +879,11 @@ static Node* parse_unary(Parser* const parser)
 static Node* parse_cast(Parser* const parser)
 {
     Node* node = parse_unary(parser);
-    while (!parser->in_loop_head && check(parser, TOKEN_AS))
+    while ((!parser->in_loop_head && check(parser, TOKEN_AS)) || check(parser, TOKEN_AS_WRAP))
     {
+        bool const wraps = check(parser, TOKEN_AS_WRAP);
         Node* const cast = new_node(parser, NODE_CAST, advance(parser)->position);
+        cast->as.cast.wraps = wraps;
         cast->as.cast.value = node;
         cast->as.cast.type = parse_type(parser);
         node = cast;

@@ -1397,6 +1397,32 @@ change keeps them passing, or changes them on purpose.
    belongs to places, shallow, with no mutability of fields; no inference for parameters, results or fields; globals
    start from constant values.
 
+### Simple types and conversions (2027-01-02)
+
+1. **An integer widens on its own where every value fits, on every platform**: to a bigger type of the same sign
+   (`i8` to `i32`, `u8` to `u64`), or unsigned to a bigger signed one (`u8` to `i16`); `isize` and `usize` count
+   as between 32 and 64 bits (`i32` to `isize` and `usize` to `u64` widen; `u32` to `isize` and `usize` to `u32`
+   don't). **`f32` widens to `f64`.** Wherever a value is expected (a declared type, a parameter, a result, a field)
+   and between the operands of arithmetic and comparisons (the result has the wider type). Signed to unsigned,
+   narrowing and integers to floats still take `as`. Why: a conversion that can't fail only adds noise; an implicit
+   one that could (signed to a bigger unsigned) would be a check no one sees.
+2. **A constant converts on its own to any number type its value fits**, checked when compiling: a typed constant
+   (`let count: i32 = 5;`) is a `u64` where one is expected. **`as` of a constant is a constant**, checked when
+   compiling (`300 as u8` is an error there) and folded in C.
+3. **`as%` cuts bits on purpose**: `300 as% u8` is 44, `-1 as% u32` is `0xFFFF_FFFF`, `hash as% u32` keeps the low
+   bits; integers only, two's complement, never checked. C: a cast, `(uint8_t)x`. Why: `%` already means "wraps, on
+   purpose" (`+%`); this settles "cutting bits on purpose gets its own spelling".
+4. **A range whose ends are untyped constants counts in `usize` when its start isn't negative** (`for index in
+   0..limit` indexes with no `as`); `-5..5` counts in `isize`. Why: ranges of literals mostly index.
+5. **Kept**: sized names, no `char`, `c_` types only for C; overflow, division by zero and too wide shifts stop the
+   program in every build; `+% -% *%`; checked `as`, floats to integers truncating; `bool` as 0 or 1 with `as`; no
+   suffixes; `isize` and `f64` as the defaults elsewhere. Later: formatting (most `as c_int` are `printf`'s), and
+   what checks cost C's readability (topic 15); narrowing on a sign test (`if found >= 0`) is for topic 5.
+6. **Settled implementing, agreed**: C's types have the sizes of the platforms Cx targets (32- and 64-bit, `int` of 32
+   bits): `c_int` and `i32` convert both ways, `c_long` counts as 32 to 64 bits, `c_char` converts to nothing on its
+   own; a `let` of a typed constant with no type written is a constant too (`let cut = 300 as% u8`); a number that
+   doesn't convert says why ("not every i32 fits in u64, so convert it with as"); the ports keep their `as`.
+
 ## Open
 
 - Implementation: a fallback for overflow checks where there are no gcc/clang builtins (C23's `ckd_add`, or emitted

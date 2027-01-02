@@ -327,6 +327,7 @@ struct Node
         {
             Node* value;
             Node* type;
+            bool wraps; // as%: cuts bits, unchecked
         } cast;
         struct
         {

@@ -55,6 +55,7 @@ static char const* const kind_names[TOKEN_KIND_COUNT] = {
     [TOKEN_STAR] = "*",
     [TOKEN_SLASH] = "/",
     [TOKEN_PERCENT] = "%",
+    [TOKEN_AS_WRAP] = "as%",
     [TOKEN_PLUS_WRAP] = "+%",
     [TOKEN_MINUS_WRAP] = "-%",
     [TOKEN_STAR_WRAP] = "*%",
@@ -325,6 +326,11 @@ static void lex_word(Lexer* const lexer, Token* const token)
         if (strlen(name) == length && memcmp(name, token->text, length) == 0)
         {
             token->kind = (TokenKind)kind;
+            if (kind == TOKEN_AS && peek(lexer, 0) == '%')
+            {
+                advance(lexer); // as%: a conversion that cuts bits on purpose
+                token->kind = TOKEN_AS_WRAP;
+            }
             return;
         }
     }

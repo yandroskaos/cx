@@ -10,7 +10,7 @@ fn kinds(type: u8, reversed: bool, copy: i32) -> i32
     let token = Token { type = type, closure = reversed, copy = copy };
     var window = slice { length = 3 };
     window.length += 1;
-    var equal: isize = 0;
+    var equal: usize = 0;
     for value in 0..4 reversed
     {
         equal += value;

@@ -1,0 +1,1 @@
+tests/checker/error-conversion-narrowing.cx:1:30: error: expected i32, found i64: not every i64 fits in i32, so convert it with as (checked)

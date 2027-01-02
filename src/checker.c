@@ -1805,6 +1805,66 @@ static bool converts(Type const* const from, Type const* const to)
     return false;
 }
 
+// The fewest and the most bits an integer type has where Cx runs (32- and 64-bit platforms, int of 32 bits):
+// isize, usize and c_long change with the platform. c_char is none: its sign changes
+static bool integer_bits(Type const* const type, unsigned* const least, unsigned* const most)
+{
+    char const* const name = type->name;
+    bool const sized = strcmp(name, "isize") == 0 || strcmp(name, "usize") == 0 || strcmp(name, "c_long") == 0 || strcmp(name, "c_ulong") == 0;
+    if (strcmp(name, "c_char") == 0)
+    {
+        return false;
+    }
+    *least = sized ? 32 : type->bits;
+    *most = sized ? 64 : type->bits;
+    return true;
+}
+
+// Whether every value of one number type is a value of another, everywhere: a bigger type of the same sign, or
+// unsigned to a bigger signed one; f32 to f64. Signed to unsigned never is
+static bool widens(Type const* const from, Type const* const to)
+{
+    if (from->kind == TYPE_FLOAT && to->kind == TYPE_FLOAT)
+    {
+        return from->bits <= to->bits;
+    }
+    unsigned from_least = 0;
+    unsigned from_most = 0;
+    unsigned to_least = 0;
+    unsigned to_most = 0;
+    if (from->kind != TYPE_INTEGER || to->kind != TYPE_INTEGER || !integer_bits(from, &from_least, &from_most) || !integer_bits(to, &to_least, &to_most))
+    {
+        return false;
+    }
+    if (from->is_signed == to->is_signed)
+    {
+        return from_most <= to_least;
+    }
+    return !from->is_signed && from_most < to_least;
+}
+
+// Whether a typed constant's value is one of another number type's: an integer that fits, or one a float holds exactly
+static bool constant_fits(Node const* const node, Type const* const to)
+{
+    if (!node->constant.is_known || node->type->kind != TYPE_INTEGER)
+    {
+        return false;
+    }
+    __int128 const value = node->constant.integer;
+    if (to->kind == TYPE_INTEGER)
+    {
+        return value >= integer_minimum(to) && value <= integer_maximum(to);
+    }
+    __int128 const exact = (__int128)1 << (to->bits == 32 ? 24 : 53);
+    return to->kind == TYPE_FLOAT && value >= -exact && value <= exact;
+}
+
+// A number used as another number type, on its own: it widens, or it's a constant that fits
+static bool number_converts(Node const* const node, Type const* const to)
+{
+    return is_numeric(node->type) && is_numeric(to) && !is_untyped(node->type) && (widens(node->type, to) || constant_fits(node, to));
+}
+
 static void check_fits(Node const* const node, __int128 const value, Type const* const type)
 {
     if (value < integer_minimum(type) || value > integer_maximum(type))
@@ -1901,7 +1961,24 @@ static void convert_type(Node* const node, Type const* const target)
                 node->type = target;
                 return;
             }
+            if (number_converts(node, target))
+            {
+                if (node->constant.is_known && from->kind == TYPE_INTEGER && target->kind == TYPE_FLOAT)
+                {
+                    node->constant.number = (double)node->constant.integer;
+                }
+                node->type = target;
+                return;
+            }
             break;
+    }
+    if (is_numeric(from) && is_numeric(target) && from->kind == TYPE_INTEGER && target->kind == TYPE_FLOAT)
+    {
+        report_error(node->position, "expected %s, found %s: an integer becomes a float with as", describe(target, wanted), describe(from, found));
+    }
+    if (is_numeric(from) && is_numeric(target) && !is_untyped(from))
+    {
+        report_error(node->position, "expected %s, found %s: not every %s fits in %s, so convert it with as (checked)", describe(target, wanted), describe(from, found), from->name, target->name);
     }
     report_error(node->position, "expected %s, found %s", describe(target, wanted), describe(from, found));
 }
@@ -2285,6 +2362,17 @@ static Type const* check_binary(Checker* const checker, Node* const node, Type c
         left_type = right_type;
     }
     else if (is_untyped(right_type))
+    {
+        convert(right, left_type);
+        right_type = left_type;
+    }
+    // Two number types: the narrower widens to the wider (or a constant takes the other's type)
+    if (left_type != right_type && number_converts(left, right_type))
+    {
+        convert(left, right_type);
+        left_type = right_type;
+    }
+    else if (left_type != right_type && number_converts(right, left_type))
     {
         convert(right, left_type);
         right_type = left_type;
@@ -3195,6 +3283,68 @@ static Type const* check_slice(Checker* const checker, Node* const node)
     return node->type;
 }
 
+// A value cut to a type's bits, two's complement: what as% gives
+static __int128 wrap_integer(__int128 const value, Type const* const type)
+{
+    unsigned __int128 const mask = type->bits >= 128 ? ~(unsigned __int128)0 : (((unsigned __int128)1 << type->bits) - 1);
+    unsigned __int128 const bits = (unsigned __int128)value & mask;
+    if (type->is_signed && (bits >> (type->bits - 1)) != 0)
+    {
+        return (__int128)bits - ((__int128)1 << type->bits);
+    }
+    return (__int128)bits;
+}
+
+// value as% T: integers only, cut to T's bits, never checked
+static Type const* check_wrapping_cast(Node* const node, Node* const value, Type const* const type, Type const* const target)
+{
+    if (!is_integer(type) || target->kind != TYPE_INTEGER)
+    {
+        report_error(node->position, "as%% takes integers: it cuts an integer's bits (x as%% u8)");
+    }
+    if (is_untyped(type))
+    {
+        value->type = builtin.isize; // never written in C: the cast of a constant is folded
+        if (value->constant.integer > INT64_MAX)
+        {
+            value->type = builtin.u64;
+        }
+    }
+    if (value->constant.is_known)
+    {
+        node->constant = (Constant){.is_known = true, .integer = wrap_integer(value->constant.integer, target)};
+    }
+    return target;
+}
+
+// A typed constant converted with as: checked when compiling, and a constant
+static void fold_cast(Node* const node, Node const* const value, Type const* const type, Type const* const target)
+{
+    Constant const constant = value->constant;
+    if (!constant.is_known)
+    {
+        return;
+    }
+    if (type->kind == TYPE_FLOAT && target->kind == TYPE_INTEGER)
+    {
+        __int128 const whole = (__int128)constant.number;
+        check_fits(value, whole, target);
+        node->constant = (Constant){.is_known = true, .integer = whole};
+        return;
+    }
+    if (target->kind == TYPE_INTEGER)
+    {
+        check_fits(value, constant.integer, target); // an integer, a bool (0 or 1), an enum's case
+        node->constant = constant;
+        return;
+    }
+    if (target->kind == TYPE_FLOAT)
+    {
+        double const number = type->kind == TYPE_FLOAT ? constant.number : (double)constant.integer;
+        node->constant = (Constant){.is_known = true, .number = number};
+    }
+}
+
 static Type const* check_cast(Checker* const checker, Node* const node)
 {
     Type const* const target = resolve_type(checker, node->as.cast.type);
@@ -3203,6 +3353,10 @@ static Type const* check_cast(Checker* const checker, Node* const node)
     char from[TEXT_SIZE] = {0};
     char to[TEXT_SIZE] = {0};
     node->type = target;
+    if (node->as.cast.wraps)
+    {
+        return check_wrapping_cast(node, value, type, target);
+    }
     if (type->kind == TYPE_UNTYPED_INTEGER && (target->kind == TYPE_INTEGER || target->kind == TYPE_FLOAT))
     {
         convert(value, target);
@@ -3233,6 +3387,7 @@ static Type const* check_cast(Checker* const checker, Node* const node)
     bool const from_enum = type->kind == TYPE_ENUM && !has_data(type) && target->kind == TYPE_INTEGER;
     if (numbers || from_bool || from_enum)
     {
+        fold_cast(node, value, type, target);
         return target;
     }
     if (target->kind == TYPE_BOOL && is_numeric(type))
@@ -4197,6 +4352,10 @@ static void check_variable(Checker* const checker, Node* const node, Symbol* con
             symbol->kind = SYMBOL_CONSTANT;
             symbol->constant = value->constant;
         }
+        else if (!is_mutable && !symbol->is_extern && value->constant.is_known && (type->kind == TYPE_INTEGER || type->kind == TYPE_FLOAT || type->kind == TYPE_BOOL))
+        {
+            symbol->constant = value->constant; // a typed constant, as let x: T = v is (let cut = 300 as% u8)
+        }
         symbol->type = type;
     }
     symbol->is_mutable = is_mutable;
@@ -5122,7 +5281,7 @@ static void check_for(Checker* const checker, Node* const node)
     Type const* item_type = NULL;
     if (end != NULL)
     {
-        // A range: the index takes its type from the ends (untyped ends: isize)
+        // A range: the index takes its type from the ends (untyped ends: usize, or isize from a negative start)
         if (index_name != NULL || node->as.for_statement.writes)
         {
             report_error(node->position, "a range gives one number: for i in a..b");
@@ -5135,14 +5294,23 @@ static void check_for(Checker* const checker, Node* const node)
         }
         if (is_untyped(start_type) && is_untyped(end_type))
         {
-            convert(iterable, builtin.isize);
-            convert(end, builtin.isize);
+            Type const* const counter = iterable->constant.integer < 0 ? builtin.isize : builtin.usize;
+            convert(iterable, counter);
+            convert(end, counter);
         }
         else if (is_untyped(start_type))
         {
             convert(iterable, end_type);
         }
         else if (is_untyped(end_type))
+        {
+            convert(end, start_type);
+        }
+        else if (start_type != end_type && number_converts(iterable, end_type))
+        {
+            convert(iterable, end_type);
+        }
+        else if (start_type != end_type && number_converts(end, start_type))
         {
             convert(end, start_type);
         }

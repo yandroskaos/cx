@@ -51,6 +51,7 @@ enum TokenKind
     TOKEN_STAR,                // *
     TOKEN_SLASH,               // /
     TOKEN_PERCENT,             // %
+    TOKEN_AS_WRAP, // as%
     TOKEN_PLUS_WRAP,           // +%
     TOKEN_MINUS_WRAP,          // -%
     TOKEN_STAR_WRAP,           // *%
