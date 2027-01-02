@@ -408,8 +408,8 @@ static Config named(Slice_u8 const title)
   <h2>Arrays and slices</h2>
   <p><code>[N]T</code> is an array, a value: assigning copies it. <code>[*]T</code> is a slice that reads and <code>[^]T</code> one that writes: a pointer and a length,
  passed by value, one small struct per item type. Indexing is checked against the length; slicing takes a half-open
- range (<code>s[a..b]</code>, <code>s[a..]</code>, <code>s[..]</code>) and is checked once. A loop over a slice needs no checks. <code>==</code> isn't defined on slices: <code>equal</code>
- compares their contents. A string literal is a <code>[*]u8</code>, or a <code>*c_char</code> where C wants one.</p>
+ range (<code>s[a..b]</code>, <code>s[a..]</code>, <code>s[..]</code>) and is checked once. A loop over a slice needs no checks. <code>==</code> on slices compares
+ their contents, as it does structs field by field and arrays item by item. A string literal is a <code>[*]u8</code>, or a <code>*c_char</code> where C wants one.</p>
   <div class="pair">
     <figure><figcaption>Cx</figcaption><pre><code>fn sum(values: [*]i64) -&gt; i64
 {
@@ -430,7 +430,7 @@ fn middle() -&gt; i64
 
 fn same(word: [*]u8) -&gt; bool
 {
-    return equal(word, "cx");
+    return word == "cx";
 }</code></pre></figure>
     <figure><figcaption>The C it becomes</figcaption><pre><code>struct Slice_i64
 {

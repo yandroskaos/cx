@@ -555,27 +555,27 @@ pub fn find(library: [*]u8, name: [*]u8) -> ?heap.NativeFunction
     text.add_char(&key, '.');
     text.add(&key, name);
     let wanted = text.view(&key);
-    if equal(wanted, "core.add") { return native_add; }
-    if equal(wanted, "core.sub") { return native_subtract; }
-    if equal(wanted, "core.mul") { return native_multiply; }
-    if equal(wanted, "core.div") { return native_divide; }
-    if equal(wanted, "core.mod") { return native_modulo; }
-    if equal(wanted, "core.lt") { return native_less; }
-    if equal(wanted, "core.gt") { return native_greater; }
-    if equal(wanted, "core.le") { return native_less_or_equal; }
-    if equal(wanted, "core.ge") { return native_greater_or_equal; }
-    if equal(wanted, "core.eq") { return native_equal; }
-    if equal(wanted, "core.ne") { return native_not_equal; }
-    if equal(wanted, "core.toString") { return native_to_string; }
-    if equal(wanted, "core.get") { return native_get; }
-    if equal(wanted, "core.set") { return native_set; }
-    if equal(wanted, "core.has") { return native_has; }
-    if equal(wanted, "core.keys") { return native_keys; }
-    if equal(wanted, "core.remove") { return native_remove; }
-    if equal(wanted, "core.sort") { return native_sort; }
-    if equal(wanted, "core.range") { return native_range; }
-    if equal(wanted, "core.toNumber") { return native_to_number; }
-    if equal(wanted, "io.show") { return native_show; }
-    if equal(wanted, "io.readLine") { return native_read_line; }
+    if wanted == "core.add" { return native_add; }
+    if wanted == "core.sub" { return native_subtract; }
+    if wanted == "core.mul" { return native_multiply; }
+    if wanted == "core.div" { return native_divide; }
+    if wanted == "core.mod" { return native_modulo; }
+    if wanted == "core.lt" { return native_less; }
+    if wanted == "core.gt" { return native_greater; }
+    if wanted == "core.le" { return native_less_or_equal; }
+    if wanted == "core.ge" { return native_greater_or_equal; }
+    if wanted == "core.eq" { return native_equal; }
+    if wanted == "core.ne" { return native_not_equal; }
+    if wanted == "core.toString" { return native_to_string; }
+    if wanted == "core.get" { return native_get; }
+    if wanted == "core.set" { return native_set; }
+    if wanted == "core.has" { return native_has; }
+    if wanted == "core.keys" { return native_keys; }
+    if wanted == "core.remove" { return native_remove; }
+    if wanted == "core.sort" { return native_sort; }
+    if wanted == "core.range" { return native_range; }
+    if wanted == "core.toNumber" { return native_to_number; }
+    if wanted == "io.show" { return native_show; }
+    if wanted == "io.readLine" { return native_read_line; }
     return null;
 }

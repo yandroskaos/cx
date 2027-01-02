@@ -131,8 +131,16 @@ file
       let x
         value: array literal
       let x
-        value: binary <
-          binary <
+        value: binary ==
+          binary < ()
+            integer 1
+            integer 2
+          binary < ()
+            integer 2
+            integer 3
+      let x
+        value: binary +
+          binary << ()
             integer 1
             integer 2
           integer 3

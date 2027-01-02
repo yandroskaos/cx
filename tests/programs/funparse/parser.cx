@@ -62,7 +62,7 @@ fn advance(parser: ^Parser) -> lexer.Token
 // Is the token's text exactly this?
 fn text_is(token: lexer.Token, text: [*]u8) -> bool
 {
-    return equal(token.text, text);
+    return token.text == text;
 }
 
 fn put(text: [*]u8)
@@ -316,7 +316,7 @@ fn parse_value(parser: ^Parser) -> @ast.Node fails SyntaxError
 // Is the type this plain name, without arguments? ("type" marks an alias: name:type = T)
 fn is_type_name(written: ?*ast.Node, name: [*]u8) -> bool
 {
-    return written != null && written.kind == ast.NodeKind.type_name && written.children.length == 0 && equal(written.text, name);
+    return written != null && written.kind == ast.NodeKind.type_name && written.children.length == 0 && written.text == name;
 }
 
 // name:type=value, every part optional; "p..." when allowed (inside lists and objects)

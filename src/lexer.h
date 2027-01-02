@@ -80,7 +80,10 @@ enum TokenKind
     TOKEN_BAR_ASSIGN,          // |=
     TOKEN_CARET_ASSIGN,        // ^=
     TOKEN_SHIFT_LEFT_ASSIGN,   // <<=
-    TOKEN_SHIFT_RIGHT_ASSIGN,  // >>=
+    TOKEN_SHIFT_RIGHT_ASSIGN,
+    TOKEN_PLUS_WRAP_ASSIGN,
+    TOKEN_MINUS_WRAP_ASSIGN,
+    TOKEN_STAR_WRAP_ASSIGN,  // >>=
     TOKEN_ARROW,               // ->
     TOKEN_DOT,                 // .
     TOKEN_RANGE,               // ..

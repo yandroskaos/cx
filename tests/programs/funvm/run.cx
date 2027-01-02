@@ -205,7 +205,7 @@ fn load_clause(definition: *ast.Node)
     }
     let all = vector.items(&items.children);
     let name_item = all[all.length - 1];
-    if name_item == null || name_item.text.length == 0 || equal(name_item.text, "_") || name_item.second != null
+    if name_item == null || name_item.text.length == 0 || name_item.text == "_" || name_item.second != null
     {
         if name_item != null
         {
@@ -242,18 +242,18 @@ fn native_clause(item: *ast.Node) -> heap.Native
             continue;
         }
         let second = child.second;
-        if child.text.length == 0 && second != null && second.kind == ast.NodeKind.tag && equal(second.text, "#native")
+        if child.text.length == 0 && second != null && second.kind == ast.NodeKind.tag && second.text == "#native"
         {
             is_native = true;
         }
         if child.text.length > 0 && second != null && second.kind == ast.NodeKind.string
         {
             let written = second.text[1..second.text.length - 1];
-            if equal(child.text, "lib")
+            if child.text == "lib"
             {
                 library = written;
             }
-            if equal(child.text, "name")
+            if child.text == "name"
             {
                 name = written;
             }
@@ -337,7 +337,7 @@ fn load_declaration(definition: *ast.Node)
         }
     }
     let first = item.first;
-    if item.text.length > 0 && first != null && first.kind == ast.NodeKind.type_name && equal(first.text, "type") && second != null
+    if item.text.length > 0 && first != null && first.kind == ast.NodeKind.type_name && first.text == "type" && second != null
     {
         names.set_alias(names.intern(item.text), second); // name:type = T ;
     }
@@ -1062,7 +1062,7 @@ fn execute()
                 }
                 let written = names.text_of(name);
                 let applying = apply_function;
-                if equal(written, ".") && applying != null
+                if written == "." && applying != null
                 {
                     push(Value.function(applying));
                 }

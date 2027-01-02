@@ -1007,6 +1007,106 @@ static Emitted emit_logical(Emitter* const emitter, Node const* const node)
     return emitted(name, LEVEL_POSTFIX);
 }
 
+// Whether two values of the type are equal exactly when their bytes are: nothing to follow, no float (NaN isn't
+// itself, -0 is 0), no padding
+static bool plain_equality(Type const* const type)
+{
+    switch (type->kind)
+    {
+        case TYPE_INTEGER:
+        case TYPE_BOOL:
+        case TYPE_POINTER:
+        case TYPE_ERROR: return true;
+        case TYPE_NULLABLE: return type->target->kind == TYPE_POINTER;
+        case TYPE_ENUM: return !has_data(type);
+        default: return false;
+    }
+}
+
+static char const* equal_function(Emitter* const emitter, Type const* const type);
+
+// The C that tells whether two values of the type are equal (==); a slice's are names (each is read twice)
+static char const* equality(Emitter* const emitter, Type const* const type, char const* const left, char const* const right)
+{
+    switch (type->kind)
+    {
+        case TYPE_STRUCT:
+        case TYPE_ARRAY: return format(emitter, "%s(%s, %s)", equal_function(emitter, type), left, right);
+        case TYPE_SLICE:
+            if (plain_equality(type->target))
+            {
+                return format(emitter, "cx_equal(%s.items, %s.length, %s.items, %s.length, sizeof *%s.items)", left, left, right, right, left);
+            }
+            return format(emitter, "%s(%s.items, %s.length, %s.items, %s.length)", equal_function(emitter, type), left, left, right, right);
+        default: return format(emitter, "%s == %s", left, right);
+    }
+}
+
+// cx_equal_Point, cx_equal_Array4_f64, cx_equal_items_f64: == on a struct (field by field), an array or a slice's
+// items (item by item), made once
+static char const* equal_function(Emitter* const emitter, Type const* const type)
+{
+    bool const slice = type->kind == TYPE_SLICE;
+    char const* const name = slice ? format(emitter, "cx_equal_items_%s", type_mangle(type->target)) : format(emitter, "cx_equal_%s", type_mangle(type));
+    for (size_t index = 0; index < emitter->release_count; index++)
+    {
+        if (strcmp(emitter->releases[index], name) == 0)
+        {
+            return name;
+        }
+    }
+    grow((void**)&emitter->releases, &emitter->release_capacity, emitter->release_count, sizeof(char const*));
+    emitter->releases[emitter->release_count] = name;
+    emitter->release_count++;
+    Text body = {0};
+    char const* parameters = NULL;
+    char const* what = NULL;
+    if (type->kind == TYPE_STRUCT)
+    {
+        parameters = format(emitter, "%s const a, %s const b", c_type(emitter, type), c_type(emitter, type));
+        what = format(emitter, "Whether two %s are equal, field by field", type->name);
+        if (type->field_count == 0)
+        {
+            text_put(&body, "    (void)a;\n    (void)b;\n    return true;\n");
+        }
+        for (size_t index = 0; index < type->field_count; index++)
+        {
+            Token const* const field = type->fields[index].name;
+            char const* const left = format(emitter, "a.%.*s", (int)field->length, field->text);
+            char const* const right = format(emitter, "b.%.*s", (int)field->length, field->text);
+            text_printf(&body, "%s%s", index == 0 ? "    return " : "\n        && ", equality(emitter, type->fields[index].type, left, right));
+        }
+        if (type->field_count > 0)
+        {
+            text_put(&body, ";\n");
+        }
+    }
+    else if (type->kind == TYPE_ARRAY)
+    {
+        parameters = format(emitter, "%s const a, %s const b", c_type(emitter, type), c_type(emitter, type));
+        what = format(emitter, "Whether two [%llu]%s are equal, item by item", (unsigned long long)type->length, type->target->name != NULL ? type->target->name : "T");
+        if (plain_equality(type->target))
+        {
+            text_put(&body, "    return memcmp(a.items, b.items, sizeof a.items) == 0;\n");
+        }
+        else
+        {
+            text_printf(&body, "    for (size_t cx_index = 0; cx_index < %llu; cx_index++)\n    {\n        if (!(%s))\n        {\n            return false;\n        }\n    }\n    return true;\n", (unsigned long long)type->length, equality(emitter, type->target, "a.items[cx_index]", "b.items[cx_index]"));
+        }
+    }
+    else
+    {
+        char const* const item = c_type(emitter, type->target);
+        parameters = format(emitter, "%s const* const a, size_t const a_length, %s const* const b, size_t const b_length", item, item);
+        what = format(emitter, "Whether two slices of %s are equal, item by item", type->target->name != NULL ? type->target->name : "T");
+        text_printf(&body, "    if (a_length != b_length)\n    {\n        return false;\n    }\n    for (size_t cx_index = 0; cx_index < a_length; cx_index++)\n    {\n        if (!(%s))\n        {\n            return false;\n        }\n    }\n    return true;\n", equality(emitter, type->target, "a[cx_index]", "b[cx_index]"));
+    }
+    text_printf(&emitter->release_prototypes, "static inline bool %s(%s);\n", name, parameters);
+    text_printf(&emitter->release_bodies, "// %s\nstatic inline bool %s(%s)\n{\n%s}\n\n", what, name, parameters, body.data);
+    text_free(&body);
+    return name;
+}
+
 static Emitted emit_binary(Emitter* const emitter, Node const* const node)
 {
     TokenKind const operation = node->as.binary.operation;
@@ -1017,6 +1117,20 @@ static Emitted emit_binary(Emitter* const emitter, Node const* const node)
     Node const* const operands[2] = {node->as.binary.left, node->as.binary.right};
     Emitted results[2] = {0};
     emit_operands(emitter, operands, 2, results);
+    TypeKind const compared = operands[0]->type->kind;
+    if ((operation == TOKEN_EQUAL || operation == TOKEN_NOT_EQUAL) && (compared == TYPE_STRUCT || compared == TYPE_ARRAY || compared == TYPE_SLICE))
+    {
+        // A struct or an array by its fields or items; a slice by its items, each slice once, by name
+        char const* left = results[0].text;
+        char const* right = results[1].text;
+        if (compared == TYPE_SLICE)
+        {
+            left = is_identifier(left) ? left : hoist(emitter, operands[0]->type, results[0]).text;
+            right = is_identifier(right) ? right : hoist(emitter, operands[1]->type, results[1]).text;
+        }
+        char const* const test = equality(emitter, operands[0]->type, left, right);
+        return operation == TOKEN_EQUAL ? emitted(test, LEVEL_POSTFIX) : emitted(format(emitter, "!%s", test), LEVEL_UNARY);
+    }
     if (precedence(operation) == 10 || precedence(operation) == 9)
     {
         return infix(emitter, operation, results[0], results[1]);
@@ -2291,16 +2405,6 @@ static Emitted emit_builtin(Emitter* const emitter, Node const* const node)
         finish_success(emitter, &failing);
         return failing_value(&failing);
     }
-    if (is_builtin(node, "equal"))
-    {
-        // Each slice once, by its name (or a temporary's): its items and its length
-        Node const* const operands[2] = {first, arguments->items[1]};
-        Emitted results[2] = {0};
-        emit_operands(emitter, operands, 2, results);
-        char const* const left = is_identifier(results[0].text) ? results[0].text : hoist(emitter, first->type, results[0]).text;
-        char const* const right = is_identifier(results[1].text) ? results[1].text : hoist(emitter, operands[1]->type, results[1]).text;
-        return emitted(format(emitter, "cx_equal(%s.items, %s.length, %s.items, %s.length, sizeof *%s.items)", left, left, right, right, left), LEVEL_POSTFIX);
-    }
     if (is_builtin(node, "free"))
     {
         // Deep: what it owns, then itself (a value that owns: what it owns)
@@ -2530,6 +2634,9 @@ static TokenKind compound_operation(TokenKind const kind)
         case TOKEN_CARET_ASSIGN: return TOKEN_CARET;
         case TOKEN_SHIFT_LEFT_ASSIGN: return TOKEN_SHIFT_LEFT;
         case TOKEN_SHIFT_RIGHT_ASSIGN: return TOKEN_SHIFT_RIGHT;
+        case TOKEN_PLUS_WRAP_ASSIGN: return TOKEN_PLUS_WRAP;
+        case TOKEN_MINUS_WRAP_ASSIGN: return TOKEN_MINUS_WRAP;
+        case TOKEN_STAR_WRAP_ASSIGN: return TOKEN_STAR_WRAP;
         default: return TOKEN_END;
     }
 }

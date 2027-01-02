@@ -135,19 +135,19 @@ pub fn match_type(written: *ast.Node, value: heap.Value, depth: i32) -> bool
         type_name
         {
             let name = written.text;
-            if equal(name, "number")
+            if name == "number"
             {
                 return value is number;
             }
-            if equal(name, "string")
+            if name == "string"
             {
                 return value is string;
             }
-            if equal(name, "boolean")
+            if name == "boolean"
             {
                 return value is boolean;
             }
-            if equal(name, "_") || equal(name, "type")
+            if name == "_" || name == "type"
             {
                 return true;
             }

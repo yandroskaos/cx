@@ -1,0 +1,1 @@
+tests/checker/error-closure-equal.cx:1:59: error: closure(i32) has no ==: a closure isn't compared

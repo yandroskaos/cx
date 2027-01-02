@@ -800,7 +800,7 @@ pub fn equal_values(first: Value, second: Value) -> bool
         number { return second is number && first.number == second.number; }
         boolean { return second is boolean && first.boolean == second.boolean; }
         tag { return second is tag && first.tag == second.tag; }
-        string { return second is string && equal(first.string.chars[..], second.string.chars[..]); }
+        string { return second is string && first.string.chars[..] == second.string.chars[..]; }
         list
         {
             if !(second is list)

@@ -215,8 +215,8 @@ const sections=[
  mutability of their own: they're part of whichever variable holds the struct.</p>`},
  {id:'slices',title:'Arrays and slices',file:'07-slices',keepSlices:true,text:`<p><code>[N]T</code> is an array, a value: assigning copies it. <code>[*]T</code> is a slice that reads and <code>[^]T</code> one that writes: a pointer and a length,
  passed by value, one small struct per item type. Indexing is checked against the length; slicing takes a half-open
- range (<code>s[a..b]</code>, <code>s[a..]</code>, <code>s[..]</code>) and is checked once. A loop over a slice needs no checks. <code>==</code> isn't defined on slices: <code>equal</code>
- compares their contents. A string literal is a <code>[*]u8</code>, or a <code>*c_char</code> where C wants one.</p>`},
+ range (<code>s[a..b]</code>, <code>s[a..]</code>, <code>s[..]</code>) and is checked once. A loop over a slice needs no checks. <code>==</code> on slices compares
+ their contents, as it does structs field by field and arrays item by item. A string literal is a <code>[*]u8</code>, or a <code>*c_char</code> where C wants one.</p>`},
  {id:'owners',title:'Owners',file:'08-owners',text:`<p>Memory from the heap comes as an owner: <code>@T</code> for one item, <code>[@]T</code> for many. <code>new</code> makes one, always initialized (<code>new [n]T</code>
  gives zeros). An owner moves when it's assigned, passed to an owner parameter or returned, and the old name can't be used
  after. Every owner must be used up exactly once on every path, by <code>free</code>, a move or a return: a forgotten free, a use after

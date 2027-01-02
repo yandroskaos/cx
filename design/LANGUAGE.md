@@ -32,8 +32,8 @@ pub return struct true try unsafe var while`.
 | `error` | where a type is expected, followed by `{`: `error { empty }` | `catch error { ... }` |
 
 **Reserved names.** The built-in types (`i8` to `i64`, `u8` to `u64`, `isize`, `usize`, `f32`, `f64`, `bool`, `void`,
-`never`, `c_char` and C's other types) can't be declared. The built-in functions (`free resize replace copy equal leak
-slice from_c_string unchecked adopt`) can't name a function; a local, a parameter, a field or a type may take their
+`never`, `c_char` and C's other types) can't be declared. The built-in functions (`free resize replace copy leak slice
+from_c_string unchecked adopt`) can't name a function; a local, a parameter, a field or a type may take their
 names, and a call to a local or a parameter so named calls it, not the built-in.
 
 **Integer literals** are decimal, hexadecimal (`0x1F`) or binary (`0b101`). There's no octal: a decimal number can't
@@ -145,3 +145,53 @@ checked: `300 as% u8` is 44, `-1 as% u32` is `0xFFFF_FFFF`.
 
 **Arithmetic is checked in every build**: an overflow, a division by zero, or a shift by the type's width or more
 stops the program, saying where in the Cx source. `+%`, `-%` and `*%` wrap on purpose (two's complement).
+
+## 4. Expressions and operators
+
+**Precedence**, loosest first (C's, but for `as`):
+
+| Level | Operators |
+|---|---|
+| 1 | `\|\|` |
+| 2 | `&&` |
+| 3 | `\|` |
+| 4 | `^` |
+| 5 | `&` |
+| 6 | `==` `!=` `is` |
+| 7 | `<` `<=` `>` `>=` |
+| 8 | `<<` `>>` |
+| 9 | `+` `-` `+%` `-%` |
+| 10 | `*` `/` `%` `*%` |
+| 11 | `as` `as%` |
+| 12 | unary `-` `!` `~` `*` `&` |
+| 13 | `.`, `[i]`, `[a..b]`, calls |
+
+**Parentheses are needed where C's precedence surprises**: between `&&` and `||`; between a bitwise operator
+(`& | ^ << >>`) and a comparison (`(flags & mask) == 0`); between a shift and arithmetic (`(a << 1) + 2`); and
+between two comparisons, which don't chain (`(a == b) == c`, `(a < b) && (b < c)`). Elsewhere operators group to the
+left.
+
+**Arithmetic** (`+ - * / %`) takes two numbers of one type (the narrower widens, see 3). It's checked: an overflow,
+a division by zero or `MIN / -1` stops the program. `/` and `%` truncate toward zero, as in C. `-x` on an unsigned
+type is an error. `+% -% *%` wrap (two's complement), on integers.
+
+**Bits** (`& | ^ ~ << >>`) take integers. A shift by a negative amount, or by the type's width or more, stops the
+program; a signed `<<` that overflows too; an unsigned `<<` drops the bits shifted out. `>>` of a negative number
+brings the sign in (`-8 >> 1` is `-4`).
+
+**Logic**: `&&`, `||` (short-circuit) and `!` take `bool`s; there's no truthiness (`if count` is an error).
+
+**Comparisons**: `< <= > >=` on numbers. `== !=` compare values:
+
+- numbers, `bool`s, errors, enums without data, `fn`s: as C does;
+- pointers and owners, by address: `@T`, `^T` and `*T` with one another (`owner == view`), and with `null`;
+- arrays, item by item; slices (`[*]T`, `[^]T`, `[@]T`), by contents: `word == "quit"` (the same view is
+  `a.items == b.items && a.length == b.length`);
+- structs, field by field, each by its own `==`.
+
+Enums with data have none (`value is name` tests a case), nor closures, nor structs holding either.
+
+**Assignment** is a statement, not an expression: `=` and `+= -= *= /= %= &= |= ^= <<= >>= +%= -%= *%=`. The target is
+evaluated once, first. There's no `++` or `--` (`i += 1`), no comma operator and no `?:` (`if` gives a value, 5).
+
+**Evaluation is left to right**: operands, then arguments, in the order they're written.

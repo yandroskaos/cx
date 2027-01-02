@@ -1,0 +1,1 @@
+fn g(a: bool, b: bool, c: bool) -> bool { return a == b == c; }

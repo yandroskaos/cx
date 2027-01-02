@@ -1,0 +1,1 @@
+tests/parser/error-shift-arithmetic.cx:1:32: error: << mixed with + needs parentheses (C reads a << 1 + 2 as a << (1 + 2))

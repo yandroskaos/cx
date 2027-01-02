@@ -477,17 +477,47 @@ static bool is_comparison(TokenKind const kind)
     return kind == TOKEN_EQUAL || kind == TOKEN_NOT_EQUAL || kind == TOKEN_LESS || kind == TOKEN_LESS_EQUAL || kind == TOKEN_GREATER || kind == TOKEN_GREATER_EQUAL;
 }
 
-// The operator of a binary expression written without parentheses, or TOKEN_END
+static bool is_arithmetic(TokenKind const kind)
+{
+    switch (kind)
+    {
+        case TOKEN_PLUS:
+        case TOKEN_MINUS:
+        case TOKEN_STAR:
+        case TOKEN_SLASH:
+        case TOKEN_PERCENT:
+        case TOKEN_PLUS_WRAP:
+        case TOKEN_MINUS_WRAP:
+        case TOKEN_STAR_WRAP: return true;
+        default: return false;
+    }
+}
+
+static bool is_shift(TokenKind const kind)
+{
+    return kind == TOKEN_SHIFT_LEFT || kind == TOKEN_SHIFT_RIGHT;
+}
+
+// The operator of a binary expression (or an is) written without parentheses, or TOKEN_END
 static TokenKind bare_operation(Node const* const node)
 {
-    if (node->kind != NODE_BINARY || node->parenthesized)
+    if (node->parenthesized)
+    {
+        return TOKEN_END;
+    }
+    if (node->kind == NODE_IS)
+    {
+        return TOKEN_IS;
+    }
+    if (node->kind != NODE_BINARY)
     {
         return TOKEN_END;
     }
     return node->as.binary.operation;
 }
 
-// && with ||, and a bitwise operator with a comparison, need parentheses between them
+// Where C's precedence surprises, parentheses are needed: && with ||, a bitwise operator with a comparison, a shift
+// with arithmetic, and a comparison (or is) with another (they don't chain)
 static void check_mixing(Token const* const operator_token, Node const* const operand)
 {
     TokenKind const outer = operator_token->kind;
@@ -495,6 +525,16 @@ static void check_mixing(Token const* const operator_token, Node const* const op
     if (inner == TOKEN_END)
     {
         return;
+    }
+    bool const outer_compares = is_comparison(outer) || outer == TOKEN_IS;
+    bool const inner_compares = is_comparison(inner) || inner == TOKEN_IS;
+    if (outer_compares && inner_compares)
+    {
+        report_error(operator_token->position, "comparisons don't chain: write (a < b) && (b < c), or (a == b) == c");
+    }
+    if ((is_shift(outer) && is_arithmetic(inner)) || (is_arithmetic(outer) && is_shift(inner)))
+    {
+        report_error(operator_token->position, "%s mixed with %s needs parentheses (C reads a << 1 + 2 as a << (1 + 2))", token_kind_name(outer), token_kind_name(inner));
     }
     if ((outer == TOKEN_OR && inner == TOKEN_AND) || (outer == TOKEN_AND && inner == TOKEN_OR))
     {
@@ -976,7 +1016,10 @@ static bool is_assignment(TokenKind const kind)
         case TOKEN_BAR_ASSIGN:
         case TOKEN_CARET_ASSIGN:
         case TOKEN_SHIFT_LEFT_ASSIGN:
-        case TOKEN_SHIFT_RIGHT_ASSIGN: return true;
+        case TOKEN_SHIFT_RIGHT_ASSIGN:
+        case TOKEN_PLUS_WRAP_ASSIGN:
+        case TOKEN_MINUS_WRAP_ASSIGN:
+        case TOKEN_STAR_WRAP_ASSIGN: return true;
         default: return false;
     }
 }

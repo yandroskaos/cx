@@ -1,0 +1,1 @@
+tests/checker/error-struct-equal.cx:3:43: error: Cell has no ==: its field value can't be compared (Value has data: compare its case with is, or match it)

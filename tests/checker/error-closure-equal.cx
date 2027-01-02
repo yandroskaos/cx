@@ -1,0 +1,1 @@
+fn f(a: closure(i32), b: closure(i32)) -> bool { return a == b; }

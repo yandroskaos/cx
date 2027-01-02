@@ -1,0 +1,1 @@
+tests/parser/error-comparison-mixed.cx:1:54: error: comparisons don't chain: write (a < b) && (b < c), or (a == b) == c

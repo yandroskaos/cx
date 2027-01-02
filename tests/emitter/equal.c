@@ -66,11 +66,6 @@ static inline Slice_i32 Slice_i32_of(int32_t const* const items, size_t const le
     return (Slice_i32){.items = items + start, .length = end - start};
 }
 
-static inline Slice_u8 Slice_u8_from_SliceMut_u8(SliceMut_u8 const slice)
-{
-    return (Slice_u8){.items = (uint8_t const*)slice.items, .length = slice.length};
-}
-
 static Slice_u8 word(void);
 static bool same(Slice_u8 const a, SliceMut_u8 const b);
 static bool is_true(Slice_u8 const text);
@@ -85,8 +80,7 @@ static Slice_u8 word(void)
 
 static bool same(Slice_u8 const a, SliceMut_u8 const b)
 {
-    Slice_u8 const cx_value_1 = Slice_u8_from_SliceMut_u8(b);
-    return cx_equal(a.items, a.length, cx_value_1.items, cx_value_1.length, sizeof *a.items);
+    return cx_equal(a.items, a.length, b.items, b.length, sizeof *a.items);
 }
 
 static bool is_true(Slice_u8 const text)

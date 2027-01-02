@@ -183,7 +183,7 @@ static Symbol* lookup(Checker const* const checker, Token const* const name)
 
 static bool is_builtin_function(Token const* const name)
 {
-    static char const* const names[] = {"free", "resize", "replace", "copy", "equal", "leak", "slice", "from_c_string", "unchecked", "adopt"};
+    static char const* const names[] = {"free", "resize", "replace", "copy", "leak", "slice", "from_c_string", "unchecked", "adopt"};
     for (size_t index = 0; index < sizeof names / sizeof names[0]; index++)
     {
         if (is_named(name, names[index]))
@@ -2270,6 +2270,50 @@ static Type const* check_name(Checker* const checker, Node* const node, Type con
 
 static void check_branches(Checker* const checker, Node* const node, Flow** const when_true, Flow** const when_false);
 
+// Whether == takes values of the type (why not, if it doesn't): numbers, bools, pointers and owners (their
+// addresses), fns, errors, enums without data; arrays and slices by their items; structs by their fields
+static bool comparable(Checker* const checker, Type const* const type, char* const why)
+{
+    switch (type->kind)
+    {
+        case TYPE_INTEGER:
+        case TYPE_FLOAT:
+        case TYPE_BOOL:
+        case TYPE_POINTER:
+        case TYPE_ERROR: return true;
+        case TYPE_NULLABLE: return type->target->kind != TYPE_FUNCTION || !type->target->is_closure;
+        case TYPE_FUNCTION:
+            if (type->is_closure)
+            {
+                snprintf(why, TEXT_SIZE, "a closure isn't compared");
+                return false;
+            }
+            return true;
+        case TYPE_ENUM:
+            if (has_data(type))
+            {
+                snprintf(why, TEXT_SIZE, "%s has data: compare its case with is, or match it", type->name);
+                return false;
+            }
+            return true;
+        case TYPE_ARRAY:
+        case TYPE_SLICE: return comparable(checker, type->target, why);
+        case TYPE_STRUCT:
+            complete_struct(checker, type);
+            for (size_t index = 0; index < type->field_count; index++)
+            {
+                char inner[TEXT_SIZE] = {0};
+                if (!comparable(checker, type->fields[index].type, inner))
+                {
+                    snprintf(why, TEXT_SIZE, "its field %.*s can't be compared (%s)", (int)type->fields[index].name->length, type->fields[index].name->text, inner);
+                    return false;
+                }
+            }
+            return true;
+        default: snprintf(why, TEXT_SIZE, "it can't be compared"); return false;
+    }
+}
+
 static Type const* check_binary(Checker* const checker, Node* const node, Type const* const expected)
 {
     TokenKind const operation = node->as.binary.operation;
@@ -2355,6 +2399,18 @@ static Type const* check_binary(Checker* const checker, Node* const node, Type c
         return node->type;
     }
 
+    // A string literal beside a slice: a [*]u8 (a writable slice compares with a read-only one)
+    bool const equality = operation == TOKEN_EQUAL || operation == TOKEN_NOT_EQUAL;
+    if (equality && left_type->kind == TYPE_UNTYPED_STRING && right_type->kind == TYPE_SLICE)
+    {
+        convert(left, slice_type(TOKEN_STAR, builtin.u8));
+        left_type = left->type;
+    }
+    if (equality && right_type->kind == TYPE_UNTYPED_STRING && left_type->kind == TYPE_SLICE)
+    {
+        convert(right, slice_type(TOKEN_STAR, builtin.u8));
+        right_type = right->type;
+    }
     // One untyped: it takes the other's type
     if (is_untyped(left_type))
     {
@@ -2391,15 +2447,15 @@ static Type const* check_binary(Checker* const checker, Node* const node, Type c
     bool fits = false;
     if (operation == TOKEN_EQUAL || operation == TOKEN_NOT_EQUAL)
     {
-        TypeKind const kind = operand->kind;
-        fits = is_numeric(operand) || kind == TYPE_BOOL || kind == TYPE_POINTER || kind == TYPE_NULLABLE || kind == TYPE_FUNCTION || kind == TYPE_ERROR || (kind == TYPE_ENUM && !has_data(operand));
-        if (kind == TYPE_ENUM && has_data(operand))
+        char why[TEXT_SIZE] = {0};
+        fits = comparable(checker, operand, why);
+        if (!fits && operand->kind == TYPE_ENUM)
         {
-            report_error(node->position, "%s has data: compare its case with is, or match it", operand->name);
+            report_error(node->position, "%s", why); // Value has data: ...
         }
-        if (kind == TYPE_SLICE)
+        if (!fits)
         {
-            report_error(node->position, "slices have no ==: compare their contents with equal, their places with .items");
+            report_error(node->position, "%s has no ==: %s", describe(operand, first), why);
         }
     }
     else if (is_comparison(operation))
@@ -2912,7 +2968,7 @@ static Type const* check_builtin(Checker* const checker, Node* const node, bool 
     }
     Nodes const* const arguments = &node->as.call.arguments;
     char text[TEXT_SIZE] = {0};
-    size_t const count = is_named(name, "resize") || is_named(name, "replace") || is_named(name, "equal") ? 2 : 1;
+    size_t const count = is_named(name, "resize") || is_named(name, "replace") ? 2 : 1;
     if (arguments->length != count)
     {
         report_error(node->position, "%.*s takes %zu argument%s", (int)name->length, name->text, count, count == 1 ? "" : "s");
@@ -2927,29 +2983,6 @@ static Type const* check_builtin(Checker* const checker, Node* const node, bool 
     if (!allocates && handled)
     {
         report_error(node->position, "%.*s can't fail: no try or catch", (int)name->length, name->text);
-    }
-    if (is_named(name, "equal"))
-    {
-        // equal(a, b): slices of the same items, compared by contents (a string literal is a [*]u8)
-        Type const* type = check_operand(checker, first, NULL);
-        if (is_untyped(type))
-        {
-            convert(first, default_type(first, type));
-            type = first->type;
-        }
-        if (type->kind != TYPE_SLICE)
-        {
-            report_error(first->position, "equal takes slices (an array's are a[..]), not %s", describe(type, text));
-        }
-        Type const* const item = type->target;
-        bool const scalar = item->kind == TYPE_INTEGER || item->kind == TYPE_BOOL || item->kind == TYPE_POINTER || (item->kind == TYPE_ENUM && !has_data(item));
-        if (!scalar)
-        {
-            report_error(first->position, "equal compares slices of integers, bools, pointers or plain enums, not of %s", describe(item, text));
-        }
-        check_value(checker, arguments->items[1], slice_type(TOKEN_STAR, item));
-        node->type = builtin.bool_type;
-        return node->type;
     }
     if (is_named(name, "free"))
     {
@@ -4955,6 +4988,9 @@ static TokenKind assignment_operation(TokenKind const kind)
         case TOKEN_CARET_ASSIGN: return TOKEN_CARET;
         case TOKEN_SHIFT_LEFT_ASSIGN: return TOKEN_SHIFT_LEFT;
         case TOKEN_SHIFT_RIGHT_ASSIGN: return TOKEN_SHIFT_RIGHT;
+        case TOKEN_PLUS_WRAP_ASSIGN: return TOKEN_PLUS_WRAP;
+        case TOKEN_MINUS_WRAP_ASSIGN: return TOKEN_MINUS_WRAP;
+        case TOKEN_STAR_WRAP_ASSIGN: return TOKEN_STAR_WRAP;
         default: return TOKEN_END;
     }
 }

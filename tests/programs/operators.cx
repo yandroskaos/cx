@@ -1,0 +1,31 @@
+// The wrapping assignments (+%= -%= *%=), >> on a negative number (arithmetic: the sign comes in), and shifts and
+// comparisons written with their parentheses
+extern "stdio.h"
+{
+    fn printf(format: *c_char, ...) -> c_int;
+}
+
+fn hash(text: [*]u8) -> u64
+{
+    var value: u64 = 14695981039346656037;
+    for byte in text
+    {
+        value ^= byte;
+        value *%= 1099511628211;
+    }
+    return value;
+}
+
+fn main()
+{
+    var small: u8 = 250;
+    small +%= 10;
+    var signed: i8 = -128;
+    signed -%= 1;
+    signed *%= 2;
+    let negative: i32 = -8;
+    let halved = negative >> 1;
+    let packed = (1 << 4) + 2;
+    let ordered = (1 < 2) == (3 < 4);
+    printf("%llu %u %d %d %d %d\n", hash("cx") as c_ulonglong, small as c_uint, signed as c_int, halved, packed as c_int, ordered as c_int);
+}

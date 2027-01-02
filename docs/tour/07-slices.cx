@@ -1,4 +1,4 @@
-// An array is a value; a slice is a pointer and a length. Indexing and slicing are checked; equal compares contents.
+// An array is a value; a slice is a pointer and a length. Indexing and slicing are checked; == compares contents.
 fn sum(values: [*]i64) -> i64
 {
     var total: i64 = 0;
@@ -18,5 +18,5 @@ fn middle() -> i64
 
 fn same(word: [*]u8) -> bool
 {
-    return equal(word, "cx");
+    return word == "cx";
 }

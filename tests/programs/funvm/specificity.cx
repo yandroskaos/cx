@@ -232,7 +232,7 @@ pub fn same_type(first: ?*ast.Node, second: ?*ast.Node) -> bool
     }
     let first_children = vector.items(&first.children);
     let second_children = vector.items(&second.children);
-    if first.kind != second.kind || !equal(first.text, second.text) || first_children.length != second_children.length
+    if first.kind != second.kind || first.text != second.text || first_children.length != second_children.length
     {
         return false;
     }

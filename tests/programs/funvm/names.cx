@@ -41,7 +41,7 @@ fn slot_of(slots: [*]?@Name, text: [*]u8) -> usize
     loop
     {
         let name: ?*Name = slots[index];
-        if name == null || equal(name.text[..], text)
+        if name == null || name.text[..] == text
         {
             return index;
         }

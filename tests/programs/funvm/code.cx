@@ -275,7 +275,7 @@ pub fn literal_value(node: *ast.Node, permanent: bool, out: ^heap.Value) -> bool
         }
         boolean
         {
-            *out = heap.Value.boolean(equal(node.text, "true"));
+            *out = heap.Value.boolean(node.text == "true");
             return true;
         }
         tag
@@ -312,7 +312,7 @@ fn compile_pattern(item: *ast.Node, scope: ^Scope) -> Pattern
             name = names.intern(written[1..]);
             pattern.verb = true;
         }
-        else if !equal(written, "_")
+        else if written != "_"
         {
             name = names.intern(written);
         }
@@ -409,7 +409,7 @@ fn compile_subpattern(node: *ast.Node, scope: ^Scope) -> ?@Subpattern
                 {
                     subpattern.tag = names.intern(second.text);
                 }
-                else if child.text.length > 0 && !equal(child.text, "_") && child.text[0] != '\''
+                else if child.text.length > 0 && child.text != "_" && child.text[0] != '\''
                 {
                     // (x): key x, bound to x; (x=p): bound to p; (x=0), (pos=(...)): the field must match
                     let key = names.intern(child.text);
@@ -645,7 +645,7 @@ fn compile_expression(node: *ast.Node, code: ^vector.Vector<Instruction>, scope:
     {
         name
         {
-            if equal(node.text, ".")
+            if node.text == "."
             {
                 vector.push(code, make_instruction(Operation.apply, node));
             }

@@ -73,4 +73,5 @@ its syntax from the beginning, in a logical order, to polish and prune, writing 
 is) section by section: 1, lexical, is done (eight contextual keywords, built-in names only reserved for functions, `_`
 in numbers), and 2, declarations (only `let` and `var`, typed constants, global constants as `#define`s in capitals, locals
 that may hide globals); and 3, simple types and conversions (numbers widen where every value fits, constants convert where they fit, `as%`
-cuts bits, ranges of literals count in `usize`); next: 4, expressions and operators. The rest of `design/SKETCH.md` is still a proposal.
+cuts bits, ranges of literals count in `usize`); and 4, expressions and operators (comparisons don't chain, shifts with arithmetic take parentheses, `+%=`,
+`>>` arithmetic, `==` on structs, arrays and slices by value, `equal` gone); next: 5, control flow. The rest of `design/SKETCH.md` is still a proposal.

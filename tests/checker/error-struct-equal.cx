@@ -1,0 +1,3 @@
+type Value = enum { number: f64; text: [*]u8; };
+type Cell = struct { row: i32; value: Value; };
+fn f(a: Cell, b: Cell) -> bool { return a == b; }

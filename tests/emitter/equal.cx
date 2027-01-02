@@ -1,4 +1,4 @@
-// equal(a, b) compares slices by contents: each slice once (a literal or a call held first); a try whose value
+// == on slices compares contents: each slice once (a literal or a call held first); a try whose value
 // isn't used is only its call and its check
 type Problem = error { missing };
 
@@ -9,17 +9,17 @@ fn word() -> [*]u8
 
 fn same(a: [*]u8, b: [^]u8) -> bool
 {
-    return equal(a, b);
+    return a == b;
 }
 
 fn is_true(text: [*]u8) -> bool
 {
-    return equal(text, "true");
+    return text == "true";
 }
 
 fn twice(values: [*]i32) -> bool
 {
-    return equal(values, values) && equal(word(), "word");
+    return values == values && word() == "word";
 }
 
 fn find(text: [*]u8) -> i32 fails Problem

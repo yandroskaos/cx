@@ -1423,11 +1423,40 @@ change keeps them passing, or changes them on purpose.
    own; a `let` of a typed constant with no type written is a constant too (`let cut = 300 as% u8`); a number that
    doesn't convert says why ("not every i32 fits in u64, so convert it with as"); the ports keep their `as`.
 
+### Expressions and operators (2027-01-02)
+
+1. **Comparisons don't chain**: `a == b == c`, `a < b < c` and `a < b == c` (or an `is` with a comparison) need
+   parentheses: `(a == b) == c`. Why: `true == false == false` is `true`, which no reader means; and it lets topic
+   12 read `f<i32>(x)` as a call.
+2. **A shift mixed with arithmetic (`+ - * / %` and the wrapping ones) needs parentheses**: `a << 1 + 2` is an error,
+   `a << (1 + 2)` or `(a << 1) + 2` isn't. Why: C reads it as `a << 3`; like a bitwise operator with a comparison,
+   Cx keeps C's precedence and refuses what a reader gets wrong.
+3. **`+%=`, `-%=` and `*%=`**, the wrapping operators' assignments.
+4. **`>>` of a negative number is arithmetic**: the sign comes in (`-8 >> 1` is `-4`), as every compiler Cx targets
+   does it (C leaves it to the implementation).
+5. **`==` compares values, wherever that means one thing** (Go's rule, with slices as Rust's): numbers, `bool`s,
+   errors, enums without data and `fn`s as before; pointers and owners by address (`@T`, `^T` and `*T` with one
+   another: `owner == view` asks whether the view points at the owned memory); **arrays item by item; slices by
+   contents** (`word == "quit"`; their identity is `a.items == b.items && a.length == b.length`), `[@]T` too; **structs
+   field by field**, each field by its own `==` (a pointer field by address, a slice field by contents). There's none
+   for enums with data (`is` or `match`) and closures, nor for a struct with such a field (the error names it).
+   **`equal` is gone.** C: an inline `a.x == b.x && ...` in a generated `static inline bool cx_equal_Point(...)` per
+   type compared, `memcmp` where the items are plain (integers, `bool`s, pointers, plain enums), a loop where they
+   aren't (floats: NaN isn't itself, -0 is 0). Why: `if position == origin` and `if word == "quit"` are what people
+   reach for, and `equal` only did the second; `==` may now loop, but only where a slice or an array is, which the
+   types show.
+6. **Kept**: C's precedence with `as` tighter than every binary operator; parentheses between `&&` and `||`, and
+   between a bitwise operator and a comparison; `!` and `~`; no `++` or `--`; assignment a statement; `/` and `%`
+   truncating as C's, with division by zero and `MIN / -1` stopping the program; an unsigned `<<` dropping the bits
+   shifted out (a bit operation, not arithmetic); `is`; left-to-right evaluation.
+
 ## Open
 
 - Implementation: a fallback for overflow checks where there are no gcc/clang builtins (C23's `ckd_add`, or emitted
   code); generated types (`Slice_T`, closures) are in the shared `cx.h` for programs of several modules (in the file's C for one).
 - The rest of SKETCH.md: generics, conversions, uniform calls.
+- Found 2027-01-02, for topic 9: an array initialized from a string literal (`var buffer: [16]u8 = "hello"`, decided
+  in String literals) isn't implemented: the checker refuses it.
 - For 0.0.2's topic 10 (owners and memory), raised 2026-12-30:
   - **`new` is syntax (`new Box { ... }`, `new [n]T`) but `free` a function**, like the rest of the family (`copy`,
     `resize`, `leak`, `replace`). `new` is syntax because it takes a type, and no call can take one. Candidates:

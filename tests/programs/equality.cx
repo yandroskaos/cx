@@ -1,0 +1,50 @@
+// == on structs (field by field), arrays (item by item) and slices (by contents); pointers and owners compare by
+// address, and an owner with a view of it
+extern "stdio.h"
+{
+    fn printf(format: *c_char, ...) -> c_int;
+}
+
+type Point = struct { x: f64; y: f64; };
+type Node = struct { value: i32; next: ?*Node; };
+type Token = struct { text: [*]u8; at: Point; weights: [3]i32; };
+
+fn show(label: [*]u8, value: bool)
+{
+    printf("%.*s %d\n", label.length as c_int, label.items, value as c_int);
+}
+
+fn main()
+{
+    let origin = Point { x = 0, y = 0 };
+    let other = Point { x = -0.0, y = 0 };
+    show("point", origin == other);
+    show("point differs", origin != Point { x = 1, y = 0 });
+    var buffer: [2]u8 = ['i', 'f'];
+    buffer[0] = 'i';
+    let first = Token { text = "if", at = origin, weights = [1, 2, 3] };
+    let second = Token { text = buffer[..], at = other, weights = [1, 2, 3] };
+    show("token", first == second);
+    let tokens: [2]Token = [first, second];
+    let copies: [2]Token = [second, first];
+    show("tokens", tokens[..] == copies[..]);
+    show("arrays", tokens == copies);
+    let owned = new Node { value = 1, next = null };
+    defer free(owned);
+    let view: *Node = owned;
+    show("owner and view", owned == view);
+    let a = Node { value = 1, next = view };
+    let b = Node { value = 1, next = null };
+    show("nodes", a == b);
+    var text = new [4]u8;
+    defer free(text);
+    text[0] = 'q';
+    text[1] = 'u';
+    text[2] = 'i';
+    text[3] = 't';
+    show("owned text", text == "quit");
+    var zero: f64 = 0;
+    zero += 0;
+    let nan = Point { x = zero / zero, y = 0 };
+    show("nan", nan == nan);
+}
