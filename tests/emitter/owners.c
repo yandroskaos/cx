@@ -165,8 +165,8 @@ static Box* swap(Box* const b)
 
 static void shells(void)
 {
-    Box* const cx_new_1 = cx_allocate(sizeof(Box), CX_FILE ":71:10");
-    Box* const cx_new_2 = cx_allocate(sizeof(Box), CX_FILE ":71:38");
+    Box* const cx_new_1 = cx_allocate(sizeof(Box), CX_FILE ":71:13");
+    Box* const cx_new_2 = cx_allocate(sizeof(Box), CX_FILE ":71:41");
     *cx_new_2 = (Box){.value = 2, .next = NULL};
     *cx_new_1 = (Box){.value = 1, .next = cx_new_2};
     Box* const b = cx_new_1;
@@ -175,7 +175,7 @@ static void shells(void)
     Box* const n = cx_moved_3;
     b->next = NULL;
     release(n);
-    Box* const cx_new_4 = cx_allocate(sizeof(Box), CX_FILE ":75:14");
+    Box* const cx_new_4 = cx_allocate(sizeof(Box), CX_FILE ":75:13");
     *cx_new_4 = (Box){.value = 3, .next = NULL};
     Box* c = cx_new_4;
     Box* const cx_moved_5 = c->next;
@@ -192,7 +192,7 @@ static void shells(void)
 
 static void loops(int32_t const count)
 {
-    Box* const cx_new_1 = cx_allocate(sizeof(Box), CX_FILE ":86:10");
+    Box* const cx_new_1 = cx_allocate(sizeof(Box), CX_FILE ":86:13");
     *cx_new_1 = (Box){.value = 1, .next = NULL};
     Box* const b = cx_new_1;
     while (true)
@@ -202,7 +202,7 @@ static void loops(int32_t const count)
             consume(b);
             break;
         }
-        Box* const cx_new_2 = cx_allocate(sizeof(Box), CX_FILE ":94:18");
+        Box* const cx_new_2 = cx_allocate(sizeof(Box), CX_FILE ":94:21");
         *cx_new_2 = (Box){.value = 2, .next = NULL};
         Box* const inner = cx_new_2;
         if (count > 2)
@@ -239,7 +239,7 @@ static void loops(int32_t const count)
 
 static Error buffers(void)
 {
-    uint8_t* const cx_items_1 = cx_allocate_items(16, sizeof(uint8_t), CX_FILE ":125:18");
+    uint8_t* const cx_items_1 = cx_allocate_items(16, sizeof(uint8_t), CX_FILE ":125:17");
     SliceMut_u8 bytes = (SliceMut_u8){.items = cx_items_1, .length = 16};
     SliceMut_u8* const cx_place_2 = &bytes;
     uint8_t* const cx_items_3 = cx_try_resize(cx_place_2->items, cx_place_2->length, 32, sizeof(uint8_t));
@@ -249,9 +249,9 @@ static Error buffers(void)
         return cx_error_out_of_memory;
     }
     *cx_place_2 = (SliceMut_u8){.items = cx_items_3, .length = 32};
-    Slice_u8 const view = Slice_u8_of(bytes.items, bytes.length, 0, 4, CX_FILE ":128:24");
+    Slice_u8 const view = Slice_u8_of(bytes.items, bytes.length, 0, 4, CX_FILE ":128:28");
     size_t const total = view.length;
-    uint8_t* const cx_items_4 = cx_duplicate(view.items, view.length * sizeof(uint8_t), CX_FILE ":130:19");
+    uint8_t* const cx_items_4 = cx_duplicate(view.items, view.length * sizeof(uint8_t), CX_FILE ":130:22");
     SliceMut_u8 const copied = (SliceMut_u8){.items = cx_items_4, .length = view.length};
     cx_free(copied.items);
     cx_free(bytes.items);

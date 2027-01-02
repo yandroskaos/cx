@@ -36,13 +36,14 @@ struct Symbol
     Token const* name;
     Node* declaration;
     Type const* type;
-    Constant constant;    // SYMBOL_CONSTANT
+    Constant constant;    // SYMBOL_CONSTANT, and a typed let of a constant (a SYMBOL_VARIABLE with its value known)
     bool is_mutable;      // var
     bool is_global;
     bool is_extern;       // declared in an extern block: C has it, under this name
     bool is_parameter;
     bool is_exposed;   // its address was taken: a call or a write through a pointer may change it
     bool is_used;      // a name refers to it (the emitter leaves out a caught error no one reads)
+    bool is_addressed; // a typed constant whose address is taken: it has storage in C
     Symbol* lent_from; // a local view of this owner's memory: unusable once that owner is used up
     unsigned lent_generation; // which of the owner's values it views
     Resolution resolution;

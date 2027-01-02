@@ -87,7 +87,6 @@ enum TokenKind
     TOKEN_COMMA,               // ,
     TOKEN_SEMICOLON,           // ;
     TOKEN_COLON,               // :
-    TOKEN_DECLARE,             // :=
     TOKEN_QUESTION,            // ?
     TOKEN_AT,                  // @
     TOKEN_LEFT_PARENTHESIS,    // (

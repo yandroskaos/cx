@@ -1,0 +1,36 @@
+// Global constants are #defines in C, named in capitals: a Cx name that is a #define's gets a _ (LIMIT_), and a
+// constant named like one of C's own macros gets one too (INT64_MAX_). A typed constant can size an array, and
+// has storage when its address is taken.
+extern "stdio.h"
+{
+    fn printf(format: *c_char, ...) -> c_int;
+}
+
+let limit = 3;
+let int64_max: i64 = 5;
+let width: usize = 4;
+let half: f64 = 0.5;
+let verbose: bool = true;
+let greeting = "hello";
+let scale: i32 = 7;
+
+fn show(value: *i32) -> i32
+{
+    return *value;
+}
+
+fn main()
+{
+    var LIMIT: i32 = 10;
+    LIMIT += 0;
+    var cells: [width]i32 = [..];
+    for index in 0..limit
+    {
+        cells[index as usize] = index as i32;
+    }
+    let total = cells[1] + cells[2] + LIMIT + int64_max as i32 + show(&scale);
+    if verbose
+    {
+        printf("%s %d %g %d\n", greeting, total, half, limit as c_int);
+    }
+}

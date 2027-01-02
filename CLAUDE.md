@@ -71,4 +71,5 @@ is what the transpiler writes. Views reached through pointers stay C's pointers,
 proposal is declined, kept as a record). **That's version 0.0.1** (tag `v0.0.1`). 0.0.2 revisits each mechanism and
 its syntax from the beginning, in a logical order, to polish and prune, writing `design/LANGUAGE.md` (the language as it
 is) section by section: 1, lexical, is done (eight contextual keywords, built-in names only reserved for functions, `_`
-in numbers); next: 2, declarations. The rest of `design/SKETCH.md` is still a proposal.
+in numbers), and 2, declarations (only `let` and `var`, typed constants, global constants as `#define`s in capitals, locals
+that may hide globals); next: 3, simple types and conversions. The rest of `design/SKETCH.md` is still a proposal.

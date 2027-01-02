@@ -25,7 +25,7 @@ fn is_space(c: c_int) -> bool
 // The next word, into buffer: its length, or 0 at the end
 fn read_word(buffer: [^]u8) -> usize fails ReadError
 {
-    var c := getchar();
+    var c = getchar();
     while c >= 0 && is_space(c)
     {
         c = getchar();
@@ -72,8 +72,8 @@ fn insert(slot: ^?@Node, word: [*]u8) fails Error
         *slot = try new Node { word = try copy(word), count = 1, left = null, right = null };
         return;
     }
-    node: ^Node = *slot;
-    order := compare(word, node.word);
+    let node: ^Node = *slot;
+    let order = compare(word, node.word);
     if order < 0
     {
         try insert(&node.left, word);
@@ -117,7 +117,7 @@ fn main() fails Error
     defer release(root);
     loop
     {
-        length := try read_word(buffer[..]);
+        let length = try read_word(buffer[..]);
         if length == 0
         {
             break;

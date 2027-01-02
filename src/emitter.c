@@ -169,6 +169,9 @@ struct Emitter
     char const** taken; // names the program declares, and generated ones: no two the same
     size_t taken_count;
     size_t taken_capacity;
+    char const** macros; // the global constants' #define names: a Cx name that is one gets a _ in C
+    size_t macro_count;
+    size_t macro_capacity;
     char const** labels; // the current function's C labels
     size_t label_count;
     size_t label_capacity;
@@ -194,6 +197,7 @@ struct Emitter
     size_t adapter_count;
     size_t adapter_capacity;
     bool in_static;     // a global's initializer: braces, no compound literals
+    bool keep_name;     // under &: a typed constant is its variable, not its value
     size_t literal_depth; // inside a struct or array literal: zeros written in full, as gcc asks
 };
 typedef struct Emitter Emitter;
@@ -346,6 +350,10 @@ static char const* c_name(Emitter* const emitter, Token const* const name)
     {
         keep = strcmp(text, reserved[index]) != 0;
     }
+    for (size_t index = 0; keep && index < emitter->macro_count; index++)
+    {
+        keep = strcmp(text, emitter->macros[index]) != 0;
+    }
     return keep ? text : format(emitter, "%s_", text);
 }
 
@@ -370,6 +378,77 @@ static bool is_shared(Symbol const* const symbol)
     }
     bool const function = declaration->kind == NODE_FUNCTION && declaration->as.function.is_public && !declaration->as.function.is_export;
     return function || (declaration->kind == NODE_VARIABLE && declaration->as.variable.is_public);
+}
+
+// A global constant (a number, a bool or a string): a #define in C, its name in capitals
+static bool is_macro_constant(Symbol const* const symbol)
+{
+    if (!symbol->is_global || symbol->is_extern || symbol->declaration == NULL || symbol->declaration->kind != NODE_VARIABLE)
+    {
+        return false;
+    }
+    TypeKind const kind = symbol->type->kind;
+    return symbol->kind == SYMBOL_CONSTANT || (symbol->constant.is_known && (kind == TYPE_INTEGER || kind == TYPE_FLOAT || kind == TYPE_BOOL));
+}
+
+// Whether a name in capitals may be one of C's own macros (the headers cx.h includes) or the runtime's
+static bool is_c_macro(char const* const name)
+{
+    static char const* const names[] = {"EOF", "NULL", "BUFSIZ", "FILENAME_MAX", "FOPEN_MAX", "L_tmpnam", "TMP_MAX", "RAND_MAX", "MB_CUR_MAX", "CHAR_BIT", "CHAR_MAX", "CHAR_MIN", "SCHAR_MAX", "SCHAR_MIN", "UCHAR_MAX", "SHRT_MAX", "SHRT_MIN", "USHRT_MAX", "INT_MAX", "INT_MIN", "UINT_MAX", "LONG_MAX", "LONG_MIN", "ULONG_MAX", "LLONG_MAX", "LLONG_MIN", "ULLONG_MAX", "MB_LEN_MAX", "SIZE_MAX", "PTRDIFF_MAX", "PTRDIFF_MIN", "INTPTR_MAX", "INTPTR_MIN", "UINTPTR_MAX", "INTMAX_MAX", "INTMAX_MIN", "UINTMAX_MAX", "SIG_ATOMIC_MAX", "SIG_ATOMIC_MIN", "WCHAR_MAX", "WCHAR_MIN", "WINT_MAX", "WINT_MIN", "INFINITY", "NAN", "HUGE_VAL", "HUGE_VALF", "HUGE_VALL", "M_PI", "M_E", "FP_NAN", "FP_INFINITE", "FP_ZERO", "FP_NORMAL", "FP_SUBNORMAL", "EDOM", "ERANGE", "EILSEQ", "_IOFBF", "_IOLBF", "_IONBF"};
+    for (size_t index = 0; index < sizeof names / sizeof names[0]; index++)
+    {
+        if (strcmp(name, names[index]) == 0)
+        {
+            return true;
+        }
+    }
+    static char const* const prefixes[] = {"CX_", "INT", "UINT", "SEEK_", "EXIT_", "PRI", "SCN", "FLT_", "DBL_", "LDBL_", "MATH_", "__"};
+    for (size_t index = 0; index < sizeof prefixes / sizeof prefixes[0]; index++)
+    {
+        if (strncmp(name, prefixes[index], strlen(prefixes[index])) == 0)
+        {
+            return true;
+        }
+    }
+    return false;
+}
+
+// A global constant's #define name: its name in capitals, after its module's path outside the root (LIMIT,
+// LEXER_MAX_TOKENS), with a _ after it where C's headers may have it (INT64_MAX_)
+static char const* macro_name(Emitter* const emitter, Symbol const* const symbol)
+{
+    bool const root = symbol->module == NULL || symbol->module->is_root;
+    char* const text = (char*)(root ? format(emitter, "%.*s", (int)symbol->name->length, symbol->name->text) : format(emitter, "%s_%.*s", module_prefix(emitter, symbol->module), (int)symbol->name->length, symbol->name->text));
+    for (char* at = text; *at != '\0'; at++)
+    {
+        *at = (*at >= 'a' && *at <= 'z') ? (char)(*at - 'a' + 'A') : *at;
+    }
+    return is_c_macro(text) ? format(emitter, "%s_", text) : text;
+}
+
+static char const* string_literal(Emitter* const emitter, char const* const bytes, size_t const length);
+static char const* integer_literal(Emitter* const emitter, __int128 const value, Type const* const type);
+static char const* float_literal(Emitter* const emitter, double const value, Type const* const type);
+
+// A global constant's value in its #define: as its type writes it in C (((size_t)64), 0.5f, true, "hello"), or
+// untyped as a literal
+static char const* macro_value(Emitter* const emitter, Symbol const* const symbol)
+{
+    Type const* const type = symbol->type;
+    Constant const constant = symbol->constant;
+    switch (type->kind)
+    {
+        case TYPE_UNTYPED_STRING:
+        {
+            Token const* const token = symbol->declaration->as.variable.value->as.leaf.token;
+            return string_literal(emitter, emitter->strings + token->string.offset, token->string.length);
+        }
+        case TYPE_UNTYPED_INTEGER: return integer_literal(emitter, constant.integer, builtin.isize);
+        case TYPE_UNTYPED_FLOAT: return float_literal(emitter, constant.number, builtin.f64);
+        case TYPE_FLOAT: return float_literal(emitter, constant.number, type);
+        case TYPE_BOOL: return constant.integer != 0 ? "true" : "false";
+        default: return format(emitter, "((%s)%s)", c_type(emitter, type), integer_literal(emitter, constant.integer, type));
+    }
 }
 
 // A global's C name: a shared one has its module's path in front (lexer_next); the rest keep theirs
@@ -948,7 +1027,10 @@ static Emitted emit_binary(Emitter* const emitter, Node const* const node)
 static Emitted emit_unary(Emitter* const emitter, Node const* const node)
 {
     Node const* const operand = node->as.unary.operand;
+    bool const saved = emitter->keep_name;
+    emitter->keep_name = node->as.unary.operation == TOKEN_AMPERSAND;
     Emitted const value = emit_value(emitter, operand);
+    emitter->keep_name = saved;
     Type const* const type = node->type;
     switch (node->as.unary.operation)
     {
@@ -1282,14 +1364,21 @@ static Emitted emit_constant(Emitter* const emitter, Node const* const node)
 
 // A string literal as the type its use gave it: a C string, or a [*]u8 of its bytes. A name of a string
 // constant has the literal of its declaration.
-static Emitted emit_string(Emitter* const emitter, Node const* const node, Type const* const type)
+static Emitted emit_string(Emitter* const emitter, Node const* const used, Type const* const type)
 {
-    if (node->kind == NODE_NAME)
+    char const* macro = NULL;
+    Node const* node = used;
+    if (used->kind == NODE_NAME)
     {
-        return emit_string(emitter, node->symbol->declaration->as.variable.value, type);
+        if (!is_macro_constant(used->symbol))
+        {
+            return emit_string(emitter, used->symbol->declaration->as.variable.value, type);
+        }
+        macro = macro_name(emitter, used->symbol);
+        node = used->symbol->declaration->as.variable.value;
     }
     Token const* const token = node->as.leaf.token;
-    char const* const literal = string_literal(emitter, emitter->strings + token->string.offset, token->string.length);
+    char const* const literal = macro != NULL ? macro : string_literal(emitter, emitter->strings + token->string.offset, token->string.length);
     if (type->kind != TYPE_SLICE)
     {
         return emitted(literal, LEVEL_POSTFIX);
@@ -1365,7 +1454,13 @@ static Emitted emit_construction(Emitter* const emitter, Node const* const node)
 static Emitted emit_raw(Emitter* const emitter, Node const* const node)
 {
     TypeKind const kind = node->type->kind;
-    if (node->constant.is_known && (kind == TYPE_INTEGER || kind == TYPE_FLOAT || kind == TYPE_BOOL))
+    bool const named = node->kind == NODE_NAME && node->symbol != NULL;
+    bool const kept = named && emitter->keep_name && node->symbol->kind == SYMBOL_VARIABLE;
+    if (named && !kept && is_macro_constant(node->symbol) && (kind == TYPE_INTEGER || kind == TYPE_FLOAT || kind == TYPE_BOOL))
+    {
+        return emitted(macro_name(emitter, node->symbol), LEVEL_POSTFIX);
+    }
+    if (node->constant.is_known && !kept && (kind == TYPE_INTEGER || kind == TYPE_FLOAT || kind == TYPE_BOOL))
     {
         return emit_constant(emitter, node);
     }
@@ -2401,7 +2496,7 @@ static Emitted emit_initializer(Emitter* const emitter, Node const* const value)
 static void emit_variable(Emitter* const emitter, Node const* const node)
 {
     Symbol const* const symbol = node->symbol;
-    if (symbol->kind == SYMBOL_CONSTANT)
+    if (symbol->kind == SYMBOL_CONSTANT || (symbol->constant.is_known && !symbol->is_addressed))
     {
         return; // its uses have its value
     }
@@ -3706,6 +3801,14 @@ static void begin(Emitter* const emitter, Node const* const* const files, size_t
             {
                 take(emitter, global_name(emitter, declaration->symbol));
             }
+            if (declaration->kind == NODE_VARIABLE && is_macro_constant(declaration->symbol))
+            {
+                char const* const macro = macro_name(emitter, declaration->symbol);
+                grow((void**)&emitter->macros, &emitter->macro_capacity, emitter->macro_count, sizeof(char const*));
+                emitter->macros[emitter->macro_count] = macro;
+                emitter->macro_count++;
+                take(emitter, macro);
+            }
         }
     }
     note_errors(emitter, builtin.out_of_memory);
@@ -3756,15 +3859,25 @@ static void emit_module(Emitter* const emitter, Node const* const file, Text* co
         {
             text_printf(is_shared(declaration->symbol) ? header : prototypes, "%s;\n", signature(emitter, declaration));
         }
-        if (declaration->kind == NODE_VARIABLE && declaration->symbol->kind == SYMBOL_VARIABLE)
+        if (declaration->kind == NODE_VARIABLE && is_macro_constant(declaration->symbol))
+        {
+            Symbol const* const symbol = declaration->symbol;
+            text_printf(is_shared(symbol) ? header : globals, "#define %s %s\n", macro_name(emitter, symbol), macro_value(emitter, symbol));
+        }
+        bool const stored = declaration->kind == NODE_VARIABLE && declaration->symbol->kind == SYMBOL_VARIABLE;
+        if (stored && (!declaration->symbol->constant.is_known || declaration->symbol->is_addressed))
         {
             Symbol const* const symbol = declaration->symbol;
             Text prelude = {0};
             emitter->prelude = &prelude;
             emitter->in_static = true;
-            Emitted const value = emit_value(emitter, declaration->as.variable.value);
+            Emitted value = emit_value(emitter, declaration->as.variable.value);
             emitter->in_static = false;
             text_free(&prelude);
+            if (is_macro_constant(symbol))
+            {
+                value = emitted(macro_name(emitter, symbol), LEVEL_POSTFIX); // a constant with storage: &limit
+            }
             char const* const name = global_name(emitter, symbol);
             char const* const declared = c_declaration(emitter, symbol->type, !symbol->is_mutable, name);
             if (is_shared(symbol))
@@ -3797,6 +3910,7 @@ static void finish(Emitter* const emitter)
     text_free(&emitter->out);
     text_free(&emitter->lifted);
     free(emitter->entries);
+    free(emitter->macros);
     free(emitter->conversions);
     free((void*)emitter->taken);
     free((void*)emitter->labels);

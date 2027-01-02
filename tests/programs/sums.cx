@@ -24,7 +24,7 @@ fn make(value: i64) -> Tree
 
 fn total(value: i64) -> i64
 {
-    match tree := make(value)
+    match let tree = make(value)
     {
         leaf { return tree.leaf; }
         node

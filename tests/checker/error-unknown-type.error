@@ -1,1 +1,1 @@
-tests/checker/error-unknown-type.cx:1:4: error: unknown type Thing
+tests/checker/error-unknown-type.cx:1:8: error: unknown type Thing

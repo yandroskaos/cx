@@ -979,23 +979,14 @@ static bool is_assignment(TokenKind const kind)
     }
 }
 
-// let x = v; var x: T = v; x: T = v; x := v; and in an extern block, let x: T; (no value)
+// let x = v; var x: T = v; and in an extern block, let x: T; (no value)
 static Node* parse_variable(Parser* const parser, bool const is_public, bool const in_extern)
 {
     Node* const node = new_node(parser, NODE_VARIABLE, current(parser)->position);
     node->as.variable.is_public = is_public;
-    bool const keyword = check(parser, TOKEN_LET) || check(parser, TOKEN_VAR);
-    node->as.variable.is_mutable = check(parser, TOKEN_VAR);
-    if (keyword)
-    {
-        advance(parser);
-    }
-    node->as.variable.name = expect_name(parser, keyword ? "after let or var" : "");
-    if (accept(parser, TOKEN_DECLARE))
-    {
-        node->as.variable.value = parse_expression(parser);
-    }
-    else if (accept(parser, TOKEN_COLON))
+    node->as.variable.is_mutable = advance(parser)->kind == TOKEN_VAR;
+    node->as.variable.name = expect_name(parser, "after let or var");
+    if (accept(parser, TOKEN_COLON))
     {
         node->as.variable.type = parse_type(parser);
         if (accept(parser, TOKEN_ASSIGN))
@@ -1003,13 +994,13 @@ static Node* parse_variable(Parser* const parser, bool const is_public, bool con
             node->as.variable.value = parse_expression(parser);
         }
     }
-    else if (keyword && accept(parser, TOKEN_ASSIGN))
+    else if (accept(parser, TOKEN_ASSIGN))
     {
         node->as.variable.value = parse_expression(parser);
     }
     else
     {
-        fail_expected(parser, keyword ? "':', ':=' or '='" : "':' or ':='", "after the name");
+        fail_expected(parser, "':' or '='", "after the name");
     }
     if (in_extern && node->as.variable.value != NULL)
     {
@@ -1030,14 +1021,11 @@ static Node* parse_variable(Parser* const parser, bool const is_public, bool con
 static Node* parse_parameter(Parser* const parser)
 {
     Node* const node = new_node(parser, NODE_PARAMETER, current(parser)->position);
-    if (accept(parser, TOKEN_VAR))
+    if (check(parser, TOKEN_LET))
     {
-        node->as.parameter.is_mutable = true;
+        report_error(current(parser)->position, "a parameter is a let unless it's var: leave out let");
     }
-    else
-    {
-        accept(parser, TOKEN_LET);
-    }
+    node->as.parameter.is_mutable = accept(parser, TOKEN_VAR);
     node->as.parameter.name = expect_name(parser, "for a parameter");
     expect(parser, TOKEN_COLON, "after the parameter's name (parameters always give their type)");
     node->as.parameter.type = parse_type(parser);
@@ -1184,7 +1172,7 @@ Node* parse_again(Tokens const* const tokens, size_t const first_token, Arena* c
 static Node* parse_declaration_kind(Parser* const parser)
 {
     bool const is_public = accept(parser, TOKEN_PUB);
-    bool const is_export = at_word(parser, "export") && peek_kind(parser, 1) != TOKEN_COLON && peek_kind(parser, 1) != TOKEN_DECLARE && peek_kind(parser, 1) != TOKEN_ASSIGN;
+    bool const is_export = at_word(parser, "export"); // a declaration can't start with a name: globals start with let
     if (is_export)
     {
         advance(parser);
@@ -1203,7 +1191,11 @@ static Node* parse_declaration_kind(Parser* const parser)
         case TOKEN_IDENTIFIER:
             if (!(at_word(parser, "use") && peek_kind(parser, 1) == TOKEN_IDENTIFIER))
             {
-                return parse_variable(parser, is_public, false);
+                if (peek_kind(parser, 1) == TOKEN_COLON)
+                {
+                    report_error(current(parser)->position, "a global starts with let or var: let %.*s: ...", (int)current(parser)->length, current(parser)->text);
+                }
+                fail_expected(parser, "a declaration (fn, type, let, var, extern or use)", "");
             }
             if (is_public)
             {
@@ -1220,7 +1212,12 @@ static Node* parse_declaration_kind(Parser* const parser)
             return parse_extern(parser);
         case TOKEN_LET:
         case TOKEN_VAR: return parse_variable(parser, is_public, false);
-        default: fail_expected(parser, "a declaration (fn, type, let, var, extern or use)", "");
+        default:
+            if (check(parser, TOKEN_IDENTIFIER) && peek_kind(parser, 1) == TOKEN_COLON)
+            {
+                report_error(current(parser)->position, "a global starts with let or var: let %.*s: ...", (int)current(parser)->length, current(parser)->text);
+            }
+            fail_expected(parser, "a declaration (fn, type, let, var, extern or use)", "");
     }
 }
 
@@ -1303,14 +1300,14 @@ static Node* parse_pattern(Parser* const parser)
     return node;
 }
 
-// match value { pattern, pattern { ... } else { ... } }, or match name := value { ... }
+// match value { pattern, pattern { ... } else { ... } }, or match let name = value { ... }
 static Node* parse_match(Parser* const parser)
 {
     Node* const node = new_node(parser, NODE_MATCH, advance(parser)->position);
-    if (check(parser, TOKEN_IDENTIFIER) && peek_kind(parser, 1) == TOKEN_DECLARE)
+    if (accept(parser, TOKEN_LET))
     {
-        node->as.match.name = advance(parser);
-        advance(parser);
+        node->as.match.name = expect_name(parser, "after match let");
+        expect(parser, TOKEN_ASSIGN, "after the name of match's value");
     }
     node->as.match.value = parse_head_expression(parser, false);
     expect(parser, TOKEN_LEFT_BRACE, "after match's value");
@@ -1450,9 +1447,9 @@ static Node* parse_statement(Parser* const parser)
         case TOKEN_LET:
         case TOKEN_VAR: return parse_variable(parser, false, false);
         case TOKEN_IDENTIFIER:
-            if (peek_kind(parser, 1) == TOKEN_COLON || peek_kind(parser, 1) == TOKEN_DECLARE)
+            if (peek_kind(parser, 1) == TOKEN_COLON)
             {
-                return parse_variable(parser, false, false);
+                report_error(token->position, "a declaration starts with let or var: let %.*s = ...", (int)token->length, token->text);
             }
             break;
         case TOKEN_IF: return parse_if(parser);

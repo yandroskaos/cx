@@ -49,7 +49,7 @@ fn main()
     var buffer: [4096]u8 = [..];
     loop
     {
-        read := fread(&buffer[0], 1, buffer.length, stdin);
+        let read = fread(&buffer[0], 1, buffer.length, stdin);
         if read == 0
         {
             break;

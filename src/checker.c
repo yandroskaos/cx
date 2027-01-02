@@ -194,7 +194,27 @@ static bool is_builtin_function(Token const* const name)
     return false;
 }
 
-// A new name in the current scope: no shadowing, so it mustn't be visible already
+// A global, or a function, of the module: what a local may hide (as in C), where a local can't hide another local
+static bool hideable(Symbol const* const symbol)
+{
+    return symbol->is_global && (symbol->kind == SYMBOL_FUNCTION || symbol->kind == SYMBOL_VARIABLE || symbol->kind == SYMBOL_CONSTANT);
+}
+
+// The module's global or function a local of the same name hides, if there's one
+static Symbol const* hidden_by(Checker const* const checker, Symbol const* const local)
+{
+    for (Symbol const* symbol = checker->globals->symbols; symbol != NULL; symbol = symbol->next)
+    {
+        if (symbol != local && same_name(symbol->name, local->name) && hideable(symbol))
+        {
+            return symbol;
+        }
+    }
+    return NULL;
+}
+
+// A new name in the current scope: no shadowing among locals (a local may hide a global or a function of the
+// module, as in C), and none among globals
 static Symbol* declare(Checker* const checker, SymbolKind const kind, Token const* const name, Node* const declaration)
 {
     if (builtin_type(name->text, name->length) != NULL)
@@ -206,7 +226,8 @@ static Symbol* declare(Checker* const checker, SymbolKind const kind, Token cons
         report_error(name->position, "%.*s is built in: a function can't take its name", (int)name->length, name->text);
     }
     Symbol const* const existing = lookup(checker, name);
-    if (existing != NULL)
+    bool const local = checker->scope != checker->globals;
+    if (existing != NULL && !(local && hideable(existing)))
     {
         report_error(name->position, "%.*s is already declared (line %zu): Cx has no shadowing", (int)name->length, name->text, existing->name->position.line);
     }
@@ -1949,6 +1970,8 @@ static TokenKind view_mark(TokenKind const mark)
     return mark == TOKEN_AT ? TOKEN_CARET : mark;
 }
 
+static void capture(Checker* const checker, Node const* const node, Symbol* const symbol);
+
 static Place place_of(Node const* const node)
 {
     Place const none = {.is_place = false, .is_writable = false, .root = NULL, .why_read_only = "this isn't a variable, a field or an item"};
@@ -2498,6 +2521,11 @@ static Type const* check_unary(Checker* const checker, Node* const node, Type co
                 report_error(node->position, "& takes a variable, a field or an item: this has no address");
             }
             node->type = pointer_type(place.is_writable ? TOKEN_CARET : TOKEN_STAR, type);
+            if (operand->kind == NODE_NAME && operand->symbol->constant.is_known)
+            {
+                operand->symbol->is_addressed = true; // its address is its storage's
+                capture(checker, operand, operand->symbol);
+            }
             address_taken(checker, operand, place.is_writable);
             return node->type;
         }
@@ -2582,6 +2610,11 @@ static Type const* check_call(Checker* const checker, Node* const node, Type con
     }
     if (type->kind != TYPE_FUNCTION)
     {
+        Symbol const* const hidden = callee->kind == NODE_NAME && callee->symbol != NULL && !callee->symbol->is_global ? hidden_by(checker, callee->symbol) : NULL;
+        if (hidden != NULL && hidden->kind == SYMBOL_FUNCTION)
+        {
+            report_error(node->position, "%.*s is a local here (line %zu), hiding the module's fn %.*s: rename one", (int)callee->as.leaf.token->length, callee->as.leaf.token->text, callee->symbol->name->position.line, (int)hidden->name->length, hidden->name->text);
+        }
         report_error(node->position, "%s isn't a function: it can't be called", describe(type, text));
     }
     Nodes const* const arguments = &node->as.call.arguments;
@@ -3525,9 +3558,9 @@ static Type const* check_name(Checker* const checker, Node* const node, Type con
                 resolve_global(checker, symbol);
             }
             node->type = symbol->type;
-            if (symbol->kind == SYMBOL_CONSTANT)
+            if (symbol->constant.is_known)
             {
-                node->constant = symbol->constant;
+                node->constant = symbol->constant; // a lambda needn't capture a constant: C has its value
             }
             else
             {
@@ -4129,7 +4162,7 @@ static bool is_constant_value(Node const* const node)
     return false;
 }
 
-// let, var, x: T = v, x := v: the symbol's kind and type (a let of an untyped constant stays a constant)
+// let and var: the symbol's kind and type (a let of a constant stays a constant)
 static void check_variable(Checker* const checker, Node* const node, Symbol* const symbol)
 {
     Node* const value = node->as.variable.value;
@@ -4140,6 +4173,13 @@ static void check_variable(Checker* const checker, Node* const node, Symbol* con
         require_value_type(checker, type, node->as.variable.type->position);
         check_value(checker, value, type);
         symbol->type = type;
+        // A typed let of a constant number or bool is a constant too (it sizes arrays, it's a case), and still a
+        // variable: it has an address
+        TypeKind const kind = type->kind;
+        if (!is_mutable && !symbol->is_extern && value->constant.is_known && (kind == TYPE_INTEGER || kind == TYPE_FLOAT || kind == TYPE_BOOL))
+        {
+            symbol->constant = value->constant;
+        }
     }
     else
     {

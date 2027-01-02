@@ -1,0 +1,2 @@
+fn start() -> i32 { return 1; }
+fn f(start: i32) -> i32 { return start(); }

@@ -1,2 +1,2 @@
 type Box = struct { value: i32; };
-fn f(b: ?*Box) -> i32 { c := b; return c.value; }
+fn f(b: ?*Box) -> i32 { let c = b; return c.value; }

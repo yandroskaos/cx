@@ -63,4 +63,47 @@ let usage =
 
 **Operators and punctuation:** `+ - * / %`, the wrapping `+% -% *%`, `& | ^ ~ << >>`, `&& || !`, `== != < <= > >=`,
 `=` and the compound assignments (`+= -= *= /= %= &= |= ^= <<= >>=`), `->`, `.`, `..` (a range), `...` (C's variadic
-arguments), `,`, `;`, `:`, `:=`, `?`, `@`, and the brackets `( ) { } [ ]`.
+arguments), `,`, `;`, `:`, `?`, `@`, and the brackets `( ) { } [ ]`.
+
+## 2. Declarations
+
+**Variables.** Every declaration starts with `let` (immutable) or `var` (mutable), and gives a value: every
+variable starts initialized. The type can be left out when the value gives it.
+
+```
+let name = "cx";               // [*]u8
+let count: usize = 0;          // the type written
+var total: i64 = 0;            // mutable
+var line = read_line(file);    // the type comes from read_line
+```
+
+A `var` whose type would come only from a literal must say it: `var count = 0` is an error (is it a `usize`
+counter, or a signed balance?); `let limit = 10` isn't. Parameters, results and fields always give their types.
+
+**Mutability belongs to places**: variables, and what pointers point to. A `let` can't be assigned; a `var` can. A
+field has no mutability of its own: it's part of the variable that holds its struct. It's shallow, as C's `const`: a
+`let` holding a `^Node` can still write the `Node`. A parameter is a `let` unless it's declared `var`
+(`fn push(var cursor: ^*Node, ...)`); `let` isn't written on it.
+
+**Constants.** A `let` whose value is a constant expression of numbers or `bool`s is a constant:
+
+- without a type (`let limit = 10;`), it's untyped, as a literal is: it takes its type where it's used, and must fit
+  it. It has no address.
+- with a type (`let size: usize = 64;`), it has that type, and it's a variable too: `&size` works.
+
+Either can size an array (`[size]u8`) and be a case of `match`. A string constant (`let greeting = "hello";`) is
+untyped too: a `[*]u8` or a `*c_char` where it's used.
+
+**Globals** are `let` or `var` at the top of a module, and start from constant values (what C allows for statics);
+what needs computing goes at the start of `main`. `pub` shares one with other modules.
+
+**Names and scopes.** A name is visible from its declaration to the end of its block. A local can't take the name of
+another local or parameter that's visible (no shadowing among locals), but it may take the name of a global or a
+function of its module, as in C: inside its scope, the name is the local's. Globals and functions of a module have
+different names, and none can take a built-in type's name; a function can't take a built-in function's.
+
+**In C.** `let x: i32 = v` is `int32_t const x = v`; `var` leaves out the `const`. A global constant is a `#define` named
+in capitals, after its module's path outside the root (`#define LIMIT 10`, `#define LEXER_MAX_TOKENS ((size_t)4096)`);
+a Cx name that is one gets a `_` in C, and so does a constant's name that may be one of C's own (`INT64_MAX_`). A
+typed constant whose address is taken has storage too (`static int32_t const scale = SCALE;`). Local constants are
+written as their values where they're used.

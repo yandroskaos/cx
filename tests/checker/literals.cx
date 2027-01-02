@@ -1,22 +1,22 @@
 fn literals()
 {
-    let limit := 10;
-    a: u8 = 255;
-    b: i64 = 1 << 40;
-    c: f64 = 1;
-    d := 2.5;
+    let limit = 10;
+    let a: u8 = 255;
+    let b: i64 = 1 << 40;
+    let c: f64 = 1;
+    let d = 2.5;
     var e: usize = 0;
     e += limit;
-    f: u8 = 'a';
-    g := 300 as u16;
-    h := -1;
-    i: i8 = -128;
-    j: usize = limit * 2 + 1;
-    k := limit < 20;
+    let f: u8 = 'a';
+    let g = 300 as u16;
+    let h = -1;
+    let i: i8 = -128;
+    let j: usize = limit * 2 + 1;
+    let k = limit < 20;
     var values: [4]i32 = [1, 2, 3, 4];
-    first := values[limit - 7];
+    let first = values[limit - 7];
     for x in 0..limit { }
     for y in 0..values.length reversed { }
-    s: [*]u8 = "text";
-    w := 2.5 as i32;
+    let s: [*]u8 = "text";
+    let w = 2.5 as i32;
 }

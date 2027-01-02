@@ -20,7 +20,7 @@ fn conversions(var point: Point, items: [^]i32, rows: [*][^]i32, pp: ^^i32, mayb
     var first: usize = 1;
     read_items(buffer[first..]);
     read_items(items[first..first + 1]);
-    s: [*]u8 = "a \"quoted\" line\n\x01F??";
-    other: ?*Point = maybe;
-    nothing: ?*Point = null;
+    let s: [*]u8 = "a \"quoted\" line\n\x01F??";
+    let other: ?*Point = maybe;
+    let nothing: ?*Point = null;
 }

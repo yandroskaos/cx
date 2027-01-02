@@ -20,13 +20,13 @@ static int32_t operations(int32_t const a, int32_t const b, uint8_t const c, uin
     y = (uint8_t)((uint8_t)~c << 2);
     y = (c >> 1) | (c & 3);
     uint64_t const z = (d * UINT64_C(1099511628211)) ^ (d << 7);
-    uint64_t const w = cx_shift_left_u64(d, n, CX_FILE ":17:16");
+    uint64_t const w = cx_shift_left_u64(d, n, CX_FILE ":17:20");
     double const f = e * 2.5 - e / 3.0;
     double const g = -e;
-    uint8_t const h = cx_as_u8_from_signed(a, CX_FILE ":20:12");
+    uint8_t const h = cx_as_u8_from_signed(a, CX_FILE ":20:15");
     int32_t const i = (int32_t)c;
-    uint32_t const j = cx_as_u32_from_unsigned(d, CX_FILE ":22:12");
-    int64_t const k = cx_as_i64_from_float(e, CX_FILE ":23:12");
+    uint32_t const j = cx_as_u32_from_unsigned(d, CX_FILE ":22:15");
+    int64_t const k = cx_as_i64_from_float(e, CX_FILE ":23:15");
     float const l = (float)n;
     bool const m = a < b && (c == 0 || d != 1);
     return cx_add_i32(cx_add_i32(cx_add_i32(x, (int32_t)y, CX_FILE ":26:14"), (int32_t)h, CX_FILE ":26:27"), i, CX_FILE ":26:40");

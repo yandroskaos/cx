@@ -1,0 +1,31 @@
+// A local or a parameter may take the name of a global or a function of the module, as in C: inside its scope
+// the name is the local's
+extern "stdio.h"
+{
+    fn printf(format: *c_char, ...) -> c_int;
+}
+
+let limit: i32 = 10;
+var count: i32 = 0;
+
+fn start() -> i32
+{
+    return 1;
+}
+
+fn walk(start: i32, limit: i32) -> i32
+{
+    var count: i32 = 0;
+    for step in start..limit
+    {
+        count += step;
+    }
+    return count;
+}
+
+fn main()
+{
+    count = walk(start(), limit);
+    let limit = 3;
+    printf("%d %d %d\n", count, limit as c_int, walk(0, limit));
+}

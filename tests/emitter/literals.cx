@@ -4,8 +4,8 @@ extern "stdio.h"
 }
 type Inner = struct { values: [2]u8; name: [*]u8; };
 type Outer = struct { inner: Inner; scale: f32; flag: bool; next: ?*Outer; };
-LIMIT := 100;
-let NAME := "global";
+let LIMIT = 100;
+let NAME = "global";
 var counter: u64 = 18446744073709551615;
 let minimum: i64 = -9223372036854775808;
 let small: i32 = -2147483648;

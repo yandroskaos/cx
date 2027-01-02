@@ -90,7 +90,7 @@ file
         call : void
           callee: name each : fn([*]i32, closure(i32))
           name items : [*]i32
-          lambda captures sum, scale : closure(i32)
+          lambda captures sum : closure(i32)
             parameter item
               type name i32
             body: block
@@ -98,7 +98,7 @@ file
                 name sum : i32
                 binary * : i32
                   name item : i32
-                  name scale : i32
+                  name scale : i32 = 2
       expression
         call : void
           callee: name each : fn([*]i32, closure(i32))

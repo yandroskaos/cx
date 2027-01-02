@@ -67,7 +67,7 @@ file
               field access .length : usize
                 name window : slice
               type: type name i32
-          name export : i32
+          name export : i32 = 1
   fn each
     parameter values
       slice [*]
@@ -109,7 +109,7 @@ file
         value: binary + : i32
           field access .in : i32
             name stream : Stream
-          name use : i32
+          name use : i32 = 2
       var fails
         value: field access .fails : i32
           name stream : Stream

@@ -1365,6 +1365,38 @@ change keeps them passing, or changes them on purpose.
 5. **The rest stays**: `//` comments only; no octal (`012` is an error); no suffixes; the string rules and `\\` lines;
    ASCII names.
 
+### Declarations (2027-01-01)
+
+1. **Every declaration starts with `let` or `var`**: `let x = v`, `let x: T = v`, `var x = v`, `var x: T = v`, globals
+   included (`let limit: i32 = 10;`). `:=` is gone, and so are `x: T = v` and `x := v` without a keyword; a
+   parameter is a `let` unless it's `var`, and `let` isn't written on it. `match` names its value with `let`:
+   `match let token = next(text) { ... }`. Why: one form to read and teach; the ports already wrote it (636 of about
+   800 declarations were `let x = v` or `var x = v`, 11 left `let` out); the parser no longer guesses at `name :`.
+2. **A `let` of a constant number or `bool` is a constant, typed or not**: `let size: usize = 64;` sizes an array and
+   is a case, as `let limit = 10;` is (which still takes its type where it's used). A typed one is still a variable:
+   its address can be taken (`&size`), and then it has storage in C; only an untyped one has no address. A lambda
+   doesn't capture a constant (so one using only constants is a `fn`). Why: the VM had to start its globals from
+   untyped constants to size arrays.
+3. **In C, a global constant is a `#define`, named in capitals**: `LIMIT` in the root module, `LEXER_MAX_TOKENS`
+   (its module's path first) in others, in the header if it's shared; a typed one carries its type
+   (`#define WIDTH ((size_t)4)`). Numbers, `bool`s and strings. Its uses write its name (a whole constant expression,
+   `limit * 2`, is still folded). Its name is reserved: a Cx name that is one gets a `_` in C (`LIMIT_`), and one
+   that may be C's own (`INT64_MAX`, `SEEK_SET`, `CX_...`) gets a `_` itself (`INT64_MAX_`). A typed constant whose
+   address is taken has storage too, under its own name: `static int32_t const scale = SCALE;`. Local constants are
+   folded (a name in C for them needs the emitter to stop folding what's built from them: topic 15). Why: capitals
+   are how C writes constants; a `#define` is a constant everywhere in C (case labels, static initializers) and for
+   every type. (First decided as `enum` constants for `int`s; revised the next day.)
+   - Small choices while implementing, agreed: `match` names its value with `let` (`match let tree = make(value)`);
+     a typed constant keeps its address; local constants are folded; a lambda that uses only constants is a `fn`.
+4. **A local or a parameter may take the name of a global or a function of its module, as in C**; locals still
+   can't hide locals (the shadowing that causes bugs), and globals can't repeat. Calling a function a local hides
+   says so: "start is a local here (line 2), hiding the module's fn start: rename one". Why: no shadowing of globals
+   cost three renames in the VM and is a common complaint about Zig; C programmers expect it. (Revises "No shadowing
+   covers a module's functions too", found porting the lexer.)
+5. **Kept**: a `var` whose type would come only from a literal must say it (`var count: usize = 0`); mutability
+   belongs to places, shallow, with no mutability of fields; no inference for parameters, results or fields; globals
+   start from constant values.
+
 ## Open
 
 - Implementation: a fallback for overflow checks where there are no gcc/clang builtins (C23's `ckd_add`, or emitted

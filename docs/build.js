@@ -197,10 +197,11 @@ const sections=[
  Arithmetic is checked in every build: an overflow stops the program and says where, through a small inline function
  that uses the compiler's builtins. <code>+%</code>, <code>-%</code> and <code>*%</code> wrap on purpose. Nothing converts on its own: <code>as</code> converts, and is
  checked when the value might not fit. A literal has no type until it's used, so <code>200</code> is a <code>u8</code> here.</p>`},
- {id:'declarations',title:'Declarations',file:'03-declarations',text:`<p><code>let</code> is immutable and <code>var</code> mutable, so C's <code>const</code> is the default. A variable is always initialized.
- Types can be left out where the value tells them. A <code>let</code> given a constant expression is a constant: like a literal, it
- takes its type where it's used, so <code>limit</code> works as an <code>i64</code> here and could index a slice elsewhere. Globals start from
- constant values, as C's statics do; what needs computing goes at the start of <code>main</code>.</p>`},
+ {id:'declarations',title:'Declarations',file:'03-declarations',text:`<p>Every declaration starts with <code>let</code>, immutable, or <code>var</code>, mutable, so C's <code>const</code> is the default. A variable is always
+ initialized. Types can be left out where the value tells them. A <code>let</code> given a constant expression is a constant: without a type,
+ like a literal, it takes its type where it's used, so <code>limit</code> works as an <code>i64</code> here and could index a slice elsewhere; with a
+ type, as <code>width</code>, it can size an array. A global constant becomes a <code>#define</code> in capitals in C. Globals start from constant values, as C's
+ statics do; what needs computing goes at the start of <code>main</code>.</p>`},
  {id:'control',title:'Control flow',file:'04-control',text:`<p><code>if</code> is an expression when it gives a value, a C <code>?:</code> when both arms are plain values. <code>for</code> walks a range, which is half open,
  or a slice; <code>reversed</code> walks it backwards. <code>while</code> and <code>loop</code> are the other loops. A loop can be named with <code>as</code>, and
  <code>break outer</code> leaves it, through a <code>goto</code> in the C. There is no <code>++</code>, no <code>goto</code> and no comma operator.</p>`},
@@ -266,7 +267,7 @@ const leftOut=`<p>Cx leaves out what C programmers reach for by habit, on purpos
 <ul>
 <li>no preprocessor: modules, <code>extern</code> blocks and generics take its place;</li>
 <li>no implicit conversions, no <code>++</code> and <code>--</code>, no <code>goto</code>, no comma operator, no pointer arithmetic;</li>
-<li>no shadowing: a name means one thing in its scope;</li>
+<li>no shadowing among locals: a name means one thing in a function (a local may hide a global, as in C);</li>
 <li>no destructors, overloading or exceptions: nothing runs that isn't written;</li>
 <li>no garbage collector and no runtime beyond a header of small inline functions.</li>
 </ul>

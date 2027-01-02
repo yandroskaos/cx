@@ -1,1 +1,1 @@
-fn g() { } fn f() { x := g(); }
+fn g() { } fn f() { let x = g(); }

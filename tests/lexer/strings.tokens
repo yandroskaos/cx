@@ -6,8 +6,9 @@
 1:59 string "\xC3\xA9"
 1:68 string "\xC3\xA9"
 1:72 identifier x
-2:1 identifier usage
-2:7 :=
+2:1 let
+2:5 identifier usage
+2:11 =
 3:5 string "usage: fun FILE\n  runs FILE's main, \"raw\" \\n stays\n"
 6:1 ;
 7:1 string "after"

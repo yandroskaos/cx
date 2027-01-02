@@ -1,0 +1,1 @@
+tests/parser/error-parameter-let.cx:1:6: error: a parameter is a let unless it's var: leave out let

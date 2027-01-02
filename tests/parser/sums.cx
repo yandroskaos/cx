@@ -13,21 +13,21 @@ unsafe fn raw(p: *u8, n: usize) -> [*]u8 { return slice(p, n); }
 
 fn f(value: Expr, c: u8) -> i64
 {
-    sign := if c == '-' { -1 } else { 1 };
-    name := match color { red { "red" } green, blue { "other" } };
+    let sign = if c == '-' { -1 } else { 1 };
+    let name = match color { red { "red" } green, blue { "other" } };
     match value
     {
         number { total += value.number; }
         negate, binary { count += 1; }
         else { }
     }
-    match token := next() { end { return 0; } else { } }
+    match let token = next() { end { return 0; } else { } }
     match c { '0'..'9' { digit(c); } 'a', 'b' { } else { } }
     if value is number && sign > 0 { show(value.number); }
     each(fn(line: [*]u8) fails Error { count += 1; });
-    text := unsafe { from_c_string(&buffer[0]) };
+    let text = unsafe { from_c_string(&buffer[0]) };
     unsafe { leak(x); }
-    pair := Expr.binary { operation = '+', left = a, right = b };
-    total := if true { a := 1; a + 2 } else { 0 };
+    let pair = Expr.binary { operation = '+', left = a, right = b };
+    let total = if true { let a = 1; a + 2 } else { 0 };
     return total;
 }

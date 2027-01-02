@@ -35,7 +35,7 @@ int main(void)
 {
     int32_t const cx_value_1 = trace(1);
     int32_t const cx_value_2 = trace(2);
-    int32_t const sum = cx_add_i32(cx_value_1, cx_multiply_i32(cx_value_2, trace(3), CX_FILE ":13:32"), CX_FILE ":13:21");
+    int32_t const sum = cx_add_i32(cx_value_1, cx_multiply_i32(cx_value_2, trace(3), CX_FILE ":13:35"), CX_FILE ":13:24");
     printf("= %d\n", (int)sum);
     int32_t const cx_value_3 = trace(4);
     int32_t const cx_value_4 = trace(5);

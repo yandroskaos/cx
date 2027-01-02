@@ -13,15 +13,15 @@ fn operations(a: i32, b: i32, c: u8, d: u64, e: f64, n: u32) -> i32
     y = c *% c -% 1;
     y = ~c << 2;
     y = (c >> 1) | (c & 3);
-    z: u64 = d *% 1099511628211 ^ d << 7;
-    w: u64 = d << n;
-    f: f64 = e * 2.5 - e / 3;
-    g := -e;
-    h := a as u8;
-    i := c as i32;
-    j := d as u32;
-    k := e as i64;
-    l := n as f32;
-    m := a < b && (c == 0 || d != 1);
+    let z: u64 = d *% 1099511628211 ^ d << 7;
+    let w: u64 = d << n;
+    let f: f64 = e * 2.5 - e / 3;
+    let g = -e;
+    let h = a as u8;
+    let i = c as i32;
+    let j = d as u32;
+    let k = e as i64;
+    let l = n as f32;
+    let m = a < b && (c == 0 || d != 1);
     return x + (y as i32) + (h as i32) + i;
 }

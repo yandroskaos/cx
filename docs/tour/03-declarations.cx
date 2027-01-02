@@ -1,6 +1,7 @@
-// let is immutable, var mutable; types can be left to inference. A let given a constant is a constant: it takes
-// its type where it's used.
+// Every declaration starts with let (immutable) or var (mutable); types can be left to inference. A let given a
+// constant is a constant: untyped, it takes its type where it's used; typed, it can size an array.
 let limit = 100;
+let width: usize = 4;
 var calls: usize = 0;
 
 fn clamp(value: i64) -> i64
@@ -13,4 +14,14 @@ fn clamp(value: i64) -> i64
         result = high;
     }
     return result;
+}
+
+fn sum(values: [width]i64) -> i64
+{
+    var total: i64 = 0;
+    for value in values[..]
+    {
+        total += clamp(value);
+    }
+    return total;
 }

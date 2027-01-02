@@ -1,0 +1,1 @@
+tests/checker/error-hidden-call.cx:2:39: error: start is a local here (line 2), hiding the module's fn start: rename one

@@ -154,7 +154,7 @@ fn factor(parser: ^Parser) -> i64 fails Problem
 // term: factors with * and /
 fn term(parser: ^Parser) -> i64 fails Problem
 {
-    var value := try factor(parser);
+    var value = try factor(parser);
     while parser.token is operator && (parser.token.operator == '*' || parser.token.operator == '/')
     {
         let operation = parser.token.operator;
@@ -168,7 +168,7 @@ fn term(parser: ^Parser) -> i64 fails Problem
 // expression: terms with + and -
 fn expression(parser: ^Parser) -> i64 fails Problem
 {
-    var value := try term(parser);
+    var value = try term(parser);
     while parser.token is operator && (parser.token.operator == '+' || parser.token.operator == '-')
     {
         let operation = parser.token.operator;

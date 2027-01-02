@@ -129,12 +129,14 @@ fn main()
 
 <section class="example" id="declarations">
   <h2>Declarations</h2>
-  <p><code>let</code> is immutable and <code>var</code> mutable, so C's <code>const</code> is the default. A variable is always initialized.
- Types can be left out where the value tells them. A <code>let</code> given a constant expression is a constant: like a literal, it
- takes its type where it's used, so <code>limit</code> works as an <code>i64</code> here and could index a slice elsewhere. Globals start from
- constant values, as C's statics do; what needs computing goes at the start of <code>main</code>.</p>
+  <p>Every declaration starts with <code>let</code>, immutable, or <code>var</code>, mutable, so C's <code>const</code> is the default. A variable is always
+ initialized. Types can be left out where the value tells them. A <code>let</code> given a constant expression is a constant: without a type,
+ like a literal, it takes its type where it's used, so <code>limit</code> works as an <code>i64</code> here and could index a slice elsewhere; with a
+ type, as <code>width</code>, it can size an array. A global constant becomes a <code>#define</code> in capitals in C. Globals start from constant values, as C's
+ statics do; what needs computing goes at the start of <code>main</code>.</p>
   <div class="pair">
     <figure><figcaption>Cx</figcaption><pre><code>let limit = 100;
+let width: usize = 4;
 var calls: usize = 0;
 
 fn clamp(value: i64) -&gt; i64
@@ -147,19 +149,49 @@ fn clamp(value: i64) -&gt; i64
         result = high;
     }
     return result;
+}
+
+fn sum(values: [width]i64) -&gt; i64
+{
+    var total: i64 = 0;
+    for value in values[..]
+    {
+        total += clamp(value);
+    }
+    return total;
 }</code></pre></figure>
-    <figure><figcaption>The C it becomes</figcaption><pre><code>static size_t calls = 0;
+    <figure><figcaption>The C it becomes</figcaption><pre><code>struct Array4_i64
+{
+    int64_t items[4];
+};
+
+#define LIMIT 100
+#define WIDTH ((size_t)4)
+static size_t calls = 0;
 
 static int64_t clamp(int64_t const value)
 {
-    calls = cx_add_usize(calls, 1, CX_FILE ":8:5");
-    int64_t const high = 100;
+    calls = cx_add_usize(calls, 1, CX_FILE ":9:5");
     int64_t result = value;
-    if (result &gt; high)
+    if (result &gt; 100)
     {
-        result = high;
+        result = 100;
     }
     return result;
+}
+
+static int64_t sum(Array4_i64 const values)
+{
+    int64_t total = 0;
+    {
+        Slice_i64 const cx_items_1 = (Slice_i64){.items = values.items, .length = 4};
+        for (size_t cx_value_index = 0; cx_value_index &lt; cx_items_1.length; cx_value_index++)
+        {
+            int64_t const value = cx_items_1.items[cx_value_index];
+            total = cx_add_i64(total, clamp(value), CX_FILE ":24:9");
+        }
+    }
+    return total;
 }</code></pre></figure>
   </div>
 </section>
@@ -1320,7 +1352,7 @@ int main(int const cx_count, char** const cx_arguments)
 <ul>
 <li>no preprocessor: modules, <code>extern</code> blocks and generics take its place;</li>
 <li>no implicit conversions, no <code>++</code> and <code>--</code>, no <code>goto</code>, no comma operator, no pointer arithmetic;</li>
-<li>no shadowing: a name means one thing in its scope;</li>
+<li>no shadowing among locals: a name means one thing in a function (a local may hide a global, as in C);</li>
 <li>no destructors, overloading or exceptions: nothing runs that isn't written;</li>
 <li>no garbage collector and no runtime beyond a header of small inline functions.</li>
 </ul>

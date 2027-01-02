@@ -70,14 +70,13 @@ static size_t text(Slice_u8 const buffer);
 struct total_lambda_1_context
 {
     int32_t* sum;
-    int32_t const* scale;
 };
 typedef struct total_lambda_1_context total_lambda_1_context;
 
 static void total_lambda_1(void const* const cx_context, int32_t const item)
 {
     total_lambda_1_context const* const cx_captured = cx_context;
-    *cx_captured->sum = cx_add_i32(*cx_captured->sum, cx_multiply_i32(item, *cx_captured->scale, CX_FILE ":17:45"), CX_FILE ":17:33");
+    *cx_captured->sum = cx_add_i32(*cx_captured->sum, cx_multiply_i32(item, 2, CX_FILE ":17:45"), CX_FILE ":17:33");
 }
 
 struct total_lambda_2_context
@@ -155,8 +154,7 @@ static Problem run(Fn_i32_to_i32_fails const step, int32_t const value, int32_t*
 static int32_t total(Slice_i32 const items)
 {
     int32_t sum = 0;
-    int32_t const scale = 2;
-    each(items, (Closure_i32){.run = total_lambda_1, .context = &(total_lambda_1_context){.sum = &sum, .scale = &scale}});
+    each(items, (Closure_i32){.run = total_lambda_1, .context = &(total_lambda_1_context){.sum = &sum}});
     each(items, (Closure_i32){.run = total_lambda_2, .context = &(total_lambda_2_context){.items = &items, .sum = &sum}});
     Fn_i32_to_i32 const twice = total_lambda_4;
     int32_t const cx_value_1 = apply(items, twice);

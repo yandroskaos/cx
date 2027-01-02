@@ -52,18 +52,20 @@ static inline Slice_u8 Slice_u8_of(uint8_t const* const items, size_t const leng
 
 static Outer make(float const scale);
 
+#define LIMIT 100
+#define NAME "global"
 static uint64_t counter = UINT64_C(18446744073709551615);
-static int64_t const minimum = INT64_MIN;
-static int32_t const small = (-2147483647 - 1);
-static double const ratio = 0.3333333333333333;
+#define MINIMUM ((int64_t)INT64_MIN)
+#define SMALL ((int32_t)(-2147483647 - 1))
+#define RATIO 0.3333333333333333
 static Outer const origin = {.inner = {.values = {.items = {1, 2}}, .name = {.items = (uint8_t const*)"origin", .length = 6}}, .scale = 0.5f, .flag = true, .next = NULL};
 static Outer const empty = {0};
-static Array4_i16 const table = {.items = {-1, 100}};
+static Array4_i16 const table = {.items = {-1, LIMIT}};
 
 static Outer make(float const scale)
 {
-    puts("global");
-    Outer made = {.inner = {.values = {.items = {0}}, .name = {.items = (uint8_t const*)"global", .length = 6}}, .scale = scale};
+    puts(NAME);
+    Outer made = {.inner = {.values = {.items = {0}}, .name = {.items = (uint8_t const*)NAME, .length = 6}}, .scale = scale};
     made.inner.values.items[1] = 'x';
     made.flag = true;
     return made;
